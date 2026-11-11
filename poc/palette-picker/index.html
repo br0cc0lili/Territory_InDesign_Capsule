@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brand Colour Picker</title>
+<style>
+:root {
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #ececea; --text: #1d1d1b; --muted: #66665f; --line: #d9d9d4;
+  --accent: #2f5fd0; --ok: #1f8a52; --warn: #a8640c; --error: #b3261e; --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151514; --surface: #1f1f1d; --surface-2: #2a2a27; --text: #ededea; --muted: #a3a39b; --line: #3a3a36;
+    --accent: #7ea2ff; --ok: #5fd39a; --warn: #f2b45a; --error: #ff8a80;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #151514; --surface: #1f1f1d; --surface-2: #2a2a27; --text: #ededea; --muted: #a3a39b; --line: #3a3a36;
+  --accent: #7ea2ff; --ok: #5fd39a; --warn: #f2b45a; --error: #ff8a80;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding: 20px 16px 8px; max-width: 1180px; margin: 0 auto; }
+header h1 { margin: 0 0 4px; font-size: 22px; }
+header p { margin: 0; color: var(--muted); }
+main { max-width: 1180px; margin: 0 auto; padding: 8px 16px 40px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; min-width: 0; }
+section h2 { margin: 0 0 10px; font-size: 16px; }
+section h2 .step { color: var(--muted); font-weight: 500; margin-right: 6px; }
+.col { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.drop { border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 14px; text-align: center; color: var(--muted); }
+.drop.over { border-color: var(--accent); color: var(--text); }
+.drop label { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.drop input { display: none; }
+.msg { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.msg[data-kind="ok"] { color: var(--ok); } .msg[data-kind="warn"] { color: var(--warn); } .msg[data-kind="error"] { color: var(--error); }
+.tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.tools .count { margin-left: auto; color: var(--muted); font-size: 13.5px; }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.group { font-size: 13px; color: var(--muted); font-weight: 600; margin: 12px 0 6px; }
+.chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.chip, .role { display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px; border-radius: 9px; border: 1.5px solid var(--line); background: var(--surface); min-width: 0; }
+.chip[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+.sw { width: 34px; height: 34px; border-radius: 7px; flex: none; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); }
+.meta { display: grid; min-width: 0; }
+.name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vals { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tick { margin-left: auto; color: var(--accent); font-weight: 700; visibility: hidden; }
+.chip[aria-pressed="true"] .tick { visibility: visible; }
+select, input[type="text"] { font: inherit; width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.field { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13.5px; color: var(--muted); }
+canvas { width: 100%; height: auto; border-radius: 8px; background: var(--surface-2); display: block; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.result { display: grid; gap: 8px; margin-top: 10px; }
+.result .warn { margin: 0; color: var(--warn); font-size: 13px; }
+.note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.file-link { color: var(--accent); cursor: pointer; text-decoration: underline; font-size: 13.5px; }
+.file-link input { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Brand Colour Picker</h1>
+  <p>Pick the colours Color Detection may choose from. Files stay on this computer; nothing is uploaded.</p>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2><span class="step">1</span>Brand palette</h2>
+      <div class="drop" id="palette-drop">Drop an <b>.ase</b> or palette <b>.json</b> here, or <label>choose a file<input type="file" id="palette-file" accept=".ase,.json"></label></div>
+      <p class="msg" id="palette-msg"></p>
+    </section>
+    <section>
+      <h2><span class="step">2</span>Allowed colours</h2>
+      <div class="tools" id="swatch-tools" hidden>
+        <button type="button" id="select-all">Select all</button>
+        <button type="button" id="select-none">Clear</button>
+        <span class="count" id="count"></span>
+      </div>
+      <div id="swatches"><p class="note">The palette's swatches appear here with their names and original values.</p></div>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <h2><span class="step">3</span>Layout and preview</h2>
+      <label class="field">Text layout<select id="layout"></select></label>
+      <input type="file" id="layout-file" accept=".json" hidden>
+      <p class="msg" id="layout-msg"></p>
+      <canvas id="preview" width="1080" height="1080" aria-label="Background preview with the text lines"></canvas>
+      <p class="note" id="preview-note"></p>
+      <label class="file-link">Load a background image<input type="file" id="background-file" accept="image/png,image/jpeg"></label>
+    </section>
+    <section>
+      <h2><span class="step">4</span>Run input</h2>
+      <label class="field">Name (optional)<input type="text" id="label" placeholder="e.g. Marderabwehr Q4"></label>
+      <div class="row">
+        <button type="button" class="primary" id="download-png" disabled>Download config for Assets (.png)</button>
+        <button type="button" id="download-json" disabled>JSON</button>
+      </div>
+      <p class="msg" id="config-msg"></p>
+      <p class="note">Connect the PNG to the <b>Assets</b> port of the Photoshop action V2 node (script <code>color-decision.js</code>).</p>
+    </section>
+    <section>
+      <h2><span class="step">5</span>Check a result</h2>
+      <div class="drop" id="result-drop">Drop the processed image from Workflow Builder, or <label>choose a file<input type="file" id="result-file" accept="image/png,image/jpeg,image/tiff,.psd"></label></div>
+      <p class="msg" id="result-msg"></p>
+      <div class="result" id="result"></div>
+    </section>
+  </div>
+</main>
+<script>/*APP*/</script>
+</body>
+</html>
