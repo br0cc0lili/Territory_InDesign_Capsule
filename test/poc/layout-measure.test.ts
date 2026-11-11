@@ -99,3 +99,40 @@ describe('measured layout → unchanged production script → apply with layout 
     expect(stale).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/^decision is for config layout\/1\//) })
   })
 })
+
+describe('layout fingerprint: render digest (png-digest.js)', () => {
+  it('same rendered pixels → same digest, regardless of ancillary chunks (our config chunk, time, text)', async () => {
+    const { pngPixelDigest } = await import('../../poc/indesign-apply/src/png-digest.js')
+    const png = await makePng(64, 64, (x, y) => (y < 32 ? [30, 30, 35] : [232, 232, 226]))
+    const withConfig = cpng.withConfigChunk(png, JSON.stringify({ id: 'x', textLayout: {}, palette: {} }))
+    expect(pngPixelDigest(withConfig)).toBe(pngPixelDigest(png))
+  })
+  it('changes with pixel content, image placement and size (what page size / extension changes produce)', async () => {
+    const { pngPixelDigest } = await import('../../poc/indesign-apply/src/png-digest.js')
+    const base = (shift: number, w = 64) => makePng(w, 64, (x, y) => (y < 32 + shift ? [30, 30, 35] : [232, 232, 226]))
+    const d0 = pngPixelDigest(await base(0))
+    expect(pngPixelDigest(await base(1))).not.toBe(d0) // image moved by one pixel row
+    expect(pngPixelDigest(await base(0, 66))).not.toBe(d0) // page / render size changed
+    expect(() => pngPixelDigest(new Uint8Array([1, 2, 3]))).toThrow(/not a PNG/)
+  })
+  it('layout id = geometry hash + render digest; either change invalidates it', () => {
+    const tl = measure.measurePage(fakePage([['A', 80, [[130, 60, 700]]], ['B', 34, [[900, 60, 520]]]]).page).textLayout
+    const id = measure.layoutId('1', tl, 'abc123')
+    expect(id).toMatch(/^layout\/1\/[0-9a-z]+\.abc123$/)
+    expect(measure.layoutId('1', tl, 'abc124')).not.toBe(id)
+    expect(measure.configFor('1', tl, 'digital', 'abc123').id).toBe(id)
+  })
+})
+
+describe('Stage runner request bodies (stage-run.mjs)', () => {
+  it('measure / apply / swapped apply bodies follow the InDesign API execute contract', async () => {
+    // @ts-ignore — .mjs
+    const run = await import('../../poc/indesign-apply/stage-test/stage-run.mjs')
+    expect(run.measureBody('https://s/indd')).toEqual({ assets: [{ source: { url: 'https://s/indd' }, destination: 'tcd-stage-test.indd' }], params: { operation: 'measure', targetDocument: 'tcd-stage-test.indd' } })
+    const a = run.applyBody('https://s/indd', { 1: 'https://s/p1', 2: 'https://s/p2' })
+    expect(a.assets.map((x: any) => x.destination)).toEqual(['tcd-stage-test.indd', 'processed-1.png', 'processed-2.png'])
+    expect(a.params).toEqual({ targetDocument: 'tcd-stage-test.indd', outputDocument: 'tcd-stage-test.colored.indd', decisionImages: { 1: 'processed-1.png', 2: 'processed-2.png' } })
+    expect(run.applyBody('u', { 1: 'a', 2: 'b' }, true).params.decisionImages).toEqual({ 1: 'processed-2.png', 2: 'processed-1.png' })
+    expect(JSON.stringify(a).length).toBeLessThan(1024 * 1024) // payload limit 1 MB
+  })
+})

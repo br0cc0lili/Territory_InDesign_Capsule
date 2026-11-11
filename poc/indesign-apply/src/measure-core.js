@@ -6,9 +6,11 @@
 //   headline = 1st non-empty paragraph of "<<Headline>>", subline = 2nd
 //   lines    = [t, l, b, r] per visible glyph line (baseline − ascent … baseline + descent)
 //
-// The layout id is a hash of the geometry: the Photoshop step echoes it as the
-// decision's configId, and the apply step re-measures the page and refuses a
-// decision whose geometry no longer matches (text edited / refitted since).
+// The layout id = page + hash of the text geometry (incl. page bounds) + digest
+// of the background render (png-digest.js: page size, image content, image
+// placement, Image Extension results). The Photoshop step echoes it as the
+// decision's configId; the apply step re-measures and re-renders the page and
+// refuses a decision whose layout id no longer matches.
 // DOM-generic: InDesign UXP DOM or test doubles.
 const core = require('./apply-core.js')
 const PALETTES = require('../../palettes/audi-black-white.json')
@@ -59,7 +61,7 @@ function measurePage(page, options) {
   return { frame, textLayout, warnings }
 }
 
-const layoutId = (pageName, textLayout) => `layout/${String(pageName).slice(0, 40)}/${hashText(JSON.stringify(textLayout))}`
+const layoutId = (pageName, textLayout, renderDigest) => `layout/${String(pageName).slice(0, 40)}/${hashText(JSON.stringify(textLayout))}${renderDigest ? '.' + renderDigest : ''}`
 
 // palette: 'digital' (default) | 'print' | { swatches, selectedIds } (future: designer selection)
 function paletteFor(palette) {
@@ -70,8 +72,8 @@ function paletteFor(palette) {
 }
 
 // Color Detection config for one measured page (the Assets / Input Image PNG carries it)
-function configFor(pageName, textLayout, palette) {
-  return { id: layoutId(pageName, textLayout), textLayout, palette: paletteFor(palette), options: {} }
+function configFor(pageName, textLayout, palette, renderDigest) {
+  return { id: layoutId(pageName, textLayout, renderDigest), textLayout, palette: paletteFor(palette), options: {} }
 }
 
 module.exports = { roleLineBoxes, measurePage, layoutId, configFor, paletteFor, PALETTES }

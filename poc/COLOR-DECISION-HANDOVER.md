@@ -184,3 +184,13 @@ The processed PNGs were bit-identical to the color-input PNGs. Each decision's `
 3. **Photoshop step.** Either the published Workflow Builder workflow, called through the Workflow Builder API batch (one run per page), or Photoshop API v2 directly with the same script. Neither the Workflow Builder API nor the Photoshop API is on the Stage workspace yet.
 4. **Job 2 (`apply`).** Assets: the INDD plus `processed-*.png`. Params: `decisionImages`. Outputs: the coloured INDD and `color-decision-report.json`.
 5. **Orchestrator.** A small App Builder action, or later a Custom Node once catalog access is approved, chaining steps 2–4. Text fitting before `measure` (the plugin's logic) is the remaining upstream piece for a fully cloud-side run.
+
+## Update 2026-11-11 (4): Stage cloud test prepared
+
+See `indesign-apply/stage-test/STAGE-TEST.md` for:
+- the exact Stage steps, InDesign API requirements and blockers;
+- orchestration options and the minimum cloud text fitting.
+
+The layout fingerprint now combines the geometry hash with a digest of the background render, so it covers text, page size, image content and placement, and extension results.
+
+The disposable test document and the InDesign API contract (`runWithArgs`) were rehearsed locally. Nothing was registered or executed on Stage.

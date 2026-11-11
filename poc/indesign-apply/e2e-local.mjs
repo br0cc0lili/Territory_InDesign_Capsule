@@ -6,8 +6,9 @@
 //                           Input Image = Assets = color-input-<page>.png →
 //                           processed-<page>.png (+ status json)
 //   3. InDesign  apply    — opens e2e.indd, applies processed-<page>.png per
-//                           page; then edits page 1's headline and applies
-//                           again (must be refused: layout changed)
+//                           page; then one tamper scenario per fresh reopen
+//                           (text, image move/replace/extension, page size) —
+//                           each must be refused for the pages it affects
 // Each script touches only the documents it creates/opens itself.
 //
 //   node poc/indesign-apply/e2e-local.mjs <work dir> <page-1 background.png> <page-2 background.png>
@@ -63,24 +64,35 @@ await (async function measureStep() {
 })();
 `)
 
-// 3. apply (+ tamper check)
+// 3. apply — baseline, then one tamper scenario per fresh reopen (never saved)
 writeFileSync(join(work, '3-apply.idjs'), `${lib}
 await (async function applyStep() {
   const idm = require('indesign'); const app = idm.app;
-  const report = { before: app.documents.length };
-  let doc = null;
-  const fills = () => { const out = {}; for (let i = 0; i < doc.pages.length; i++) { const page = doc.pages.item(i); const f = __cap.findNamed(page, '<<Headline>>', true); const ps = f.parentStory.paragraphs; out[page.name] = []; for (let k = 0; k < ps.length; k++) { const c = ps.item(k).fillColor; out[page.name].push(String(c.name) + ' ' + String(c.space).replace(/^.*\\./, '') + ' ' + Array.from(c.colorValue || []).join('/')); } } return out; };
-  try {
-    doc = await app.open(${J(join(work, 'e2e.indd'))});
-    const params = { decisionImages: { '1': 'processed-1.png', '2': 'processed-2.png' } };
-    report.apply = await __cap.applyToDocument(doc, idm, params, ${J(work)});
-    report.fills = fills();
-    // tamper: refit page 1 (longer headline) → the stored decision no longer matches
-    const f1 = __cap.findNamed(doc.pages.item(0), '<<Headline>>', true);
-    f1.parentStory.paragraphs.item(0).contents = 'Marderabwehr jetzt aktivieren\\r';
-    report.reapply = await __cap.applyToDocument(doc, idm, params, ${J(work)});
-  } catch (e) { report.error = String((e && e.stack) || e); }
-  finally { if (doc && doc.isValid) { doc.close(idm.SaveOptions.NO); report.closed = true; } report.after = app.documents.length; }
+  const report = { before: app.documents.length, scenarios: {} };
+  const params = { decisionImages: { '1': 'processed-1.png', '2': 'processed-2.png' } };
+  const rect = (doc, i) => __cap.findNamed(doc.pages.item(i), '<<MainImage>>', false);
+  const scenarios = {
+    baseline: () => {},
+    unchangedReopen: () => {},
+    textEdited_p1: (doc) => { __cap.findNamed(doc.pages.item(0), '<<Headline>>', true).parentStory.paragraphs.item(0).contents = 'Marderabwehr jetzt aktivieren\\r'; },
+    imageMoved_p2: (doc) => { const r = rect(doc, 1); const g = r.allGraphics[0]; const b = Array.from(g.geometricBounds, Number); g.geometricBounds = [b[0] + 40, b[1], b[2] + 40, b[3]]; },
+    imageReplaced_p2: (doc) => { rect(doc, 1).place(${J(bg1)}); },
+    imageExtended_p1: (doc) => { const r = rect(doc, 0); const g = r.allGraphics[0]; const b = Array.from(g.geometricBounds, Number); g.geometricBounds = [b[0], b[1] - 60, b[2], b[3] + 60]; },
+    pageResized: (doc) => { doc.documentPreferences.pageHeight = 1000; },
+  };
+  for (const [name, tamper] of Object.entries(scenarios)) {
+    let doc = null;
+    const out = {};
+    try {
+      doc = await app.open(${J(join(work, 'e2e.indd'))});
+      tamper(doc);
+      const res = await __cap.applyToDocument(doc, idm, params, ${J(work)});
+      for (const p of res.pages) out[p.page] = p.status + (p.applied && p.applied.length ? ' ' + p.applied.map((a) => a.role + '=' + a.name).join(', ') : '') + (p.reason ? ' — ' + p.reason : '');
+    } catch (e) { out.error = String((e && e.stack) || e); }
+    finally { if (doc && doc.isValid) doc.close(idm.SaveOptions.NO); }
+    report.scenarios[name] = out;
+  }
+  report.after = app.documents.length;
   ${writeReport('3-apply.report.json')}
 })();
 `)

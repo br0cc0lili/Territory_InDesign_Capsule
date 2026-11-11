@@ -24,7 +24,8 @@
 //   colorInputPrefix default "color-input-"  → color-input-<page>.png, layout-report.json
 // apply:
 //   decisionImages   { "<page name>": "<processed image>" } — per page decisions
-//   verifyLayout     default true: re-measure, refuse decisions for another geometry
+//   verifyLayout     default true: re-measure + re-render the page; refuse decisions
+//                    made for other text geometry, page size or background render
 //   outputDocument   default "colored-<targetDocument>"
 //   decisionImage    optional: processed image (asset) whose XMP carries the
 //                    decision — applied to every page; without it each page's
@@ -37,6 +38,7 @@ const core = require('./apply-core.js')
 const measure = require('./measure-core.js')
 const X = require('../../photoshop-action-v2/src/decision-xmp.js')
 const { withConfigChunk } = require('../../palette-picker/src/config-png.js')
+const { pngPixelDigest } = require('./png-digest.js')
 
 const req = (m) => require(m) // eslint-disable-line
 const msg = (e) => String((e && e.message) || e).slice(0, 500)
@@ -47,15 +49,17 @@ function resolveIn(base, rel) {
   return base.replace(/[\\/]+$/, '') + sep + rel.replace(/[\\/]+/g, sep)
 }
 
+// "c:\\wf\\a.png" → file:///c:/wf/a.png ; "/tmp/a.png" → file:///tmp/a.png
+const fileUrl = (p) => /^[A-Za-z]:/.test(p) ? 'file:///' + p.replace(/\\/g, '/') : 'file://' + p
 async function readBytes(path) {
   const uxp = req('uxp')
-  const entry = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path)
+  const entry = await uxp.storage.localFileSystem.getEntryWithUrl(fileUrl(path))
   return new Uint8Array(await entry.read({ format: uxp.storage.formats.binary }))
 }
 const readFileText = async (path) => X.xmpTextFromBytes(await readBytes(path))
 async function writeBytes(path, bytes) {
   const uxp = req('uxp')
-  const entry = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path)
+  const entry = await uxp.storage.localFileSystem.getEntryWithUrl(fileUrl(path))
   await entry.write(bytes, { format: uxp.storage.formats.binary })
 }
 
@@ -97,11 +101,12 @@ async function measureDocument(doc, idm, params, workingFolder) {
     try {
       const m = measure.measurePage(page, options)
       if (m.error) { pages.push(Object.assign(entry, { status: 'skipped', reason: m.error, warnings: m.warnings || [] })); continue }
-      const config = measure.configFor(page.name, m.textLayout, params.palette)
       const rel = pageFile(prefix, page)
       const path = resolveIn(workingFolder, rel)
       exportPagePng(doc, page, [m.frame], path, idm, params.renderDpi || 72)
-      await writeBytes(path, withConfigChunk(await readBytes(path), JSON.stringify(config)))
+      const render = await readBytes(path)
+      const config = measure.configFor(page.name, m.textLayout, params.palette, pngPixelDigest(render))
+      await writeBytes(path, withConfigChunk(render, JSON.stringify(config)))
       pages.push(Object.assign(entry, { status: 'measured', file: rel, layoutId: config.id, roles: m.textLayout.roles.map((r) => ({ role: r.role, lines: r.lines.length, fontSizePt: r.fontSizePt })), warnings: m.warnings }))
     } catch (e) {
       pages.push(Object.assign(entry, { status: 'skipped', reason: msg(e), warnings: [] }))
@@ -132,8 +137,19 @@ async function applyToDocument(doc, idm, params, workingFolder) {
         pageGiven = rel ? { decision: X.extractFromXmp(await readFileText(resolveIn(workingFolder, rel))), source: `decisionImages[${page.name}] ${rel}` } : { decision: null, source: 'no decision image for this page' }
       }
       if (pageGiven && pageGiven.decision && params.verifyLayout !== false && /^layout\//.test(pageGiven.decision.configId || '')) {
-        const m = measure.measurePage(page, options) // same geometry as when it was measured?
-        pageOptions = Object.assign({}, options, { expectConfigId: m.error ? '(page not measurable)' : measure.layoutId(page.name, m.textLayout) })
+        // same geometry and same background render as when it was measured?
+        const m = measure.measurePage(page, options)
+        let expect = '(page not measurable)'
+        if (!m.error) {
+          let digest
+          if (/\./.test(pageGiven.decision.configId.split('/').pop())) { // decision carries a render digest
+            const check = resolveIn(workingFolder, pageFile('_verify-', page))
+            exportPagePng(doc, page, [m.frame], check, idm, params.renderDpi || 72)
+            digest = pngPixelDigest(await readBytes(check))
+          }
+          expect = measure.layoutId(page.name, m.textLayout, digest)
+        }
+        pageOptions = Object.assign({}, options, { expectConfigId: expect })
       }
       r = await core.applyToPage(doc, page, idm, pageOptions, pageGiven, readFileText)
       if (r.status === 'skipped' && pageOptions.expectConfigId && /^decision is for config/.test(r.reason || '')) r.reason = 'layout changed since Color Detection — ' + r.reason
@@ -144,10 +160,14 @@ async function applyToDocument(doc, idm, params, workingFolder) {
   return { pages, summary: { applied: count('applied'), review: count('review'), skipped: count('skipped') } }
 }
 
+// the InDesign API passes 'parameters={…}' as script.args[0]
 async function main() {
+  return runWithArgs(String(req('uxp').script.args[0] || ''))
+}
+
+async function runWithArgs(raw) {
   const idm = req('indesign')
   const uxp = req('uxp')
-  const raw = String(uxp.script.args[0] || '')
   const all = JSON.parse(raw.slice(raw.indexOf('=') + 1))
   const params = all.params || (all.input && all.input.params)
   if (!params || typeof params !== 'object') throw new Error('missing params')
@@ -158,11 +178,11 @@ async function main() {
   if (params.operation === 'measure') {
     try {
       const result = await measureDocument(doc, idm, params, wf)
-      const folder = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + wf.replace(/[\\/]+$/, ''))
+      const folder = await uxp.storage.localFileSystem.getEntryWithUrl(fileUrl(wf.replace(/[\\/]+$/, '')))
       const f = await folder.createFile('layout-report.json', { overwrite: true })
       await f.write(JSON.stringify(result, null, 2))
       const files = result.pages.filter((p) => p.file).map((p) => ({ path: p.file, data: null }))
-      return { status: 'SUCCESS', assetsToBeUploaded: files.concat([{ path: 'layout-report.json', data: null }]), data: result.summary }
+      return { status: 'SUCCESS', assetsToBeUploaded: files.concat([{ path: 'layout-report.json', data: null }]), dataURL: 'layout-report.json' }
     } finally {
       try { doc.close(idm.SaveOptions.NO) } catch (e) { /* already closed */ }
     }
@@ -171,16 +191,16 @@ async function main() {
     const result = await applyToDocument(doc, idm, params, wf)
     doc.save(resolveIn(wf, outRel))
     const reportRel = params.reportFile || 'color-decision-report.json'
-    const folder = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + wf.replace(/[\\/]+$/, ''))
+    const folder = await uxp.storage.localFileSystem.getEntryWithUrl(fileUrl(wf.replace(/[\\/]+$/, '')))
     const f = await folder.createFile(reportRel, { overwrite: true })
     await f.write(JSON.stringify(result, null, 2))
     if (params.failOnSkipped && result.summary.skipped) {
-      return { status: 'FAILURE', errorCode: 'capability_error', errorString: `text colour not applied on ${result.summary.skipped} page(s)`, data: result }
+      return { status: 'FAILURE', errorCode: 'capability_error', errorString: `text colour not applied on ${result.summary.skipped} page(s)` }
     }
-    return { status: 'SUCCESS', assetsToBeUploaded: [{ path: outRel, data: null }, { path: reportRel, data: null }], data: result.summary }
+    return { status: 'SUCCESS', assetsToBeUploaded: [{ path: outRel, data: null }, { path: reportRel, data: null }], dataURL: reportRel }
   } finally {
     try { doc.close(idm.SaveOptions.NO) } catch (e) { /* already closed */ }
   }
 }
 
-module.exports = { main, applyToDocument, measureDocument, exportPagePng, resolveIn, findNamed: core.findNamed, measure }
+module.exports = { main, runWithArgs, applyToDocument, measureDocument, exportPagePng, resolveIn, fileUrl, pngPixelDigest, findNamed: core.findNamed, measure }

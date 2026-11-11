@@ -17,13 +17,16 @@
 //
 //   node poc/photoshop-action-v2/build.mjs [--config <json>] [--background <png>] [--out <json>]
 import { build } from 'esbuild'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeConfigPng } from './make-config-png.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DIST = join(HERE, 'dist')
+// atomic: test files build in parallel — a reader must never see a half-written script
+let seq = 0
+function writeAtomic(path, data) { const tmp = `${path}.${process.pid}.${seq++}.tmp`; writeFileSync(tmp, data); renameSync(tmp, path) }
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const configFile = resolve(arg('--config', join(HERE, 'test-data/config.marderabwehr.json')))
 const background = arg('--background', '')
@@ -61,8 +64,8 @@ export async function buildAll() {
   // *.noawait.psjs: Adobe's documented style (bare call) for the cloud comparison.
   const run = 'try { await __colorDetection.run(); } catch (e) { console.error(e); }\n'
   const runNoAwait = 'Promise.resolve(__colorDetection.run()).catch(function (e) { console.error(e) });\n'
-  writeFileSync(join(DIST, 'color-detection.psjs'), await bundle(run))
-  writeFileSync(join(DIST, 'color-detection.embedded.psjs'), await bundle(run, config))
+  writeAtomic(join(DIST, 'color-detection.psjs'), await bundle(run))
+  writeAtomic(join(DIST, 'color-detection.embedded.psjs'), await bundle(run, config))
   if (background && localOut) {
     const harness = `
 await (async function localHarness() {
@@ -91,7 +94,7 @@ await (async function localHarness() {
   }
 })();
 `
-    writeFileSync(join(DIST, 'color-detection.local-test.psjs'), await bundle(harness, config))
+    writeAtomic(join(DIST, 'color-detection.local-test.psjs'), await bundle(harness, config))
   }
   const script = readFileSync(join(DIST, 'color-detection.psjs'), 'utf8')
   const request = {
@@ -102,22 +105,22 @@ await (async function localHarness() {
     },
     outputs: [{ mediaType: 'application/json', destination: { validityPeriod: 3600 }, scriptOutputPattern: 'color-decision.json' }],
   }
-  writeFileSync(join(DIST, 'execute-actions.request.json'), JSON.stringify(request, null, 2) + '\n')
+  writeAtomic(join(DIST, 'execute-actions.request.json'), JSON.stringify(request, null, 2) + '\n')
 
   // --- "Photoshop action V2" node probe ---
   const probe = 'src/node-probe.js'
-  writeFileSync(join(DIST, 'node-probe.psjs'), await bundle(run, null, probe))
-  writeFileSync(join(DIST, 'node-probe.embedded.psjs'), await bundle(run, config, probe))
-  writeFileSync(join(DIST, 'node-probe.embedded.noawait.psjs'), await bundle(runNoAwait, config, probe))
+  writeAtomic(join(DIST, 'node-probe.psjs'), await bundle(run, null, probe))
+  writeAtomic(join(DIST, 'node-probe.embedded.psjs'), await bundle(run, config, probe))
+  writeAtomic(join(DIST, 'node-probe.embedded.noawait.psjs'), await bundle(runNoAwait, config, probe))
   // minimal smoke test (no bundling needed)
   const smoke = readFileSync(join(HERE, 'src/smoke.js'), 'utf8')
   if (!/\nawait main\(\)\s*$/.test(smoke)) throw new Error('smoke.js must end with "await main()"')
-  writeFileSync(join(DIST, 'smoke.psjs'), smoke)
-  writeFileSync(join(DIST, 'smoke.noawait.psjs'), smoke.replace(/\nawait main\(\)\s*$/, '\nmain()\n'))
+  writeAtomic(join(DIST, 'smoke.psjs'), smoke)
+  writeAtomic(join(DIST, 'smoke.noawait.psjs'), smoke.replace(/\nawait main\(\)\s*$/, '\nmain()\n'))
   // diagnostic: how Assets / input[0] / text values reach the script
   const discovery = readFileSync(join(HERE, 'src/input-discovery.js'), 'utf8')
   if (!/\nawait main\(\)\s*$/.test(discovery)) throw new Error('input-discovery.js must end with "await main()"')
-  writeFileSync(join(DIST, 'input-discovery.js'), discovery)
+  writeAtomic(join(DIST, 'input-discovery.js'), discovery)
   const probeDir = arg('--probe-dir', '')
   if (background && probeDir) {
     // simulate the node: the platform replaces __ADDITIONAL_CONTENTS_PATH_0__ with the Assets file
@@ -187,22 +190,22 @@ await (async function smokeHarness() {
   await out.write(JSON.stringify(status));
 })();
 `
-    writeFileSync(join(DIST, 'smoke.local-test.psjs'), smokeHarness.split('__ADDITIONAL_CONTENTS_PATH_0__').join(configPng))
+    writeAtomic(join(DIST, 'smoke.local-test.psjs'), smokeHarness.split('__ADDITIONAL_CONTENTS_PATH_0__').join(configPng))
     const code = (await bundle(harness, null, probe)).split('__ADDITIONAL_CONTENTS_PATH_0__').join(configPng)
-    writeFileSync(join(DIST, 'node-probe.local-test.psjs'), code)
+    writeAtomic(join(DIST, 'node-probe.local-test.psjs'), code)
   }
   // --- production: decision as XMP only (no visible change) ---
   // Errors from writing the decision propagate on purpose: the node run fails
   // rather than emitting an image without a decision.
   const production = await bundle('await __colorDetection.run();\n', null, 'src/production.js')
-  writeFileSync(join(DIST, 'color-decision.psjs'), production)
+  writeAtomic(join(DIST, 'color-decision.psjs'), production)
   // Workflow Builder's Script port takes a .js file — same script, .js name
-  writeFileSync(join(DIST, 'color-decision.js'), production)
+  writeAtomic(join(DIST, 'color-decision.js'), production)
   // only if the top-level-await form does not run in the node: errors are then
   // logged instead of failing the run
-  writeFileSync(join(DIST, 'color-decision.noawait.js'), production.replace(/\nawait __colorDetection\.run\(\);\n$/, '\nPromise.resolve(__colorDetection.run()).catch(function (e) { console.error(e) });\n'))
+  writeAtomic(join(DIST, 'color-decision.noawait.js'), production.replace(/\nawait __colorDetection\.run\(\);\n$/, '\nPromise.resolve(__colorDetection.run()).catch(function (e) { console.error(e) });\n'))
   const variants = readdirSync(join(HERE, 'test-data')).map((f) => /^config\.(.+)\.json$/.exec(f)).filter(Boolean).map((m) => m[1]).filter((v) => v !== 'marderabwehr')
-  for (const v of variants) writeFileSync(join(DIST, `config.${v}.png`), await makeConfigPng(readFileSync(join(HERE, 'test-data', `config.${v}.json`), 'utf8')))
+  for (const v of variants) writeAtomic(join(DIST, `config.${v}.png`), await makeConfigPng(readFileSync(join(HERE, 'test-data', `config.${v}.json`), 'utf8')))
   if (background && probeDir) {
     const saveAs = {
       png: { _obj: 'PNGFormat', method: { _enum: 'PNGMethod', _value: 'quick' } },
@@ -241,7 +244,7 @@ await (async function productionHarness() {
 })();
 `
       const code = (await bundle(harness, null, 'src/production.js')).split('__ADDITIONAL_CONTENTS_PATH_0__').join(join(DIST, `config.${v}.png`))
-      writeFileSync(join(DIST, `color-decision.local-${v}.psjs`), code)
+      writeAtomic(join(DIST, `color-decision.local-${v}.psjs`), code)
     }
   }
   return { scriptBytes: Buffer.byteLength(script) }

@@ -18,11 +18,14 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const DIST = join(HERE, 'dist')
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 
+// current manifest format (ffs-indesign-API "Key Concepts", 2026): id, name rules,
+// appVersionStrategy instead of min/maxVersion
 export const MANIFEST = {
   manifestVersion: '1.0.0',
-  name: 'territory-apply-color-decision',
-  version: '0.1.0',
-  host: { app: 'indesign', minVersion: '18.4.0', maxVersion: '99.9.9' },
+  id: 'territory-color-decision',
+  name: 'territory/color-decision',
+  version: '0.2.0',
+  host: { app: 'indesign', appVersionStrategy: 'latest_version' },
   apiEntryPoints: [{ type: 'capability', path: 'apply-color-decision.idjs', language: 'uxpscript' }],
 }
 
