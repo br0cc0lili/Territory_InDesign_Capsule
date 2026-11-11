@@ -76,7 +76,7 @@ describe('measure-core', () => {
 })
 
 describe('measured layout → unchanged production script → apply with layout check', () => {
-  it('independent headline/subline decision, bound to the geometry; a changed layout is refused', async () => {
+  it('ONE shared colour for headline + subline (split background → best shared colour, REVIEW), bound to the geometry; a changed layout is refused', async () => {
     const pg = fakePage([['Service Termin', 90, [[137.5, 60, 627]]], ['Jetzt online buchen', 40, [[744.35, 60, 368]]]])
     const m = measure.measurePage(pg.page)
     const config = measure.configFor('1', m.textLayout)
@@ -88,11 +88,14 @@ describe('measured layout → unchanged production script → apply with layout 
     await run.finished
     const d = X.extractFromXmp(run.xmp())
     expect(d.configId).toBe(config.id)
-    expect(d.roles.map((r: any) => [r.role, r.swatch.name, r.readability])).toEqual([['headline', 'White RGB', 'OK'], ['subline', 'Audi Black RGB', 'OK']])
+    expect(new Set(d.roles.map((r: any) => r.swatch.id)).size).toBe(1) // no longer White / Black
+    expect(d.status).toBe('review') // neither colour reaches 3:1 on both halves
+    expect(d.roles.filter((r: any) => r.readability === 'LOW')).toHaveLength(1)
+    const shared = d.shared.name
     // apply: re-measure → same id → applied
     const ok = await core.applyToPage(fakeDoc(), pg.page, idm, { expectConfigId: measure.layoutId('1', measure.measurePage(pg.page).textLayout) }, { decision: d, source: 'test' })
-    expect(ok.status).toBe('applied')
-    expect(pg.paras.map((p) => p.fillColor.name)).toEqual(['White RGB', 'Audi Black RGB'])
+    expect(ok.status).toBe('review') // applied, flagged
+    expect(pg.paras.map((p) => p.fillColor.name)).toEqual([shared, shared])
     // text refitted after detection → different geometry → refused
     pg.lines[0].endHorizontalOffset = 800
     const stale = await core.applyToPage(fakeDoc(), pg.page, idm, { expectConfigId: measure.layoutId('1', measure.measurePage(pg.page).textLayout) }, { decision: d, source: 'test' })

@@ -9,8 +9,9 @@
 //     which the plugin's pageWarnings() already reads
 //   - below the readability threshold the best approved colour is STILL applied
 //     and reported (status "review"), exactly as the plugin does
-// Status "error", a missing/foreign decision or a config mismatch → nothing is
-// applied (template colours stay) and the page is reported.
+// Status "error", a missing/foreign decision, a config mismatch, or a decision
+// that is not ONE shared colour for all roles → nothing is applied (template
+// colours stay) and the page is reported.
 //
 // DOM-generic: works with InDesign's UXP DOM and with test doubles.
 const X = require('../../photoshop-action-v2/src/decision-xmp.js')
@@ -39,11 +40,16 @@ function findNamed(page, name, wantText) {
 // → { ok, reason? }
 function validateDecision(d, opts) {
   if (!d) return { ok: false, reason: 'no Color Decision found' }
-  if (d.schema !== X.SCHEMA) return { ok: false, reason: `unknown decision schema ${d.schema}` }
+  if (!X.READABLE_SCHEMAS.includes(d.schema)) return { ok: false, reason: `unknown decision schema ${d.schema}` }
   if (d.status === 'error') return { ok: false, reason: `Color Detection failed: ${d.error || 'unknown error'}` }
   if (!['ok', 'review'].includes(d.status)) return { ok: false, reason: `unexpected status ${d.status}` }
   if (opts && opts.expectConfigId && d.configId !== opts.expectConfigId) return { ok: false, reason: `decision is for config ${d.configId || '(none)'}, expected ${opts.expectConfigId}` }
   if (!Array.isArray(d.roles) || !d.roles.length) return { ok: false, reason: 'decision has no roles' }
+  // ONE shared text colour for headline and subline (requirement 2026-11-11)
+  if (d.schema !== X.SCHEMA) return { ok: false, reason: `decision format ${d.schema} (per-role colours) — re-run Color Detection to get one shared colour` }
+  const ids = [...new Set(d.roles.filter((r) => r.swatch).map((r) => r.swatch.id))]
+  if (ids.length !== 1) return { ok: false, reason: `decision has ${ids.length ? 'different colours per role (' + ids.join(', ') + ')' : 'no colour'} — one shared colour is required` }
+  if (d.shared && d.shared.id !== ids[0]) return { ok: false, reason: `decision's shared colour ${d.shared.id} differs from the role colour ${ids[0]}` }
   return { ok: true }
 }
 
@@ -96,7 +102,7 @@ async function decisionFromGraphic(graphic, readFileText) {
     const v = link.linkXmp.getProperty(X.NS, `${X.PREFIX}:ColorDecision`)
     if (v) {
       const d = JSON.parse(v)
-      if (d && d.schema === X.SCHEMA) return { decision: d, source: 'linkXmp' }
+      if (d && X.READABLE_SCHEMAS.includes(d.schema)) return { decision: d, source: 'linkXmp' } // validateDecision enforces v2 / shared
     }
   } catch (e) { /* fall back to the file */ }
   if (readFileText) {

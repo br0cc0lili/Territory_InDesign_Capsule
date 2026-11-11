@@ -29,10 +29,13 @@ export const TESTS = [
   { name: 'both-white', expect: 'headline White · subline White',
     paint: (x, y) => { const t = (x + y) / 2160; const v = Math.round(22 + 70 * t + ((x * 7 + y * 13) % 11)); return [v, v + 2, v + 10] },
     text: 'Night drive ready\rSubline sits on the dark texture', head: 80, sub: 34, gap: 24 },
-  { name: 'white-black', expect: 'headline White · subline Audi Black',
+  { name: 'both-black', expect: 'ONE colour: Audi Black for headline + subline',
+    paint: (x, y) => { const t = (x + y) / 2160; const v = Math.round(236 - 40 * t - ((x * 5 + y * 11) % 9)); return [v, v, v - 4] },
+    text: 'Daylight edition\rSubline sits on the light texture', head: 80, sub: 34, gap: 24 },
+  { name: 'split-shared', expect: 'ONE shared colour (no longer White/Black) → status review, one role LOW',
     paint: (x, y) => (y < 540 ? [28, 30, 36] : [234, 233, 228]),
     text: 'Split background\rSubline on the light half', head: 90, sub: 40, gap: 560 },
-  { name: 'review-low', expect: 'headline White OK · subline LOW → status review (optional test)',
+  { name: 'review-low', expect: 'ONE shared colour, subline over stripes LOW → status review (optional test)',
     paint: (x, y) => (y < 600 ? [26, 26, 30] : (Math.floor(x / 3) % 2 ? [250, 250, 250] : [8, 8, 8])),
     text: 'Contrast warning test\rSubline over fine black and white stripes', head: 80, sub: 34, gap: 560 },
 ]
@@ -79,7 +82,7 @@ await (async function measureTests() {
 if (step === 'finalize') {
   const { readConfigFile } = require('../photoshop-action-v2/src/config-input.js')
   const { makeConfigPng } = await import('../photoshop-action-v2/make-config-png.mjs')
-  const detect = require('../../src/nodes/color-detection/detect.js')
+  const { detectSharedTextColor } = require('../photoshop-action-v2/src/shared-color.js') // production selection
   const X = require('../photoshop-action-v2/src/decision-xmp.js')
   const raster = require('../../src/shared/raster.js')
   const report = JSON.parse(readFileSync(join(out, 'measure-tests.report.json'), 'utf8'))
@@ -99,7 +102,7 @@ if (step === 'finalize') {
     writeFileSync(join(out, `config-${t.name}.png`), await makeConfigPng(JSON.stringify(config)))
     writeFileSync(join(out, `config-${t.name}.json`), JSON.stringify(config, null, 2) + '\n')
     const image = await raster.decodeImage(bg)
-    const expected = X.compactDecision(detect.detectTextColors({ image, layout: config.textLayout, palette: config.palette, options: {} }), image)
+    const expected = X.compactDecision(detectSharedTextColor({ image, layout: config.textLayout, palette: config.palette, options: {} }), image)
     writeFileSync(join(out, `expected-${t.name}.json`), JSON.stringify(expected, null, 2) + '\n')
     summary.push(`${t.name}: ${expected.status} — ` + expected.roles.map((r) => `${r.role} ${r.swatch.name} ${r.weakestZone}:1 ${r.readability}`).join(' | '))
     // desktop check: the UNCHANGED script, Input Image = background, Assets = config PNG

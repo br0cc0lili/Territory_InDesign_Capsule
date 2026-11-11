@@ -1,5 +1,5 @@
 {
-  "schema": "territory.colorDecision/1",
+  "schema": "territory.colorDecision/2",
   "status": "ok",
   "image": {
     "width": 1080,
@@ -75,5 +75,22 @@
       "warning": null
     }
   ],
-  "warnings": []
+  "warnings": [],
+  "colorMode": "shared",
+  "shared": {
+    "id": "Audi_Colour_Library_digital/White RGB",
+    "name": "White RGB",
+    "margin": 2.23,
+    "worstRole": "subline",
+    "ranking": [
+      [
+        "Audi_Colour_Library_digital/White RGB",
+        2.23
+      ],
+      [
+        "Audi_Colour_Library_digital/Audi Black RGB",
+        0.35
+      ]
+    ]
+  }
 }

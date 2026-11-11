@@ -1,5 +1,5 @@
 {
-  "schema": "territory.colorDecision/1",
+  "schema": "territory.colorDecision/2",
   "status": "ok",
   "image": {
     "width": 1080,
@@ -83,5 +83,30 @@
       "warning": null
     }
   ],
-  "warnings": []
+  "warnings": [],
+  "colorMode": "shared",
+  "shared": {
+    "id": "Audi_Colour_Library_digital/Grey 10 RGB",
+    "name": "Grey 10 RGB",
+    "margin": 1.77,
+    "worstRole": "subline",
+    "ranking": [
+      [
+        "Audi_Colour_Library_digital/Grey 10 RGB",
+        1.77
+      ],
+      [
+        "Audi_Colour_Library_digital/Grey 8 RGB",
+        1.39
+      ],
+      [
+        "Audi_Colour_Library_digital/Audi Progressive Red RGB",
+        0.53
+      ],
+      [
+        "Audi_Colour_Library_digital/Audi Black RGB",
+        0.35
+      ]
+    ]
+  }
 }

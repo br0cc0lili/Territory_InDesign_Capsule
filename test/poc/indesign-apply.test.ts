@@ -56,21 +56,39 @@ describe('apply-core (plugin conventions)', () => {
     expect(r.warnings.filter((w: any) => String(w).startsWith('low text contrast'))).toHaveLength(2)
   })
   it('reuses a template colour of the same name; hex-only swatches become RGB', async () => {
-    const doc = fakeDoc(['White RGB'])
+    const reuse = fakePage(['H', 'S'], JSON.stringify(decisionOf('audi-core')))
+    await core.applyToPage(fakeDoc(['White RGB']), reuse.page, idm, {}, null)
+    expect(reuse.paras.map((x) => x.fillColor.preexisting)).toEqual([true, true])
     const d = decisionOf('audi-core')
-    d.roles[1].swatch = { id: 'x/Red', name: 'Audi Progressive Red RGB', rgb: [245, 5, 55], hex: '#f50537' }
-    const p = fakePage(['H', 'S'], JSON.stringify(d))
-    await core.applyToPage(doc, p.page, idm, {}, null)
-    expect(p.paras[0].fillColor.preexisting).toBe(true)
-    expect(p.paras[1].fillColor).toMatchObject({ space: 'rgb', colorValue: [245, 5, 55] })
-  })
-  it('print (CMYK) swatches are created in CMYK with the ASE values (Audi Black CMYK = C40 K100)', async () => {
-    const d = decisionOf('black-white-print')
-    d.roles[1].swatch = JSON.parse(readFileSync(join(POC, 'config.black-white-print.json'), 'utf8')).palette.swatches[0]
+    const red = { id: 'x/Red', name: 'Audi Progressive Red RGB', rgb: [245, 5, 55], hex: '#f50537' }
+    d.roles.forEach((r: any) => { r.swatch = red }); d.shared.id = red.id
     const p = fakePage(['H', 'S'], JSON.stringify(d))
     await core.applyToPage(fakeDoc(), p.page, idm, {}, null)
-    expect(p.paras[0].fillColor).toMatchObject({ name: 'White CMYK', space: 'cmyk', colorValue: [0, 0, 0, 0] })
-    expect(p.paras[1].fillColor).toMatchObject({ name: 'Audi Black CMYK', space: 'cmyk', colorValue: [40, 0, 0, 100] })
+    expect(p.paras.map((x) => x.fillColor)).toEqual([expect.objectContaining({ space: 'rgb', colorValue: [245, 5, 55] }), expect.objectContaining({ space: 'rgb', colorValue: [245, 5, 55] })])
+  })
+  it('print (CMYK) swatches are created in CMYK with the ASE values (White CMYK; Audi Black CMYK = C40 K100)', async () => {
+    const white = fakePage(['H', 'S'], JSON.stringify(decisionOf('black-white-print')))
+    await core.applyToPage(fakeDoc(), white.page, idm, {}, null)
+    expect(white.paras.map((x) => x.fillColor)).toEqual([0, 1].map(() => expect.objectContaining({ name: 'White CMYK', space: 'cmyk', colorValue: [0, 0, 0, 0] })))
+    const d = decisionOf('black-white-print')
+    const black = JSON.parse(readFileSync(join(POC, 'config.black-white-print.json'), 'utf8')).palette.swatches[0]
+    d.roles.forEach((r: any) => { r.swatch = black }); d.shared.id = black.id
+    const p = fakePage(['H', 'S'], JSON.stringify(d))
+    await core.applyToPage(fakeDoc(), p.page, idm, {}, null)
+    expect(p.paras.map((x) => x.fillColor)).toEqual([0, 1].map(() => expect.objectContaining({ name: 'Audi Black CMYK', space: 'cmyk', colorValue: [40, 0, 0, 100] })))
+  })
+  it('enforces ONE shared colour: mixed role colours, a v1 (per-role) decision or a mismatching shared id are refused', async () => {
+    const mixed = decisionOf('black-white')
+    mixed.roles[1].swatch = JSON.parse(readFileSync(join(POC, 'config.black-white.json'), 'utf8')).palette.swatches[0] // Audi Black on the subline only
+    const p1 = fakePage(['H', 'S'], JSON.stringify(mixed))
+    expect(await core.applyToPage(fakeDoc(), p1.page, idm, {}, null)).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/different colours per role .* one shared colour is required/) })
+    const v1 = { ...decisionOf('black-white'), schema: 'territory.colorDecision/1' }
+    const p2 = fakePage(['H', 'S'], JSON.stringify(v1))
+    expect(await core.applyToPage(fakeDoc(), p2.page, idm, {}, null)).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/per-role colours.*re-run Color Detection/) })
+    const mismatch = decisionOf('black-white'); mismatch.shared.id = 'Audi_Colour_Library_digital/Audi Black RGB'
+    const p3 = fakePage(['H', 'S'], JSON.stringify(mismatch))
+    expect(await core.applyToPage(fakeDoc(), p3.page, idm, {}, null)).toMatchObject({ status: 'skipped', reason: expect.stringMatching(/shared colour .* differs/) })
+    for (const p of [p1, p2, p3]) expect(p.paras.map((x) => x.fillColor.name)).toEqual(['Black', 'Black']) // template colours stay
   })
   it('fail closed: error status, no decision, wrong config → nothing applied, template colours stay', async () => {
     const err = fakePage(['H', 'S'], JSON.stringify(X.errorDecision('bad config')))

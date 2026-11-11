@@ -194,3 +194,12 @@ See `indesign-apply/stage-test/STAGE-TEST.md` for:
 The layout fingerprint now combines the geometry hash with a digest of the background render, so it covers text, page size, image content and placement, and extension results.
 
 The disposable test document and the InDesign API contract (`runWithArgs`) were rehearsed locally. Nothing was registered or executed on Stage.
+
+## Update 2026-11-11 (5): one shared text colour
+
+Headline and subline always use the **same** colour.
+- **Selection:** `photoshop-action-v2/src/shared-color.js` picks the candidate with the best worst-role margin (score ÷ threshold). The weakest-zone P10 scoring is unchanged and `detect.js` is not modified.
+- **When neither colour passes on both roles:** the best shared colour is still chosen, the failing role is LOW, and the status is review.
+- **Decision format:** v2 (`colorMode: "shared"`).
+- **InDesign apply:** refuses per-role (v1) or mixed decisions.
+- **Standalone tests:** see `standalone-cd/WORKFLOW-BUILDER.md`. Local bundle 0.3.0; Stage is still registered with 0.2.0, which would need an update after approval.

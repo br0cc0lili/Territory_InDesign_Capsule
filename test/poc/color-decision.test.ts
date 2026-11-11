@@ -14,6 +14,7 @@ import { buildAll } from '../../poc/photoshop-action-v2/build.mjs'
 // @ts-ignore — .mjs
 import { makeConfigPng } from '../../poc/photoshop-action-v2/make-config-png.mjs'
 import X from '../../poc/photoshop-action-v2/src/decision-xmp.js'
+import shared from '../../poc/photoshop-action-v2/src/shared-color.js'
 import { SAMPLE_XMP, runProduction } from '../helpers/ps-sandbox'
 
 const POC = join(__dirname, '../../poc/photoshop-action-v2')
@@ -63,7 +64,7 @@ describe('production script (Photoshop action V2, simulated sandbox)', () => {
     await run.finished
     expect(new Set(run.calls)).toEqual(new Set(['get', 'set']))
     const d = X.extractFromXmp(run.xmp())
-    const expected = X.compactDecision(detect.detectTextColors({ image: synth, layout: synthConfig.textLayout, palette: synthConfig.palette, options: {} }), synth)
+    const expected = X.compactDecision(shared.detectSharedTextColor({ image: synth, layout: synthConfig.textLayout, palette: synthConfig.palette, options: {} }), synth)
     expect(withoutEngine(d)).toEqual(JSON.parse(JSON.stringify(expected)))
     expect(d.configId).toBe('synthetic')
     expect(d.engine).toMatchObject({ pixels: 'imaging.getPixels', config: 'assets (png text chunk)', host: 'Photoshop 27.10.0' })
@@ -101,18 +102,43 @@ describe('production script (Photoshop action V2, simulated sandbox)', () => {
     expect(pick('black-white')).toEqual(['headline White RGB OK', 'subline White RGB OK'])
     expect(got['black-white-print'].roles[0].swatch).toMatchObject({ name: 'White CMYK', model: 'CMYK', values: [0, 0, 0, 0] })
   })
-  it('Audi Black + White (original ASE definitions): headline and subline choose independently', async () => {
+  it('Audi Black + White (original ASE definitions): ONE shared colour; split background → best shared colour + REVIEW', async () => {
     const cfg = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8'))
     expect(cfg.palette.swatches.map((s: any) => [s.id, s.model, s.values])).toEqual([
       ['Audi_Colour_Library_digital/Audi Black RGB', 'RGB', [0, 0, 0]], ['Audi_Colour_Library_digital/White RGB', 'RGB', [1, 1, 1]]])
     const print = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white-print.json'), 'utf8'))
     expect(print.palette.swatches.map((s: any) => [s.name, s.model, s.values.map((v: number) => +v.toFixed(3))])).toEqual([['Audi Black CMYK', 'CMYK', [0.4, 0, 0, 1]], ['White CMYK', 'CMYK', [0, 0, 0, 0]]])
-    // dark behind the headline, light behind the subline (same 1080 pt page as the config)
-    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [25, 25, 30] : [235, 235, 230])))
     const png = new Uint8Array(await makeConfigPng(JSON.stringify(cfg)))
-    const run = runProduction(withPath(script), img, { '/job/assets/config.png': png })
-    await run.finished
-    const d = X.extractFromXmp(run.xmp())
-    expect(d.roles.map((r: any) => [r.role, r.swatch.name, r.readability])).toEqual([['headline', 'White RGB', 'OK'], ['subline', 'Audi Black RGB', 'OK']])
+    const decide = async (img: any) => { const run = runProduction(withPath(script), img, { '/job/assets/config.png': png }); await run.finished; return X.extractFromXmp(run.xmp()) }
+    // dark everywhere → White for both; light everywhere → Audi Black for both
+    const dark = await decide(await raster.decodeImage(await makePng(540, 540, () => [25, 25, 30])))
+    expect(dark.roles.map((r: any) => [r.role, r.swatch.name, r.readability])).toEqual([['headline', 'White RGB', 'OK'], ['subline', 'White RGB', 'OK']])
+    expect(dark).toMatchObject({ schema: 'territory.colorDecision/2', colorMode: 'shared', status: 'ok', shared: { name: 'White RGB', worstRole: expect.any(String) } })
+    const light = await decide(await raster.decodeImage(await makePng(540, 540, () => [235, 235, 230])))
+    expect(new Set(light.roles.map((r: any) => r.swatch.name))).toEqual(new Set(['Audi Black RGB']))
+    // dark behind the headline, light behind the subline: no single colour reaches 3:1 on both →
+    // still ONE colour (best worst-role margin), the role it fails is LOW, status review
+    const split = await decide(await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [25, 25, 30] : [235, 235, 230]))))
+    expect(new Set(split.roles.map((r: any) => r.swatch.id)).size).toBe(1)
+    expect(split.status).toBe('review')
+    expect(split.roles.filter((r: any) => r.readability === 'LOW')).toHaveLength(1)
+    expect(split.warnings.some((w: string) => w.startsWith('low text contrast'))).toBe(true)
+    // the original swatch definition travels unchanged
+    expect(split.shared.ranking.map((x: any) => x[0]).sort()).toEqual(['Audi_Colour_Library_digital/Audi Black RGB', 'Audi_Colour_Library_digital/White RGB'])
+  })
+  it('shared choice maximises the WORST role, not the average contrast', async () => {
+    // headline area black, subline area light grey. White: ~21:1 / ~1.6:1 (high average, bad worst role);
+    // Grey 5 (#808080): ~5.3:1 / ~2.4:1 (lower average, better worst role) → Grey must win, still LOW → review
+    const layout = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8')).textLayout
+    const palette = { swatches: [{ id: 'w', name: 'White', model: 'RGB', values: [1, 1, 1] }, { id: 'g', name: 'Grey 5', model: 'RGB', values: [128 / 255, 128 / 255, 128 / 255] }] }
+    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [0, 0, 0] : [200, 200, 200])))
+    const r = shared.detectSharedTextColor({ image: img, layout, palette, options: {} })
+    const roleScore = (id: string, role: string) => r.roles.find((x: any) => x.role === role).ranking.find((x: any) => x.id === id).weakestZone
+    const avg = (id: string) => (roleScore(id, 'headline') + roleScore(id, 'subline')) / 2
+    expect(avg('w')).toBeGreaterThan(avg('g')) // White has the better average …
+    expect(r.selection.swatch.name).toBe('Grey 5') // … but Grey has the better worst role
+    expect(r.roles.map((x: any) => x.color.name)).toEqual(['Grey 5', 'Grey 5'])
+    expect(r.status).toBe('review')
+    expect(r.selection.worstRole).toBe('subline')
   })
 })

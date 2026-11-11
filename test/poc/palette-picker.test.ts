@@ -75,17 +75,18 @@ describe('palette picker model', () => {
 })
 
 describe('picker config → unchanged production script', () => {
-  it('only the selected colours compete, headline and subline decide independently, CMYK kept', async () => {
+  it('only the selected colours compete, ONE shared colour for both roles, CMYK kept', async () => {
     const { swatches } = M.loadPaletteFile('brand.ase', ASE)
     const cfg = M.buildConfig({ paletteName: 'brand.ase', swatches, selectedIds: ['Brand_print/Brand Black', 'Brand_print/Brand White'], textLayout: LAYOUT })
     const png = cpng.withConfigChunk(await makePng(8, 8, () => [0, 0, 0]), JSON.stringify(cfg))
     expect(cfgIn.readConfigFile({ readFileSync: () => png }, '/x').config).toEqual(cfg) // what the script reads
-    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [25, 25, 30] : [235, 235, 230])))
+    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [235, 235, 230] : [215, 215, 210]))) // light background
     const run = runProduction(script.split('__ADDITIONAL_CONTENTS_PATH_0__').join('/job/assets/config.png'), img, { '/job/assets/config.png': png })
     await run.finished
     const d = X.extractFromXmp(run.xmp())
     expect(d.configId).toBe(cfg.id)
-    expect(d.roles.map((r: any) => [r.role, r.swatch.name, r.swatch.model, r.readability])).toEqual([['headline', 'Brand White', 'CMYK', 'OK'], ['subline', 'Brand Black', 'CMYK', 'OK']])
+    expect(d.roles.map((r: any) => [r.role, r.swatch.name, r.swatch.model, r.readability])).toEqual([['headline', 'Brand Black', 'CMYK', 'OK'], ['subline', 'Brand Black', 'CMYK', 'OK']])
+    expect(d.shared.ranking.map((x: any) => x[0])).not.toContain('Brand_print/Brand Red')
     expect(d.roles.flatMap((r: any) => r.ranking.map((x: any) => x[0]))).not.toContain('Brand_print/Brand Red') // not selected
     expect(d.roles[1].swatch.values[0]).toBeCloseTo(0.4, 6)
   })

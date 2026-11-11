@@ -1,5 +1,5 @@
 {
-  "schema": "territory.colorDecision/1",
+  "schema": "territory.colorDecision/2",
   "status": "ok",
   "image": {
     "width": 1080,
@@ -77,5 +77,22 @@
       "warning": null
     }
   ],
-  "warnings": []
+  "warnings": [],
+  "colorMode": "shared",
+  "shared": {
+    "id": "Audi_Colour_Library_print/White CMYK",
+    "name": "White CMYK",
+    "margin": 2.23,
+    "worstRole": "subline",
+    "ranking": [
+      [
+        "Audi_Colour_Library_print/White CMYK",
+        2.23
+      ],
+      [
+        "Audi_Colour_Library_print/Audi Black CMYK",
+        0.35
+      ]
+    ]
+  }
 }

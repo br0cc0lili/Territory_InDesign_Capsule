@@ -17,7 +17,10 @@
 
 const NS = 'http://ns.territory-workflow.com/colordecision/1.0/'
 const PREFIX = 'tcd'
-const SCHEMA = 'territory.colorDecision/1'
+// v2 (2026-11-11): ONE shared colour for all roles (shared-color.js); v1 = per-role
+// colours — still readable, refused by the InDesign apply step
+const SCHEMA = 'territory.colorDecision/2'
+const READABLE_SCHEMAS = [SCHEMA, 'territory.colorDecision/1']
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const unesc = (s) => String(s)
@@ -43,6 +46,11 @@ function compactDecision(result, image, extra) {
       warning: r.warning || null,
     })),
     warnings: result.warnings || [],
+  }
+  if (result.selection && result.selection.mode === 'shared') {
+    d.colorMode = 'shared'
+    d.shared = { id: result.selection.swatch.id, name: result.selection.swatch.name, margin: result.selection.margin, worstRole: result.selection.worstRole,
+      ranking: result.selection.ranking.map((x) => [x.id, x.margin]) }
   }
   return extra ? Object.assign(d, extra) : d
 }
@@ -80,7 +88,7 @@ function extractFromXmp(text) {
     if (raw === null) continue
     try {
       const d = JSON.parse(unesc(raw))
-      if (d && d.schema === SCHEMA) return d
+      if (d && READABLE_SCHEMAS.includes(d.schema)) return d
     } catch (e) { /* try the next prefix */ }
   }
   return null
@@ -105,4 +113,4 @@ function xmpTextFromBytes(bytes) {
   return parts.join('\n')
 }
 
-module.exports = { NS, PREFIX, SCHEMA, compactDecision, errorDecision, insertIntoXmp, extractFromXmp, xmpTextFromBytes, esc, unesc }
+module.exports = { NS, PREFIX, SCHEMA, READABLE_SCHEMAS, compactDecision, errorDecision, insertIntoXmp, extractFromXmp, xmpTextFromBytes, esc, unesc }

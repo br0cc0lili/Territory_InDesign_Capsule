@@ -3,6 +3,8 @@
 //
 //   Input Image  background-only render (page with Headline/Subline hidden)
 //   Assets       config PNG: { textLayout, palette, options } (make-config-png.mjs)
+//   → ONE shared text colour for headline + subline (shared-color.js: best worst-role
+//     margin, weakest-zone P10 unchanged; LOW → status review)
 //   → Processed Image: the SAME pixels, plus the Color Decision as XMP in our
 //     namespace (decision-xmp.js). No banner, no layers, no extra rows,
 //     no other metadata touched.
@@ -13,7 +15,7 @@
 //     it and keeps the template colours (fail closed, visible in its report)
 //   - the decision cannot be written into the image → the script throws, so the
 //     node run fails instead of emitting an image without a decision
-const detect = require('../../../src/nodes/color-detection/detect.js')
+const { detectSharedTextColor } = require('./shared-color.js') // ONE colour for headline + subline
 const X = require('./decision-xmp.js')
 const { readConfigFile } = require('./config-input.js')
 const { readPixels } = require('./pixels.js')
@@ -58,7 +60,7 @@ async function run() {
     if (CONFIG_PATH === CONFIG_UNSET) throw new Error('no config — connect the config PNG to the Assets port')
     const { config, source } = readConfigFile(fs, CONFIG_PATH)
     const px = await readPixels(ps, doc)
-    const result = detect.detectTextColors({ image: px.image, layout: config.textLayout, palette: config.palette, options: config.options || {} })
+    const result = detectSharedTextColor({ image: px.image, layout: config.textLayout, palette: config.palette, options: config.options || {} })
     decision = X.compactDecision(result, px.image, {
       engine: { name: 'photoshop-action-v2', pixels: px.method, config: source, ms: Date.now() - t0, host: hostVersion() },
     })

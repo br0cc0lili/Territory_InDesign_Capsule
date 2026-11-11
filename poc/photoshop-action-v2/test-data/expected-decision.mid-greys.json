@@ -1,5 +1,5 @@
 {
-  "schema": "territory.colorDecision/1",
+  "schema": "territory.colorDecision/2",
   "status": "review",
   "image": {
     "width": 1080,
@@ -76,8 +76,8 @@
           1.58
         ],
         [
-          "Audi_Colour_Library_digital/Audi Black RGB",
-          1.23
+          "Audi_Colour_Library_digital/Grey 4 RGB",
+          1.16
         ]
       ],
       "warning": "low text contrast — subline Grey 5 RGB reaches 1.69:1 in its weakest part (needs 3:1); best of the selected colours"
@@ -86,5 +86,30 @@
   "warnings": [
     "low text contrast — headline Grey 5 RGB reaches 2.63:1 in its weakest part (needs 3:1); best of the selected colours",
     "low text contrast — subline Grey 5 RGB reaches 1.69:1 in its weakest part (needs 3:1); best of the selected colours"
-  ]
+  ],
+  "colorMode": "shared",
+  "shared": {
+    "id": "Audi_Colour_Library_digital/Grey 5 RGB",
+    "name": "Grey 5 RGB",
+    "margin": 0.56,
+    "worstRole": "subline",
+    "ranking": [
+      [
+        "Audi_Colour_Library_digital/Grey 5 RGB",
+        0.56
+      ],
+      [
+        "Audi_Colour_Library_digital/Audi Progressive Red RGB",
+        0.53
+      ],
+      [
+        "Audi_Colour_Library_digital/Grey 4 RGB",
+        0.39
+      ],
+      [
+        "Audi_Colour_Library_digital/Audi Black RGB",
+        0.35
+      ]
+    ]
+  }
 }
