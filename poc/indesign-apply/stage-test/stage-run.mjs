@@ -96,7 +96,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       for (const p of ['/v3/app-versions', '/v3/scripts']) {
         const r = await fetch(API + p, { headers: headers(c, t, false) })
         const body = await r.text()
-        console.log(`GET ${p}: HTTP ${r.status} ${body.slice(0, 600)}`)
+        console.log(`GET ${p}: HTTP ${r.status} ${body.replace(/"downloadurl":"[^"]*"/g, '"downloadurl":"<signed link redacted>"').slice(0, 900)}`)
       }
     } else if (cmd === 'register') {
       if (!existsSync(BUNDLE)) throw new Error('build the bundle first: node poc/indesign-apply/build.mjs')
@@ -113,7 +113,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const m = JSON.parse(execFileSync('unzip', ['-p', zip, 'manifest.json']).toString())
       const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false }
       const c = readEnv(opt('--env')); const t = await token(c)
-      const get = async () => { const r = await fetch(`${API}/v3/scripts/${m.name}`, { headers: headers(c, t, false) }); const j = await r.json(); if (!r.ok) throw new Error(`GET ${m.name}: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`); return j.scripts[0] }
+      // GET /v3/scripts/{name} lists EVERY retained version (oldest first) — the live one is the highest
+      const get = async () => { const r = await fetch(`${API}/v3/scripts/${m.name}`, { headers: headers(c, t, false) }); const j = await r.json(); if (!r.ok) throw new Error(`GET ${m.name}: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`); return j.scripts.reduce((x, y) => (newer(y.version, x.version) ? y : x)) }
       const before = await get()
       console.log(`live: ${before.scriptName} ${before.version} (${before.appVersionStrategy} ${before.majorAppVersion}.${before.minorAppVersion}) | bundle: ${m.name} ${m.version} (${m.host.appVersionStrategy} ${m.host.majorAppVersion}.${m.host.minorAppVersion})`)
       if (before.version !== expectCurrent) throw new Error(`live version is ${before.version}, expected ${expectCurrent} — nothing sent`)

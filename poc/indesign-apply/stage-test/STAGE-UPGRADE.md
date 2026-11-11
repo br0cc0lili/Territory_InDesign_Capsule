@@ -1,6 +1,6 @@
 # Stage upgrade: `territory/color-decision` 0.2.0 → 0.3.1
 
-Status: **prepared and validated, not executed.** Stage still runs 0.2.0.
+Status: **executed 2026-11-11 16:52 UTC (approved, Stage only). Stage runs 0.3.1;** 0.2.0 is retained by the API and backed up locally.
 
 ## How the InDesign API updates a registered script
 
@@ -89,3 +89,21 @@ E="/Users/wpp87117/Desktop/HEX x Adobe/Territory_Production_Workflow-wt/stage-co
 - **Rollback is prepared and tested in dry run:** an exact backup, a reproducible build, and a roll-forward package.
 - **Unknowns, recorded during the upgrade:** whether the execute URL stays stable, and how the platform handles in-flight jobs during an update (none exist).
 - **Conclusion:** safe to proceed with the Stage upgrade on approval. It does not unblock the cloud execution test by itself; that still needs presigned storage.
+
+## Result of the upgrade (2026-11-11)
+
+- **Ran** `update --expect-current 0.2.0 --confirm`. The POST was accepted, and the response gave `territory/color-decision` version `0.3.1`.
+- **Read-back finding:** `GET /v3/scripts/{name}` returns **every retained version, oldest first** (`0.2.0`, then `0.3.1`). `GET /v3/scripts` returns only the latest. The first runner version read entry `[0]`, so its verification reported 0.2.0 and wrote that into the local log and state. Both are corrected, and the runner now takes the highest version. Nothing was sent twice.
+
+**Verified (read-only):**
+
+| Check | Result |
+|---|---|
+| Live version | **0.3.1** (created 16:52:35 UTC); `GET /v3/scripts` lists only 0.3.1 |
+| App version | `fixed_major_and_minor_version` **21.6** (21.6 active) |
+| Execute URL | **Unchanged** (same script ID as the 0.2.0 registration); runs the latest version, 0.3.1 |
+| Stored 0.3.1 bundle | Byte-identical to the local `apply-color-decision.zip` (SHA-256 `90ecc934dfb4f5a4…`, rebuilt from `f6844aa`) |
+| Stored 0.2.0 bundle | Still retained by the API, identical to the backup (`c2969a1f…`) |
+| Local backups | `territory-color-decision-0.2.0.zip` (`c2969a1f…`), `rollback-0.2.0-code-as-0.3.2.zip` (`707ac2ba…`), `update-0.2.0-to-0.3.1.json` |
+
+**Rollback** is unchanged: roll forward with the 0.3.2 package and `--expect-current 0.3.1`.
