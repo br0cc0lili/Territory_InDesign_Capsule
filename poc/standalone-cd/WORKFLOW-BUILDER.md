@@ -14,7 +14,9 @@ Decision priority:
    - mostly dark → **White**;
    - mostly light → **Audi Black**;
    - exactly even → the better P10 over the whole area.
-4. **None** is readable in both → the best weakest-region contrast (the worst role's weakest-zone P10 ÷ its threshold); tiebreak: overall P10 of the combined text area.
+4. **None** is readable in both → the best weakest-region contrast (the worst role's weakest-zone P10 ÷ its threshold, the *normalised weakest-role score*); tiebreak: overall P10 of the combined text area.
+   - **Near tie:** if the candidates' normalised scores differ by **≤ 0.05** (0.15:1 at the 3:1 threshold, 0.225:1 at 4.5:1), the difference is visually negligible, so dark/light dominance picks among them (mostly dark → White, mostly light → Audi Black).
+   - **Meaningful difference:** a larger gap keeps the more readable colour, even against dominance.
 
 What it produces:
 - **LOW / REVIEW** only when the final colour misses a role's threshold.
@@ -46,10 +48,10 @@ Photoshop action V2 · Processed Image ──► [Output Image]   Output Formats
 |---|---|---|---|
 | 1 both-white | Dark texture; headline 80 pt, subline 34 pt near the top | White only | **ok**: **White** for both (11.69:1 / 12.05:1) |
 | 2 both-black | Light texture; same layout | Audi Black only | **ok**: **Audi Black** for both (14.98:1 / 14.98:1) |
-| 3 split-shared | Dark top / light bottom; headline 90 pt at the top, subline 40 pt at y ≈ 714 pt | neither | **review**: best weakest region → **Audi Black** for both (worst role 1.26:1 against White's 1.22:1). Headline 1.26:1 **LOW**, subline 17.27:1 OK |
-| 4 review-low (optional) | Dark top; subline over fine black/white stripes | neither | **review**: Audi Black for both. Headline 1.21:1 LOW, subline 1.05:1 LOW |
+| 3 split-shared | Dark top / light bottom; headline 90 pt at the top, subline 40 pt at y ≈ 714 pt | neither | **review**: near tie (normalised 0.42 vs 0.41, Δ 0.01 ≤ 0.05) and 78 % dark → **White** for both. Headline 16.66:1 OK, subline 1.22:1 **LOW** |
+| 4 review-low (optional) | Dark top; subline over fine black/white stripes | neither | **review**: near tie and 87 % dark → **White** for both. Headline 17.31:1 OK, subline 1.03:1 LOW |
 
-The automated tests cover the "several readable" branch: mid-dark → White, mid-light → Audi Black, and a light/dark texture → White. All of them are **ok without review**.
+The automated tests also cover a **meaningful** difference with neither colour readable (Audi Black 0.74 vs White 0.33): Audi Black is kept although the area is mostly dark. They also cover the "several readable" branch: mid-dark → White, mid-light → Audi Black, and a light/dark texture → White. All of them are **ok without review**.
 
 The processed image must look **identical** to the background: no banner, no text, 1080 × 1080.
 

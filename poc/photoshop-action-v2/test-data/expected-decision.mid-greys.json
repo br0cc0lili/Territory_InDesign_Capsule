@@ -91,7 +91,7 @@
   "shared": {
     "id": "Audi_Colour_Library_digital/Grey 5 RGB",
     "name": "Grey 5 RGB",
-    "basis": "none readable in both roles → best weakest-region contrast",
+    "basis": "none readable in both roles → near tie (Δ 0.04 ≤ 0.05) → predominantly dark",
     "darkShare": 0.93,
     "margin": 0.56,
     "worstRole": "subline",

@@ -219,3 +219,9 @@ Headline and subline always use the **same** colour.
 4. None → best weakest-region contrast, with the overall area P10 as tiebreaker.
 
 LOW / REVIEW only when the final colour fails a role. The split test now gives Audi Black with the headline LOW (review).
+
+## Update 2026-11-11 (8): near-tie tolerance
+
+When neither colour passes both roles and the normalised weakest-role scores differ by 0.05 or less, dark/light dominance decides. Larger gaps stay readability-first.
+
+The split test is now White, with the subline LOW (review).

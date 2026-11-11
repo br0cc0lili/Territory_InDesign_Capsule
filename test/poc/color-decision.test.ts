@@ -116,16 +116,15 @@ describe('production script (Photoshop action V2, simulated sandbox)', () => {
     expect(dark).toMatchObject({ schema: 'territory.colorDecision/2', colorMode: 'shared', status: 'ok', shared: { name: 'White RGB', worstRole: expect.any(String) } })
     const light = await decide(await raster.decodeImage(await makePng(540, 540, () => [235, 235, 230])))
     expect(new Set(light.roles.map((r: any) => r.swatch.name))).toEqual(new Set(['Audi Black RGB']))
-    // dark behind the headline, light behind the subline: NEITHER colour is readable in both roles →
-    // best weakest-region contrast (Audi Black's worst role beats White's), still ONE colour, review
+    // dark behind the (larger) headline, light behind the subline: NEITHER colour is readable in both
+    // roles and their weakest-role scores are a near tie (≤ NEAR_TIE) → dominance (mostly dark) → White,
+    // still ONE colour, the subline genuinely fails → LOW + review
     const split = await decide(await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [25, 25, 30] : [235, 235, 230]))))
-    expect(new Set(split.roles.map((r: any) => r.swatch.id)).size).toBe(1)
-    expect(split.shared.basis).toBe('none readable in both roles → best weakest-region contrast')
+    expect(split.roles.map((r: any) => [r.role, r.swatch.name, r.readability])).toEqual([['headline', 'White RGB', 'OK'], ['subline', 'White RGB', 'LOW']])
+    expect(split.shared.basis).toMatch(/^none readable in both roles → near tie \(Δ [0-9.]+ ≤ 0\.05\) → predominantly dark$/)
     expect(split.status).toBe('review')
-    expect(split.roles.filter((r: any) => r.readability === 'LOW')).toHaveLength(1)
-    const [winner, loser] = split.shared.ranking // [id, worst-role margin]
-    expect(winner[0]).toBe(split.shared.id)
-    expect(winner[1]).toBeGreaterThanOrEqual(loser[1])
+    const margins = Object.fromEntries(split.shared.ranking) // [id, normalised weakest-role score]
+    expect(Math.abs(margins['Audi_Colour_Library_digital/White RGB'] - margins['Audi_Colour_Library_digital/Audi Black RGB'])).toBeLessThanOrEqual(shared.NEAR_TIE)
     // the original swatch definition travels unchanged
     expect(split.shared.ranking.map((x: any) => x[0]).sort()).toEqual(['Audi_Colour_Library_digital/Audi Black RGB', 'Audi_Colour_Library_digital/White RGB'])
   })
@@ -154,6 +153,21 @@ describe('production script (Photoshop action V2, simulated sandbox)', () => {
     // both readable in both roles → the majority decides: mostly dark → White
     expect(r.selection.ranking.every((x: any) => x.passing === 2)).toBe(true)
     expect([r.selection.swatch.name, r.selection.basis]).toEqual(['White RGB', 'several readable in both roles → predominantly dark'])
+  })
+  it('neither readable, MEANINGFUL difference (> NEAR_TIE) → readability-first, even against dominance', async () => {
+    const cfg = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8'))
+    // headline (larger, mostly-dark area) on dark grey 70: White ≈ 9:1 OK, Audi Black ≈ 2.2:1 fails
+    // subline on pure white: White 1:1 fails, Audi Black 21:1 OK
+    // → White's worst role ≈ 1/3 = 0.33, Audi Black's ≈ 2.2/3 = 0.74: Black is meaningfully more readable
+    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [70, 70, 70] : [255, 255, 255])))
+    const r = shared.detectSharedTextColor({ image: img, layout: cfg.textLayout, palette: cfg.palette, options: {} })
+    expect(r.selection.darkShare).toBeGreaterThan(0.5) // dominance alone would say White …
+    const m = Object.fromEntries(r.selection.ranking.map((x: any) => [x.name, x.margin]))
+    expect(m['Audi Black RGB'] - m['White RGB']).toBeGreaterThan(shared.NEAR_TIE)
+    expect(r.selection.swatch.name).toBe('Audi Black RGB') // … but readability wins
+    expect(r.selection.basis).toBe('none readable in both roles → best weakest-region contrast')
+    expect(r.status).toBe('review')
+    expect(r.roles.map((x: any) => [x.role, x.color.name, x.readability])).toEqual([['headline', 'Audi Black RGB', 'LOW'], ['subline', 'Audi Black RGB', 'OK']])
   })
   it('only one candidate readable in both roles → always that colour (even against dark/light dominance)', async () => {
     const layout = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8')).textLayout
