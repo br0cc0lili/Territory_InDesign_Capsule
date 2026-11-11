@@ -1,6 +1,13 @@
 // InDesign API (Firefly Services) Custom Scripts capability — UXP.
-// Applies the Color Decision carried by the processed image(s) to the text of
-// the populated template, saves the document and returns a per-page report.
+// Two operations around the Photoshop action V2 Color Detection:
+//   "measure"  final layout (after text fitting) → per page a COLOR INPUT PNG:
+//              the page rendered without the text frame + the Color Detection
+//              config (measured glyph lines, default Audi Black/White palette,
+//              layout id) in its iTXt chunk. Wire that one PNG to BOTH the
+//              node's Input Image and Assets ports — the script is unchanged.
+//   "apply"    (default) applies the decisions (XMP of the processed images) to
+//              the text, after re-measuring each page: a decision whose layout
+//              id no longer matches the page geometry is refused.
 //
 // Contract (AdobeDocs/indesign-api-docs, UXP sample "idmlConversion"):
 //   script.args[0] = 'parameters={"params":{…},"workingFolder":"…",…}'
@@ -9,7 +16,15 @@
 //   the result goes back via script.setResult(JSON string).
 //
 // params:
+//   operation        "apply" (default) | "measure"
 //   targetDocument   (required) INDD, relative to the working folder
+// measure:
+//   palette          "digital" (default) | "print" | { swatches, selectedIds }
+//   renderDpi        default 72 (1 px per pt)
+//   colorInputPrefix default "color-input-"  → color-input-<page>.png, layout-report.json
+// apply:
+//   decisionImages   { "<page name>": "<processed image>" } — per page decisions
+//   verifyLayout     default true: re-measure, refuse decisions for another geometry
 //   outputDocument   default "colored-<targetDocument>"
 //   decisionImage    optional: processed image (asset) whose XMP carries the
 //                    decision — applied to every page; without it each page's
@@ -19,7 +34,9 @@
 //   failOnSkipped    true → FAILURE if any page could not be coloured
 //   reportFile       default "color-decision-report.json" (uploaded with the INDD)
 const core = require('./apply-core.js')
+const measure = require('./measure-core.js')
 const X = require('../../photoshop-action-v2/src/decision-xmp.js')
+const { withConfigChunk } = require('../../palette-picker/src/config-png.js')
 
 const req = (m) => require(m) // eslint-disable-line
 const msg = (e) => String((e && e.message) || e).slice(0, 500)
@@ -36,6 +53,62 @@ async function readBytes(path) {
   return new Uint8Array(await entry.read({ format: uxp.storage.formats.binary }))
 }
 const readFileText = async (path) => X.xmpTextFromBytes(await readBytes(path))
+async function writeBytes(path, bytes) {
+  const uxp = req('uxp')
+  const entry = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path)
+  await entry.write(bytes, { format: uxp.storage.formats.binary })
+}
+
+const pageFile = (prefix, page) => `${prefix}${String(page.name).replace(/[^\w.-]+/g, '_')}.png`
+
+// page → PNG with the given items hidden (InDesign's own rendering: images,
+// effects and transparency as exported); export prefs and visibility restored
+function exportPagePng(doc, page, hide, path, idm, dpi) {
+  const prefs = idm.app.pngExportPreferences
+  const keys = ['exportResolution', 'pngExportRange', 'pageString', 'transparentBackground', 'pngColorSpace', 'pngQuality', 'antiAlias']
+  const saved = {}
+  for (const k of keys) { try { saved[k] = prefs[k] } catch (e) { /* not available */ } }
+  const visible = hide.map((it) => { try { return it.visible } catch (e) { return true } })
+  try {
+    hide.forEach((it) => { try { it.visible = false } catch (e) { /* locked */ } })
+    prefs.exportResolution = dpi
+    prefs.pngExportRange = idm.PNGExportRangeEnum.EXPORT_RANGE
+    prefs.pageString = '+' + (Number(page.documentOffset) + 1) // absolute page position
+    prefs.transparentBackground = false
+    try { prefs.pngColorSpace = idm.PNGColorSpaceEnum.RGB } catch (e) { /* default RGB */ }
+    try { prefs.pngQuality = idm.PNGQualityEnum.MAXIMUM } catch (e) { /* default */ }
+    try { prefs.antiAlias = true } catch (e) { /* default */ }
+    doc.exportFile(idm.ExportFormat.PNG_FORMAT, path, false)
+  } finally {
+    hide.forEach((it, i) => { try { it.visible = visible[i] !== false } catch (e) { /* locked */ } })
+    for (const k of Object.keys(saved)) { try { prefs[k] = saved[k] } catch (e) { /* read-only */ } }
+  }
+}
+
+// operation "measure": one color-input PNG per page with a measurable layout
+async function measureDocument(doc, idm, params, workingFolder) {
+  const options = { textFrame: params.textFrame, roles: params.roles }
+  Object.keys(options).forEach((k) => options[k] === undefined && delete options[k])
+  const prefix = params.colorInputPrefix || 'color-input-'
+  const pages = []
+  for (let i = 0; i < doc.pages.length; i++) {
+    const page = doc.pages.item(i)
+    const entry = { page: String(page.name) }
+    try {
+      const m = measure.measurePage(page, options)
+      if (m.error) { pages.push(Object.assign(entry, { status: 'skipped', reason: m.error, warnings: m.warnings || [] })); continue }
+      const config = measure.configFor(page.name, m.textLayout, params.palette)
+      const rel = pageFile(prefix, page)
+      const path = resolveIn(workingFolder, rel)
+      exportPagePng(doc, page, [m.frame], path, idm, params.renderDpi || 72)
+      await writeBytes(path, withConfigChunk(await readBytes(path), JSON.stringify(config)))
+      pages.push(Object.assign(entry, { status: 'measured', file: rel, layoutId: config.id, roles: m.textLayout.roles.map((r) => ({ role: r.role, lines: r.lines.length, fontSizePt: r.fontSizePt })), warnings: m.warnings }))
+    } catch (e) {
+      pages.push(Object.assign(entry, { status: 'skipped', reason: msg(e), warnings: [] }))
+    }
+  }
+  return { pages, summary: { measured: pages.filter((p) => p.status === 'measured').length, skipped: pages.filter((p) => p.status === 'skipped').length } }
+}
 
 // core of the capability, also used by the local desktop test
 async function applyToDocument(doc, idm, params, workingFolder) {
@@ -46,11 +119,25 @@ async function applyToDocument(doc, idm, params, workingFolder) {
     const decision = X.extractFromXmp(await readFileText(resolveIn(workingFolder, params.decisionImage)))
     given = { decision, source: `decisionImage ${params.decisionImage}` }
   }
+  const perPage = params.decisionImages || null
   const pages = []
   for (let i = 0; i < doc.pages.length; i++) {
     const page = doc.pages.item(i)
     let r
-    try { r = await core.applyToPage(doc, page, idm, options, given, readFileText) } catch (e) { r = { status: 'skipped', reason: msg(e), applied: [], warnings: [] } }
+    try {
+      let pageGiven = given
+      let pageOptions = options
+      if (perPage) {
+        const rel = perPage[String(page.name)]
+        pageGiven = rel ? { decision: X.extractFromXmp(await readFileText(resolveIn(workingFolder, rel))), source: `decisionImages[${page.name}] ${rel}` } : { decision: null, source: 'no decision image for this page' }
+      }
+      if (pageGiven && pageGiven.decision && params.verifyLayout !== false && /^layout\//.test(pageGiven.decision.configId || '')) {
+        const m = measure.measurePage(page, options) // same geometry as when it was measured?
+        pageOptions = Object.assign({}, options, { expectConfigId: m.error ? '(page not measurable)' : measure.layoutId(page.name, m.textLayout) })
+      }
+      r = await core.applyToPage(doc, page, idm, pageOptions, pageGiven, readFileText)
+      if (r.status === 'skipped' && pageOptions.expectConfigId && /^decision is for config/.test(r.reason || '')) r.reason = 'layout changed since Color Detection — ' + r.reason
+    } catch (e) { r = { status: 'skipped', reason: msg(e), applied: [], warnings: [] } }
     pages.push(Object.assign({ page: String(page.name), label: String(page.label || '') }, r))
   }
   const count = (s) => pages.filter((p) => p.status === s).length
@@ -68,6 +155,18 @@ async function main() {
   if (!params.targetDocument) throw new Error('params.targetDocument is required')
   const outRel = params.outputDocument || `colored-${params.targetDocument.split(/[\\/]/).pop()}`
   const doc = await idm.app.open(resolveIn(wf, params.targetDocument))
+  if (params.operation === 'measure') {
+    try {
+      const result = await measureDocument(doc, idm, params, wf)
+      const folder = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + wf.replace(/[\\/]+$/, ''))
+      const f = await folder.createFile('layout-report.json', { overwrite: true })
+      await f.write(JSON.stringify(result, null, 2))
+      const files = result.pages.filter((p) => p.file).map((p) => ({ path: p.file, data: null }))
+      return { status: 'SUCCESS', assetsToBeUploaded: files.concat([{ path: 'layout-report.json', data: null }]), data: result.summary }
+    } finally {
+      try { doc.close(idm.SaveOptions.NO) } catch (e) { /* already closed */ }
+    }
+  }
   try {
     const result = await applyToDocument(doc, idm, params, wf)
     doc.save(resolveIn(wf, outRel))
@@ -84,4 +183,4 @@ async function main() {
   }
 }
 
-module.exports = { main, applyToDocument, resolveIn, findNamed: core.findNamed }
+module.exports = { main, applyToDocument, measureDocument, exportPagePng, resolveIn, findNamed: core.findNamed, measure }

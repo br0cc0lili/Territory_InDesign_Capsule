@@ -1,0 +1,65 @@
+{
+  "_note": "Default approved text colours (temporary): Audi Black + White, swatch definitions copied verbatim from the original Audi ASE files (Audi_Colour_Library_digital.ase / _print.ase).",
+  "digital": {
+    "swatches": [
+      {
+        "id": "Audi_Colour_Library_digital/Audi Black RGB",
+        "name": "Audi Black RGB",
+        "model": "RGB",
+        "values": [
+          0,
+          0,
+          0
+        ],
+        "type": "global"
+      },
+      {
+        "id": "Audi_Colour_Library_digital/White RGB",
+        "name": "White RGB",
+        "model": "RGB",
+        "values": [
+          1,
+          1,
+          1
+        ],
+        "type": "global"
+      }
+    ],
+    "selectedIds": [
+      "Audi_Colour_Library_digital/Audi Black RGB",
+      "Audi_Colour_Library_digital/White RGB"
+    ]
+  },
+  "print": {
+    "swatches": [
+      {
+        "id": "Audi_Colour_Library_print/Audi Black CMYK",
+        "name": "Audi Black CMYK",
+        "model": "CMYK",
+        "values": [
+          0.4000000059604645,
+          0,
+          0,
+          1
+        ],
+        "type": "global"
+      },
+      {
+        "id": "Audi_Colour_Library_print/White CMYK",
+        "name": "White CMYK",
+        "model": "CMYK",
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "type": "global"
+      }
+    ],
+    "selectedIds": [
+      "Audi_Colour_Library_print/Audi Black CMYK",
+      "Audi_Colour_Library_print/White CMYK"
+    ]
+  }
+}

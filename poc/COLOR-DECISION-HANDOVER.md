@@ -128,3 +128,59 @@ Proposal (not implemented; it waits for Run 4 and Run 5):
     2. Per job, one execute call with assets = the merged INDD or the template, plus the processed image, and params `{ targetDocument, decisionImage, outputDocument }`. The response is the INDD plus `color-decision-report.json`.
     3. Caller: a small web action in the existing Stage App Builder app. When catalog registration is approved, expose the same action as a Custom Node ("Apply text colour (InDesign)") placed after Merge InDesign data or Photoshop action V2.
   - Use `decisionImage` here rather than relying on the link: the link of a cloud-merged document may not resolve in a later job.
+
+---
+
+## Update 2026-11-11 (3): default Audi Black/White, measured layouts, end-to-end chain
+
+### Workflow status
+
+| Stage | Status |
+|---|---|
+| Algorithm (P10 weakest zone, LOW/review warnings) | ✅ Unchanged; same code in the Custom Node and the Photoshop script |
+| Photoshop action V2 in the cloud (script, `getPixels`, config via Assets PNG) | ✅ Verified in Workflow Builder (Run 2) |
+| XMP decision, pixels unchanged | ✅ Desktop, every format · ⏳ cloud check (Run 4) |
+| Default text colours: Audi Black + White, original ASE definitions | ✅ `palettes/audi-black-white.json` (digital RGB and print CMYK) |
+| **Text geometry of the final layout** | ✅ **New:** InDesign `measure`, the plugin's line logic, run on the layout as it is |
+| **Background-only render per layout** | ✅ **New:** `measure` exports each page with `<<Headline>>` hidden |
+| **Decision bound to the exact layout** | ✅ **New:** `configId` = hash of the measured geometry; `apply` re-measures and refuses mismatches |
+| Apply colours in InDesign | ✅ Desktop |
+| Text fitting in the cloud | ❌ The plugin fits locally; there is no InDesign API fitting step yet |
+| InDesign steps inside Workflow Builder | ❌ No InDesign script node; they need the InDesign API |
+| InDesign API capability | ⏸ Bundle built (`measure` + `apply`), **not registered** |
+| Orchestration (InDesign API → Workflow Builder → InDesign API) | ❌ Missing; see below |
+| Designer palette selection | ⏸ Kept: `measure` accepts `palette: { swatches, selectedIds }`; the picker and model are unchanged |
+
+### The chain, verified on desktop InDesign 21.6 and Photoshop 27.10 (scratch files only)
+
+```
+[INDD, laid out and fitted]
+  └─ InDesign capability  operation "measure"
+       per page: color-input-<page>.png = page render without <<Headline>>
+                 + iTXt config { id: layout/<page>/<geometry hash>, textLayout (measured lines),
+                                 palette: Audi Black/White (original), options }
+  └─ Photoshop action V2 (UNCHANGED color-decision.js)
+       Input Image = Assets = color-input-<page>.png   (one file, two ports)
+       → processed-<page>.png: same pixels + XMP decision (configId = layout id)
+  └─ InDesign capability  operation "apply"
+       decisionImages { "<page>": "processed-<page>.png" }; re-measure → same id? → apply
+```
+
+Results (`indesign-apply/e2e-local.mjs`, two pages with real text):
+
+| Page | Measured layout | Decision | Applied |
+|---|---|---|---|
+| 1 | Marderabwehr background; headline 80 pt and subline 34 pt, one line each | White 10.23:1 / White 10.96:1 | White / White |
+| 2 | Dark top, light bottom; headline 90 pt (top), subline 40 pt (y ≈ 714 pt) | **White 16.6:1 / Audi Black 17.12:1** | White / Audi Black |
+| 1 after its headline was edited | New geometry | — | **Refused**: "layout changed since Color Detection" |
+
+The processed PNGs were bit-identical to the color-input PNGs. Each decision's `configId` equalled the measured layout id.
+
+### Downstream InDesign API integration: what remains
+
+1. **Register the capability.** The bundle is `indesign-apply/dist/apply-color-decision.zip`; one capability provides both `measure` and `apply`. The Stage workspace already has the InDesign API.
+   - The local Stage OAuth secret is currently rejected (`invalid_client`), most likely because it was rotated as recommended. The local `.env` needs the new secret before any Stage call.
+2. **Job 1 (`measure`).** Assets: the populated INDD and its links. Outputs: `color-input-*.png` and `layout-report.json`.
+3. **Photoshop step.** Either the published Workflow Builder workflow, called through the Workflow Builder API batch (one run per page), or Photoshop API v2 directly with the same script. Neither the Workflow Builder API nor the Photoshop API is on the Stage workspace yet.
+4. **Job 2 (`apply`).** Assets: the INDD plus `processed-*.png`. Params: `decisionImages`. Outputs: the coloured INDD and `color-decision-report.json`.
+5. **Orchestrator.** A small App Builder action, or later a Custom Node once catalog access is approved, chaining steps 2–4. Text fitting before `measure` (the plugin's logic) is the remaining upstream piece for a fully cloud-side run.
