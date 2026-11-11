@@ -203,3 +203,10 @@ Headline and subline always use the **same** colour.
 - **Decision format:** v2 (`colorMode: "shared"`).
 - **InDesign apply:** refuses per-role (v1) or mixed decisions.
 - **Standalone tests:** see `standalone-cd/WORKFLOW-BUILDER.md`. Local bundle 0.3.0; Stage is still registered with 0.2.0, which would need an update after approval.
+
+## Update 2026-11-11 (6): intuitive shared colour
+
+- **Rule:** combined text area predominantly dark (≥ 65 %) → White; predominantly light (≤ 35 %) → Audi Black. Mixed areas use P10 scoring (roles readable, then area P10, then worst role). A readability guard applies.
+- **LOW / REVIEW** only when the chosen colour fails a role.
+- **Split test:** now White, with the subline LOW (genuine).
+- Details are in `standalone-cd/WORKFLOW-BUILDER.md`.

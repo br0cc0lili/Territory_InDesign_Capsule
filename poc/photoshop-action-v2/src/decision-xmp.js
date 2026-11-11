@@ -49,7 +49,7 @@ function compactDecision(result, image, extra) {
   }
   if (result.selection && result.selection.mode === 'shared') {
     d.colorMode = 'shared'
-    d.shared = { id: result.selection.swatch.id, name: result.selection.swatch.name, margin: result.selection.margin, worstRole: result.selection.worstRole,
+    d.shared = { id: result.selection.swatch.id, name: result.selection.swatch.name, basis: result.selection.basis, darkShare: result.selection.darkShare, margin: result.selection.margin, worstRole: result.selection.worstRole,
       ranking: result.selection.ranking.map((x) => [x.id, x.margin]) }
   }
   return extra ? Object.assign(d, extra) : d

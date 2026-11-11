@@ -2,14 +2,19 @@
 
 A minimal workflow with no Data Merge, InDesign API or storage bridge. Script: `color-decision.js`.
 
-## Selection rule (since 2026-11-11): one shared colour for headline and subline
+## Selection rule (2026-11-11): one shared colour, intuitive first
 
 - **Candidates:** Audi Black RGB and White RGB, with the original `Audi_Colour_Library_digital.ase` definitions.
-- **Scoring:** unchanged weakest-zone P10. Every visible line and every zone of both roles is scored, for every candidate.
-- **Choice:** the candidate whose **worst role** has the largest margin (score ÷ threshold) is applied to **both** roles. Ties go to the higher worst score, then the higher overall P10. Average contrast alone never decides.
-- **Not readable:** if the chosen colour doesn't reach the threshold on a role, that role is **LOW** and the status is **review**. The best shared colour is still returned.
-- **Output:** the decision is XMP `territory.colorDecision/2` with `colorMode: "shared"` and `shared {id, name, margin, worstRole, ranking}`. The pixels are unchanged.
-- **InDesign apply** refuses any decision that is not one shared colour: different colours per role, a v1 decision, or a mismatching `shared.id`.
+- **Combined text area:** the sampled pixels of every zone of **both** roles. Zone sampling and WCAG/P10 scoring are unchanged.
+- **Dark pixels:** a pixel counts as dark when White contrasts better with it than Audi Black (relative luminance below about 0.179).
+- **Choice:**
+  - **≥ 65 % dark** → **White**.
+  - **≤ 35 % dark** → **Audi Black**.
+  - **Mixed** → P10 scoring across the text areas: first more roles readable, then the higher P10 over the whole combined area, then the better worst role.
+- **Readability guard:** if the chosen colour fails a role but another approved colour is readable in both, that colour is used.
+- **LOW / REVIEW** only when the chosen shared colour misses a role's threshold (weakest-zone P10). Light and dark regions alone never trigger it.
+- **XMP:** `territory.colorDecision/2`, `colorMode: "shared"`, `shared {id, name, basis, darkShare, margin, worstRole, ranking}`. The pixels are unchanged.
+- **InDesign apply** refuses any decision that is not one shared colour.
 
 ## Files to upload (`poc/standalone-cd/dist/upload/`)
 
@@ -34,10 +39,12 @@ Photoshop action V2 · Processed Image ──► [Output Image]   Output Formats
 
 | Test | Background and layout (measured) | Expected decision |
 |---|---|---|
-| 1 both-white | Dark texture; headline 80 pt, subline 34 pt near the top | **ok**: White for both. Headline 11.69:1, subline 12.05:1 (margin 3.9) |
-| 2 both-black | Light texture; same layout | **ok**: Audi Black for both. 14.98:1 / 14.98:1 (margin 4.99) |
-| 3 split-shared | Dark top / light bottom; headline 90 pt at the top, subline 40 pt at y ≈ 714 pt | **review**: Audi Black for both (margin 0.42 against White 0.41). Headline 1.26:1 **LOW**, subline 17.27:1 OK. **No longer White / Black.** |
-| 4 review-low (optional) | Dark top; subline over fine black/white stripes | **review**: Audi Black for both. Headline 1.21:1 LOW, subline 1.05:1 LOW |
+| 1 both-white | Dark texture; headline 80 pt, subline 34 pt near the top | **ok**: 100 % dark → **White** for both (11.69:1 / 12.05:1) |
+| 2 both-black | Light texture; same layout | **ok**: 0 % dark → **Audi Black** for both (14.98:1 / 14.98:1) |
+| 3 split-shared | Dark top / light bottom; headline 90 pt at the top, subline 40 pt at y ≈ 714 pt | **review**: 78 % dark (the larger headline) → **White** for both. Headline 16.66:1 OK; subline 1.22:1 **LOW**, because White genuinely fails on the light half |
+| 4 review-low (optional) | Dark top; subline over fine black/white stripes | **review**: 87 % dark → **White** for both. Headline 17.31:1 OK, subline 1.03:1 LOW |
+
+A mixed text area where the chosen colour passes both roles gives **ok without review**. This is covered by the automated tests (a mid-grey texture either side of the crossover).
 
 The processed image must look **identical** to the background: no banner, no text, 1080 × 1080.
 
@@ -59,9 +66,7 @@ Run it from the `poc-ps-action` worktree. It checks:
 
 ## Verified locally (desktop Photoshop 27.10, the same wiring)
 
-All four tests pass with `verify-output.mjs`: the decision equals the expected one, `schema` is v2, `colorMode` is `shared`, there are no diagnostic carriers, and the pixels are bit-identical.
-
-The InDesign apply step (desktop InDesign 21.6, local chain) applied White/White on the dark page and Audi Black/Audi Black (review) on the split page.
+All four tests pass with `verify-output.mjs`: the decision equals the expected one; the XMP shows `shared`, its basis and its dark share; there are no diagnostic carriers; and the pixels are bit-identical.
 
 ## If something differs in the cloud
 
