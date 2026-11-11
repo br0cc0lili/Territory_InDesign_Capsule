@@ -116,41 +116,52 @@ describe('production script (Photoshop action V2, simulated sandbox)', () => {
     expect(dark).toMatchObject({ schema: 'territory.colorDecision/2', colorMode: 'shared', status: 'ok', shared: { name: 'White RGB', worstRole: expect.any(String) } })
     const light = await decide(await raster.decodeImage(await makePng(540, 540, () => [235, 235, 230])))
     expect(new Set(light.roles.map((r: any) => r.swatch.name))).toEqual(new Set(['Audi Black RGB']))
-    // dark behind the (larger) headline, light behind the subline: the combined text area is
-    // predominantly dark → White for both; White genuinely fails on the light subline → LOW + review
+    // dark behind the headline, light behind the subline: NEITHER colour is readable in both roles →
+    // best weakest-region contrast (Audi Black's worst role beats White's), still ONE colour, review
     const split = await decide(await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [25, 25, 30] : [235, 235, 230]))))
-    expect(split.roles.map((r: any) => [r.role, r.swatch.name, r.readability])).toEqual([['headline', 'White RGB', 'OK'], ['subline', 'White RGB', 'LOW']])
+    expect(new Set(split.roles.map((r: any) => r.swatch.id)).size).toBe(1)
+    expect(split.shared.basis).toBe('none readable in both roles → best weakest-region contrast')
     expect(split.status).toBe('review')
-    expect(split.shared).toMatchObject({ name: 'White RGB', basis: 'predominantly dark' })
-    expect(split.shared.darkShare).toBeGreaterThanOrEqual(0.65)
-    expect(split.warnings.some((w: string) => w.startsWith('low text contrast — subline White RGB'))).toBe(true)
+    expect(split.roles.filter((r: any) => r.readability === 'LOW')).toHaveLength(1)
+    const [winner, loser] = split.shared.ranking // [id, worst-role margin]
+    expect(winner[0]).toBe(split.shared.id)
+    expect(winner[1]).toBeGreaterThanOrEqual(loser[1])
     // the original swatch definition travels unchanged
     expect(split.shared.ranking.map((x: any) => x[0]).sort()).toEqual(['Audi_Colour_Library_digital/Audi Black RGB', 'Audi_Colour_Library_digital/White RGB'])
+  })
+  it('both readable in both roles → dominance picks the natural colour (mid-dark → White, mid-light → Audi Black), ok', async () => {
+    const cfg = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8'))
+    const run = (v: number) => shared.detectSharedTextColor({ image: { width: 540, height: 540, data: new Uint8Array(540 * 540 * 4).map((_, i) => (i % 4 === 3 ? 255 : v)) }, layout: cfg.textLayout, palette: cfg.palette, options: {} })
+    const darkish = run(90) // White ≈ 6.9:1, Black ≈ 3.0:1 — both ≥ 3:1
+    expect(darkish.selection.ranking.every((x: any) => x.passing === 2)).toBe(true)
+    expect([darkish.selection.swatch.name, darkish.selection.basis, darkish.status]).toEqual(['White RGB', 'several readable in both roles → predominantly dark', 'ok'])
+    const lightish = run(137) // White ≈ 3.6:1, Black ≈ 5.9:1
+    expect(lightish.selection.ranking.every((x: any) => x.passing === 2)).toBe(true)
+    expect([lightish.selection.swatch.name, lightish.selection.basis, lightish.status]).toEqual(['Audi Black RGB', 'several readable in both roles → predominantly light', 'ok'])
   })
   it('mixed text area (light AND dark pixels) where the chosen colour passes both roles → ok, NO review', async () => {
     const layout = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8')).textLayout
     const palette = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8')).palette
     // fine texture of two mid greys either side of the White/Black crossover (relative luminance ~0.18):
-    // half the pixels count as dark, half as light — both candidates still reach > 3:1 everywhere
-    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => ((x + y) % 2 ? [110, 110, 110] : [122, 122, 122])))
+    // two thirds of the pixels count as dark, one third as light — both candidates reach > 3:1 everywhere
+    const img = await raster.decodeImage(await makePng(540, 540, (x, y) => ((x + y) % 3 ? [110, 110, 110] : [122, 122, 122])))
     const r = shared.detectSharedTextColor({ image: img, layout, palette, options: {} })
-    expect(r.selection.basis).toBe('mixed')
-    expect(r.selection.darkShare).toBeGreaterThan(0.35)
-    expect(r.selection.darkShare).toBeLessThan(0.65)
+    expect(r.selection.basis).toMatch(/^several readable in both roles/)
+    expect(r.selection.darkShare).toBeGreaterThan(0.5) // both dark and light pixels in the text area …
+    expect(r.selection.darkShare).toBeLessThan(0.8) // … yet no REVIEW, because the chosen colour passes both roles
     expect(r.status).toBe('ok')
     expect(r.roles.every((x: any) => x.readability === 'OK' && x.color.id === r.selection.swatch.id)).toBe(true)
-    // mixed → the candidate with the better P10 over the whole combined text area
-    const [first, second] = r.selection.ranking
-    expect(first.passing).toBeGreaterThanOrEqual(second.passing)
-    if (first.passing === second.passing) expect(first.areaP10).toBeGreaterThanOrEqual(second.areaP10)
+    // both readable in both roles → the majority decides: mostly dark → White
+    expect(r.selection.ranking.every((x: any) => x.passing === 2)).toBe(true)
+    expect([r.selection.swatch.name, r.selection.basis]).toEqual(['White RGB', 'several readable in both roles → predominantly dark'])
   })
-  it('readability guard: the dominant-side colour fails a role but another approved colour passes both → that one', async () => {
+  it('only one candidate readable in both roles → always that colour (even against dark/light dominance)', async () => {
     const layout = JSON.parse(readFileSync(join(POC, 'test-data/config.black-white.json'), 'utf8')).textLayout
     // headline on black, subline on white; a mid grey reaches ~4.6:1 on both, White fails the subline
     const palette = { swatches: [{ id: 'w', name: 'White', model: 'RGB', values: [1, 1, 1] }, { id: 'k', name: 'Black', model: 'RGB', values: [0, 0, 0] }, { id: 'g', name: 'Mid Grey', model: 'RGB', values: [118 / 255, 118 / 255, 118 / 255] }] }
     const img = await raster.decodeImage(await makePng(540, 540, (x, y) => (y * 2 < 500 ? [0, 0, 0] : [255, 255, 255])))
     const r = shared.detectSharedTextColor({ image: img, layout, palette, options: {} })
-    expect(r.selection.basis).toBe('predominantly dark → readability guard')
+    expect(r.selection.basis).toBe('only candidate readable in both roles')
     expect(r.selection.swatch.name).toBe('Mid Grey')
     expect(r.status).toBe('ok')
   })

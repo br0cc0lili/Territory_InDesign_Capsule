@@ -1,28 +1,24 @@
 // ONE shared text colour for headline AND subline (requirements 2026-11-11).
 //
 // Zone sampling and contrast scoring are unchanged (textcolor.js: per role,
-// every visible line, zones, WCAG contrast, P10; readable = weakest-zone P10 ≥
-// threshold). The shared choice is intuitive first, scored second:
+// every visible line, zones, WCAG contrast, P10; a role is readable when its
+// weakest-zone P10 ≥ its threshold). Decision priority:
 //
-//   combined text area = the sampled pixels of ALL zones of BOTH roles
-//   a pixel is "dark" when the lightest candidate contrasts better with it than
-//   the darkest candidate (for Audi White/Black: relative luminance < ~0.179)
+//   1. readable in BOTH roles?  (per candidate, unchanged per-role scoring)
+//   2. exactly one candidate readable in both → that colour
+//   3. several readable in both → dark/light dominance of the combined text area
+//      (sampled pixels of all zones of both roles; a pixel is "dark" when the
+//      lightest candidate contrasts better with it than the darkest):
+//        mostly dark → the lighter of them (Audi White), mostly light → the darker
+//        (Audi Black); exactly even → higher P10 over the whole combined area
+//   4. none readable in both → best weakest-region contrast (worst role's weakest-zone
+//      P10 ÷ its threshold), tiebreak: P10 over the whole combined text area
 //
-//   dark share ≥ 65 %  → predominantly dark  → lightest candidate (Audi White)
-//   dark share ≤ 35 %  → predominantly light → darkest candidate  (Audi Black)
-//   otherwise (mixed)  → P10 scoring across the text areas:
-//                        1. more roles readable  2. higher overall P10 of the whole
-//                        combined text area  3. higher worst-role margin (score ÷ threshold)
-//   readability guard  → if the chosen colour fails a role but another candidate
-//                        is readable in EVERY role, that candidate is used
-//
-// LOW / REVIEW only when the chosen shared colour misses a role's threshold —
-// never merely because the background has both light and dark regions.
+// LOW / REVIEW only when the FINAL colour misses a role's threshold.
 // detect.js / textcolor.js (also used by the Custom Node) are not modified.
 const detect = require('../../../src/nodes/color-detection/detect.js')
 const tc = require('../../../src/core/textcolor.js')
 
-const DOMINANCE = 0.65
 const r2 = (n) => Math.round(n * 100) / 100
 const lumOf = (s) => tc.relativeLuminance(s.rgb[0], s.rgb[1], s.rgb[2])
 
@@ -54,20 +50,24 @@ function detectSharedTextColor({ image, layout, palette, options }) {
       worstRole: worst ? worst.role : null,
     }
   })
-  const byReadability = (a, b) => b.passing - a.passing || b.areaP10 - a.areaP10 || b.margin - a.margin
-  const ranked = scored.slice().sort(byReadability)
-  const find = (s) => scored.find((x) => x.swatch.id === s.id)
+  // fallback order: best weakest-region contrast (relative to the threshold), then whole-area P10
+  const byWeakest = (a, b) => b.margin - a.margin || b.areaP10 - a.areaP10
+  const readableAll = scored.filter((x) => x.allReadable)
+  const dominance = darkShare > 0.5 ? 'predominantly dark' : darkShare < 0.5 ? 'predominantly light' : 'even'
 
   let basis, best
-  if (candidates.length > 1 && darkShare >= DOMINANCE) { basis = 'predominantly dark'; best = find(lightest) }
-  else if (candidates.length > 1 && darkShare <= 1 - DOMINANCE) { basis = 'predominantly light'; best = find(darkest) }
-  else { basis = candidates.length > 1 ? 'mixed' : 'single candidate'; best = ranked[0] }
-  if (!best.allReadable) {
-    const readable = ranked.find((x) => x.allReadable)
-    if (readable && readable !== best) { basis += ' → readability guard'; best = readable }
-  }
+  if (candidates.length === 1) { basis = 'single candidate'; best = scored[0] }
+  else if (readableAll.length === 1) { basis = 'only candidate readable in both roles'; best = readableAll[0] }
+  else if (readableAll.length > 1) {
+    const lum = (x) => lumOf(x.swatch)
+    if (dominance === 'predominantly dark') best = readableAll.reduce((a, b) => (lum(b) > lum(a) ? b : a)) // lighter text
+    else if (dominance === 'predominantly light') best = readableAll.reduce((a, b) => (lum(b) < lum(a) ? b : a)) // darker text
+    else best = readableAll.slice().sort((a, b) => b.areaP10 - a.areaP10)[0]
+    basis = `several readable in both roles → ${dominance === 'even' ? 'even dark/light split → best area P10' : dominance}`
+  } else { basis = 'none readable in both roles → best weakest-region contrast'; best = scored.slice().sort(byWeakest)[0] }
+  const ranked = [best, ...scored.filter((x) => x !== best).sort((a, b) => Number(b.allReadable) - Number(a.allReadable) || byWeakest(a, b))]
 
-  const order = [best, ...ranked.filter((x) => x !== best)].map((s) => s.swatch.id)
+  const order = ranked.map((s) => s.swatch.id)
   const roles = best.result.roles.map((role, i) => Object.assign({}, role, {
     ranking: order.map((id) => {
       const r = scored.find((s) => s.swatch.id === id).result.roles[i]
@@ -95,4 +95,4 @@ function detectSharedTextColor({ image, layout, palette, options }) {
   }
 }
 
-module.exports = { detectSharedTextColor, DOMINANCE }
+module.exports = { detectSharedTextColor }

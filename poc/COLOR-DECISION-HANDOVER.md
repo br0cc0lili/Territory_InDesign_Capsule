@@ -210,3 +210,12 @@ Headline and subline always use the **same** colour.
 - **LOW / REVIEW** only when the chosen colour fails a role.
 - **Split test:** now White, with the subline LOW (genuine).
 - Details are in `standalone-cd/WORKFLOW-BUILDER.md`.
+
+## Update 2026-11-11 (7): final shared-colour priority
+
+1. Readable in both roles?
+2. Exactly one → that colour.
+3. Several → dark/light dominance picks the natural one.
+4. None → best weakest-region contrast, with the overall area P10 as tiebreaker.
+
+LOW / REVIEW only when the final colour fails a role. The split test now gives Audi Black with the headline LOW (review).

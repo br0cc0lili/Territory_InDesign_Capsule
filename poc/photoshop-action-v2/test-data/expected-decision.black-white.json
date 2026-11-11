@@ -80,7 +80,7 @@
   "shared": {
     "id": "Audi_Colour_Library_digital/White RGB",
     "name": "White RGB",
-    "basis": "predominantly dark",
+    "basis": "only candidate readable in both roles",
     "darkShare": 0.99,
     "margin": 2.23,
     "worstRole": "subline",
