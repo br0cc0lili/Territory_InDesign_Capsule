@@ -6,10 +6,14 @@
 //   node stage-run.mjs register  --env <stage .env> --confirm           POST /v3/scripts (bundle zip) → .state.json
 //   node stage-run.mjs measure   --env <stage .env> --indd-url <GET url> [--confirm]
 //   node stage-run.mjs apply     --env <stage .env> --indd-url <url> --decision 1=<url> --decision 2=<url> [--swap] [--confirm]
+//   node stage-run.mjs update    --env <stage .env> --bundle <zip> --expect-current <x.y.z> [--confirm]
+//        upgrade (or roll forward) an existing registration: refuses unless the live version
+//        equals --expect-current and the bundle's version is higher; verifies afterwards
 //
 // Inputs must be presigned GET URLs on storage the InDesign API accepts (AWS S3,
 // Azure, Dropbox, AEM, GCP, Box, Frame.io). Without "outputs", results go to
 // Adobe temporary storage (presigned, ~12–24 h) — saved to the local state dir.
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,6 +107,27 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const j = await r.json(); if (!r.ok) throw new Error(`register: HTTP ${r.status} ${JSON.stringify(j).slice(0, 300)}`)
       saveState({ url: j.url, capability: j.capability, version: j.version, registeredAt: new Date().toISOString() })
       console.log(`registered ${j.capability} ${j.version} → ${j.url}`)
+    } else if (cmd === 'update') {
+      const zip = opt('--bundle'), expectCurrent = opt('--expect-current')
+      if (!zip || !existsSync(zip) || !expectCurrent) throw new Error('--bundle <zip> and --expect-current <x.y.z> are required')
+      const m = JSON.parse(execFileSync('unzip', ['-p', zip, 'manifest.json']).toString())
+      const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false }
+      const c = readEnv(opt('--env')); const t = await token(c)
+      const get = async () => { const r = await fetch(`${API}/v3/scripts/${m.name}`, { headers: headers(c, t, false) }); const j = await r.json(); if (!r.ok) throw new Error(`GET ${m.name}: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`); return j.scripts[0] }
+      const before = await get()
+      console.log(`live: ${before.scriptName} ${before.version} (${before.appVersionStrategy} ${before.majorAppVersion}.${before.minorAppVersion}) | bundle: ${m.name} ${m.version} (${m.host.appVersionStrategy} ${m.host.majorAppVersion}.${m.host.minorAppVersion})`)
+      if (before.version !== expectCurrent) throw new Error(`live version is ${before.version}, expected ${expectCurrent} — nothing sent`)
+      if (!newer(m.version, before.version)) throw new Error(`bundle version ${m.version} is not higher than ${before.version} — nothing sent`)
+      if (!confirm) { console.log(`dry run — would POST ${API}/v3/scripts with ${zip}. Add --confirm after approval.`); process.exit(0) }
+      const form = new FormData(); form.append('file', new Blob([readFileSync(zip)], { type: 'application/zip' }), 'bundle.zip')
+      const r = await fetch(API + '/v3/scripts', { method: 'POST', headers: headers(c, t, false), body: form })
+      const j = await r.json(); if (!r.ok) throw new Error(`update: HTTP ${r.status} ${JSON.stringify(j).slice(0, 300)}`)
+      const after = await get()
+      const log = { at: new Date().toISOString(), from: before.version, to: after.version, urlUnchanged: after.url === before.url, response: { capability: j.capability, version: j.version } }
+      writeFileSync(join(HERE, 'dist', 'backup', `update-${before.version}-to-${after.version}.json`), JSON.stringify(log, null, 2))
+      saveState({ url: after.url, capability: after.scriptName, version: after.version, registeredAt: after.createdDate })
+      console.log(`updated ${before.version} → ${after.version} | execute URL unchanged: ${log.urlUnchanged}`)
+      if (after.version !== m.version) throw new Error(`verification: live version is ${after.version}, expected ${m.version}`)
     } else if (cmd === 'measure') {
       const u = opt('--indd-url'); if (!u) throw new Error('--indd-url <presigned GET url of tcd-stage-test.indd> is required')
       await execute('measure', measureBody(u))
