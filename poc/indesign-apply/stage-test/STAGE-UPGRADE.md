@@ -107,3 +107,5 @@ E="/Users/wpp87117/Desktop/HEX x Adobe/Territory_Production_Workflow-wt/stage-co
 | Local backups | `territory-color-decision-0.2.0.zip` (`c2969a1f…`), `rollback-0.2.0-code-as-0.3.2.zip` (`707ac2ba…`), `update-0.2.0-to-0.3.1.json` |
 
 **Rollback** is unchanged: roll forward with the 0.3.2 package and `--expect-current 0.3.1`.
+
+Note 2026-11-11: `dist/apply-color-decision.zip` is now the local 0.4.0 PoC (apply + export, not registered). The exact Stage 0.3.1 bundle is backed up at `dist/backup/territory-color-decision-0.3.1.zip` (`90ecc934…`); use that for any 0.3.1 reference.

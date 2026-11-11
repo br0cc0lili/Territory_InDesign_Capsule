@@ -24,7 +24,7 @@ export const MANIFEST = {
   manifestVersion: '1.0.0',
   id: 'territory-color-decision',
   name: 'territory/color-decision',
-  version: '0.3.1', // 0.3.1: layout check can't be bypassed; 0.3.0: ONE shared colour (v2). Stage still has 0.2.0
+  version: '0.4.0', // 0.4.0 (local PoC, NOT registered): apply + save new INDD + JPG/PNG export; Stage runs 0.3.1
   // pinned to 21.6 for the Stage test: the version the desktop chain was verified on
   host: { app: 'indesign', appVersionStrategy: 'FIXED_MAJOR_AND_MINOR_VERSION', majorAppVersion: '21', minorAppVersion: '6' },
   apiEntryPoints: [{ type: 'capability', path: 'apply-color-decision.idjs', language: 'uxpscript' }],

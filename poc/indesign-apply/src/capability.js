@@ -24,6 +24,10 @@
 //   colorInputPrefix default "color-input-"  → color-input-<page>.png, layout-report.json
 // apply:
 //   decisionImages   { "<page name>": "<processed image>" } — per page decisions
+//   export           optional { formats: ["jpg","png"], resolution: 72, prefix }: after applying
+//                    and saving the NEW INDD, the same in-memory document (= the saved
+//                    state) is exported per page — only pages that were applied / review;
+//                    refused pages get no campaign asset (reported as not exported)
 //   verifyLayout     default true: decisions must carry a measured layout id
 //                    (configId "layout/…", from "measure") and match the page after
 //                    re-measuring + re-rendering it — otherwise refused (also for
@@ -89,6 +93,48 @@ function exportPagePng(doc, page, hide, path, idm, dpi) {
     hide.forEach((it, i) => { try { it.visible = visible[i] !== false } catch (e) { /* locked */ } })
     for (const k of Object.keys(saved)) { try { prefs[k] = saved[k] } catch (e) { /* read-only */ } }
   }
+}
+
+// page → JPG (InDesign's own rendering), export prefs restored
+function exportPageJpg(doc, page, path, idm, dpi) {
+  const prefs = idm.app.jpegExportPreferences
+  const keys = ['exportResolution', 'jpegQuality', 'jpegColorSpace', 'jpegExportRange', 'pageString']
+  const saved = {}
+  for (const k of keys) { try { saved[k] = prefs[k] } catch (e) { /* not available */ } }
+  try {
+    prefs.exportResolution = dpi
+    try { prefs.jpegQuality = idm.JPEGOptionsQuality.MAXIMUM } catch (e) { /* default */ }
+    try { prefs.jpegColorSpace = idm.JpegColorSpaceEnum.RGB } catch (e) { /* default */ }
+    prefs.jpegExportRange = idm.ExportRangeOrAllPages.EXPORT_RANGE
+    prefs.pageString = '+' + (Number(page.documentOffset) + 1) // absolute page position
+    doc.exportFile(idm.ExportFormat.JPG, path, false)
+  } finally {
+    for (const k of Object.keys(saved)) { try { prefs[k] = saved[k] } catch (e) { /* read-only */ } }
+  }
+}
+
+// After apply + save: export every coloured page (applied / review) of the SAME document.
+// → mutates result.pages[i].exports, returns the relative paths to upload
+function exportColouredPages(doc, idm, result, opts, workingFolder, outRel) {
+  const formats = (opts.formats || ['jpg', 'png']).map((x) => String(x).toLowerCase())
+  if (formats.some((x) => !['jpg', 'png'].includes(x))) throw new Error('export.formats may only contain "jpg" and "png"')
+  const dpi = Number(opts.resolution) || 72
+  const prefix = String(opts.prefix || outRel.replace(/\.indd$/i, '')).replace(/[^\w.-]+/g, '_')
+  const files = []
+  for (let i = 0; i < doc.pages.length; i++) {
+    const page = doc.pages.item(i)
+    const entry = result.pages[i]
+    if (!['applied', 'review'].includes(entry.status)) { entry.exports = []; entry.notExported = 'text colour not applied — no campaign asset'; continue }
+    entry.exports = []
+    for (const fmt of formats) {
+      const rel = `${prefix}-p${String(page.name).replace(/[^\w.-]+/g, '_')}.${fmt}`
+      if (fmt === 'jpg') exportPageJpg(doc, page, resolveIn(workingFolder, rel), idm, dpi)
+      else exportPagePng(doc, page, [], resolveIn(workingFolder, rel), idm, dpi)
+      entry.exports.push(rel)
+      files.push(rel)
+    }
+  }
+  return files
 }
 
 // operation "measure": one color-input PNG per page with a measurable layout
@@ -220,8 +266,14 @@ async function runWithArgs(raw) {
     }
   }
   try {
+    // never overwrite the template: the coloured document is always a NEW file
+    if (resolveIn(wf, outRel).toLowerCase() === resolveIn(wf, params.targetDocument).toLowerCase()) throw new Error('outputDocument must differ from targetDocument (the template is never overwritten)')
     const result = await applyToDocument(doc, idm, params, wf)
     doc.save(resolveIn(wf, outRel))
+    const exported = params.export ? exportColouredPages(doc, idm, result, params.export, wf, outRel) : []
+    result.summary.status = result.summary.skipped ? 'incomplete' : result.summary.review ? 'review' : 'ok'
+    result.summary.exported = exported.length
+    result.outputDocument = outRel
     const reportRel = params.reportFile || 'color-decision-report.json'
     const folder = await uxp.storage.localFileSystem.getEntryWithUrl(fileUrl(wf.replace(/[\\/]+$/, '')))
     const f = await folder.createFile(reportRel, { overwrite: true })
@@ -229,10 +281,10 @@ async function runWithArgs(raw) {
     if (params.failOnSkipped && result.summary.skipped) {
       return { status: 'FAILURE', errorCode: 'capability_error', errorString: `text colour not applied on ${result.summary.skipped} page(s)` }
     }
-    return { status: 'SUCCESS', assetsToBeUploaded: [{ path: outRel, data: null }, { path: reportRel, data: null }], dataURL: reportRel }
+    return { status: 'SUCCESS', assetsToBeUploaded: [{ path: outRel, data: null }, ...exported.map((p) => ({ path: p, data: null })), { path: reportRel, data: null }], dataURL: reportRel }
   } finally {
     try { doc.close(idm.SaveOptions.NO) } catch (e) { /* already closed */ }
   }
 }
 
-module.exports = { main, runWithArgs, applyToDocument, layoutCheck, measureDocument, exportPagePng, resolveIn, fileUrl, pngPixelDigest, findNamed: core.findNamed, measure }
+module.exports = { main, runWithArgs, applyToDocument, layoutCheck, exportColouredPages, exportPageJpg, measureDocument, exportPagePng, resolveIn, fileUrl, pngPixelDigest, findNamed: core.findNamed, measure }
