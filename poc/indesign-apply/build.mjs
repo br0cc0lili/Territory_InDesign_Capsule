@@ -19,13 +19,14 @@ const DIST = join(HERE, 'dist')
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 
 // current manifest format (ffs-indesign-API "Key Concepts", 2026): id, name rules,
-// appVersionStrategy instead of min/maxVersion
+// appVersionStrategy instead of min/maxVersion (versions as strings, like GET /v3/app-versions)
 export const MANIFEST = {
   manifestVersion: '1.0.0',
   id: 'territory-color-decision',
   name: 'territory/color-decision',
   version: '0.2.0',
-  host: { app: 'indesign', appVersionStrategy: 'latest_version' },
+  // pinned to 21.6 for the Stage test: the version the desktop chain was verified on
+  host: { app: 'indesign', appVersionStrategy: 'fixed_major_and_minor_version', majorAppVersion: '21', minorAppVersion: '6' },
   apiEntryPoints: [{ type: 'capability', path: 'apply-color-decision.idjs', language: 'uxpscript' }],
 }
 
