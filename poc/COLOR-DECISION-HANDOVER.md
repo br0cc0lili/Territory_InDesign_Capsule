@@ -225,3 +225,11 @@ LOW / REVIEW only when the final colour fails a role. The split test now gives A
 When neither colour passes both roles and the normalised weakest-role scores differ by 0.05 or less, dark/light dominance decides. Larger gaps stay readability-first.
 
 The split test is now White, with the subline LOW (review).
+
+## Update 2026-11-11 (9): layout check cannot be bypassed (local bundle 0.3.1, not registered)
+
+With `verifyLayout` on (the default), apply refuses any decision that is not bound to a measured layout, meaning a `configId` that does not start with `layout/`. Before, such decisions were applied without a check.
+
+The check now covers all three decision sources: `decisionImages`, `decisionImage` and the placed image's link XMP. The placed-image path was previously never layout-checked.
+
+`verifyLayout: false` remains an explicit opt-out, and the one-shared-colour rules still apply. Stage keeps 0.2.0 until approval.

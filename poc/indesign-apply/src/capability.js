@@ -24,8 +24,10 @@
 //   colorInputPrefix default "color-input-"  → color-input-<page>.png, layout-report.json
 // apply:
 //   decisionImages   { "<page name>": "<processed image>" } — per page decisions
-//   verifyLayout     default true: re-measure + re-render the page; refuse decisions
-//                    made for other text geometry, page size or background render
+//   verifyLayout     default true: decisions must carry a measured layout id
+//                    (configId "layout/…", from "measure") and match the page after
+//                    re-measuring + re-rendering it — otherwise refused (also for
+//                    decisions read from the placed image). false = explicit opt-out
 //   outputDocument   default "colored-<targetDocument>"
 //   decisionImage    optional: processed image (asset) whose XMP carries the
 //                    decision — applied to every page; without it each page's
@@ -116,43 +118,73 @@ async function measureDocument(doc, idm, params, workingFolder) {
 }
 
 // core of the capability, also used by the local desktop test
-async function applyToDocument(doc, idm, params, workingFolder) {
+// Layout check (verifyLayout, default ON): the decision must be bound to a MEASURED
+// layout (configId "layout/<page>/<geometry hash>[.<render digest>]", written by
+// "measure") and that layout must still match the page (re-measured geometry and,
+// if the id carries one, a re-rendered background digest). Anything else is
+// refused — never applied unchecked. Error decisions are left to validateDecision.
+// io: { readFileText(path), renderDigest(doc, page, frame) } — injectable for tests.
+async function layoutCheck(doc, page, decision, options, io) {
+  const id = decision.configId || ''
+  if (!/^layout\//.test(id)) {
+    return { ok: false, reason: `decision is not bound to a measured layout (configId "${id || 'none'}") — layout check cannot run; use measure → Color Detection decisions, or set verifyLayout: false` }
+  }
+  const m = measure.measurePage(page, options)
+  if (m.error) return { ok: false, reason: `page not measurable for the layout check: ${m.error}` }
+  const digest = /\./.test(id.split('/').pop()) ? await io.renderDigest(doc, page, m.frame) : undefined
+  return { ok: true, expectConfigId: measure.layoutId(page.name, m.textLayout, digest) }
+}
+
+// the decision for one page: per-page images > one decision image for all pages > the placed image
+async function decisionForPage(page, params, workingFolder, given, options, io) {
+  if (params.decisionImages) {
+    const rel = params.decisionImages[String(page.name)]
+    if (!rel) return { decision: null, source: 'no decision image for this page' }
+    return { decision: X.extractFromXmp(await io.readFileText(resolveIn(workingFolder, rel))), source: `decisionImages[${page.name}] ${rel}` }
+  }
+  if (given) return given
+  const img = core.findNamed(page, options.imageFrame || core.DEFAULTS.imageFrame, false)
+  if (!img) return { decision: null, source: `no image frame ${options.imageFrame || core.DEFAULTS.imageFrame}` }
+  const graphic = img.allGraphics && img.allGraphics.length ? (img.allGraphics.item ? img.allGraphics.item(0) : img.allGraphics[0]) : null
+  return core.decisionFromGraphic(graphic, io.readFileText)
+}
+
+function defaultIo(workingFolder, idm, params) {
+  return {
+    readFileText,
+    renderDigest: async (doc, page, frame) => {
+      const check = resolveIn(workingFolder, pageFile('_verify-', page))
+      exportPagePng(doc, page, [frame], check, idm, params.renderDpi || 72)
+      return pngPixelDigest(await readBytes(check))
+    },
+  }
+}
+
+async function applyToDocument(doc, idm, params, workingFolder, ioOverride) {
+  const io = ioOverride || defaultIo(workingFolder, idm, params)
   const options = { textFrame: params.textFrame, imageFrame: params.imageFrame, roles: params.roles, expectConfigId: params.expectConfigId }
   Object.keys(options).forEach((k) => options[k] === undefined && delete options[k])
   let given = null
   if (params.decisionImage) {
-    const decision = X.extractFromXmp(await readFileText(resolveIn(workingFolder, params.decisionImage)))
+    const decision = X.extractFromXmp(await io.readFileText(resolveIn(workingFolder, params.decisionImage)))
     given = { decision, source: `decisionImage ${params.decisionImage}` }
   }
-  const perPage = params.decisionImages || null
   const pages = []
   for (let i = 0; i < doc.pages.length; i++) {
     const page = doc.pages.item(i)
     let r
     try {
-      let pageGiven = given
+      const pageGiven = await decisionForPage(page, params, workingFolder, given, options, io)
       let pageOptions = options
-      if (perPage) {
-        const rel = perPage[String(page.name)]
-        pageGiven = rel ? { decision: X.extractFromXmp(await readFileText(resolveIn(workingFolder, rel))), source: `decisionImages[${page.name}] ${rel}` } : { decision: null, source: 'no decision image for this page' }
+      if (pageGiven.decision && pageGiven.decision.status !== 'error' && params.verifyLayout !== false) {
+        const check = await layoutCheck(doc, page, pageGiven.decision, options, io)
+        if (!check.ok) r = { status: 'skipped', source: pageGiven.source, configId: pageGiven.decision.configId, reason: check.reason, applied: [], warnings: [check.reason] }
+        else pageOptions = Object.assign({}, options, { expectConfigId: check.expectConfigId })
       }
-      if (pageGiven && pageGiven.decision && params.verifyLayout !== false && /^layout\//.test(pageGiven.decision.configId || '')) {
-        // same geometry and same background render as when it was measured?
-        const m = measure.measurePage(page, options)
-        let expect = '(page not measurable)'
-        if (!m.error) {
-          let digest
-          if (/\./.test(pageGiven.decision.configId.split('/').pop())) { // decision carries a render digest
-            const check = resolveIn(workingFolder, pageFile('_verify-', page))
-            exportPagePng(doc, page, [m.frame], check, idm, params.renderDpi || 72)
-            digest = pngPixelDigest(await readBytes(check))
-          }
-          expect = measure.layoutId(page.name, m.textLayout, digest)
-        }
-        pageOptions = Object.assign({}, options, { expectConfigId: expect })
+      if (!r) {
+        r = await core.applyToPage(doc, page, idm, pageOptions, pageGiven, io.readFileText)
+        if (r.status === 'skipped' && pageOptions.expectConfigId && /^decision is for config/.test(r.reason || '')) r.reason = 'layout changed since Color Detection — ' + r.reason
       }
-      r = await core.applyToPage(doc, page, idm, pageOptions, pageGiven, readFileText)
-      if (r.status === 'skipped' && pageOptions.expectConfigId && /^decision is for config/.test(r.reason || '')) r.reason = 'layout changed since Color Detection — ' + r.reason
     } catch (e) { r = { status: 'skipped', reason: msg(e), applied: [], warnings: [] } }
     pages.push(Object.assign({ page: String(page.name), label: String(page.label || '') }, r))
   }
@@ -203,4 +235,4 @@ async function runWithArgs(raw) {
   }
 }
 
-module.exports = { main, runWithArgs, applyToDocument, measureDocument, exportPagePng, resolveIn, fileUrl, pngPixelDigest, findNamed: core.findNamed, measure }
+module.exports = { main, runWithArgs, applyToDocument, layoutCheck, measureDocument, exportPagePng, resolveIn, fileUrl, pngPixelDigest, findNamed: core.findNamed, measure }
