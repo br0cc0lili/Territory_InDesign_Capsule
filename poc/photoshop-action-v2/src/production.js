@@ -15,7 +15,7 @@
 //     it and keeps the template colours (fail closed, visible in its report)
 //   - the decision cannot be written into the image → the script throws, so the
 //     node run fails instead of emitting an image without a decision
-const { detectSharedTextColor } = require('./shared-color.js') // ONE colour for headline + subline
+const { detectSharedTextColor, ALGORITHM } = require('./shared-color.js') // ONE colour for headline + subline
 const X = require('./decision-xmp.js')
 const { readConfigFile } = require('./config-input.js')
 const { readPixels } = require('./pixels.js')
@@ -62,7 +62,7 @@ async function run() {
     const px = await readPixels(ps, doc)
     const result = detectSharedTextColor({ image: px.image, layout: config.textLayout, palette: config.palette, options: config.options || {} })
     decision = X.compactDecision(result, px.image, {
-      engine: { name: 'photoshop-action-v2', pixels: px.method, config: source, ms: Date.now() - t0, host: hostVersion() },
+      engine: { name: 'photoshop-action-v2', algorithm: ALGORITHM, pixels: px.method, config: source, ms: Date.now() - t0, host: hostVersion() },
     })
     if (px.fallbackReason) decision.engine.pixelsFallbackReason = px.fallbackReason
     if (config.id) decision.configId = String(config.id).slice(0, 120)

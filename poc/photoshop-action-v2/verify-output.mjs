@@ -6,6 +6,7 @@
 //
 //   node poc/photoshop-action-v2/verify-output.mjs <downloaded file> \
 //        [--input test-data/marderabwehr_background_1080.png] [--expected test-data/expected-decision.black-white.json]
+//        [--algorithm shared-color-v1.1]   (FAIL unless the decision was made by that algorithm version)
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -17,7 +18,7 @@ const { Jimp } = require('jimp')
 const HERE = dirname(fileURLToPath(import.meta.url))
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 
-export async function verifyOutput(outBytes, inBytes, expected) {
+export async function verifyOutput(outBytes, inBytes, expected, algorithm) {
   const checks = []
   const add = (name, ok, detail) => checks.push({ name, ok, detail })
   const carriers = await decodeCarrier(outBytes)
@@ -27,7 +28,8 @@ export async function verifyOutput(outBytes, inBytes, expected) {
     const { engine, configId, ...rest } = d
     add('decision = expected', JSON.stringify(rest) === JSON.stringify(expected), d.roles.map((r) => `${r.role}: ${r.swatch ? r.swatch.name : '-'} ${r.weakestZone}:1 ${r.readability}`).join(' | '))
   }
-  if (d && d.engine) add('engine', true, `${d.engine.pixels}, config from ${d.engine.config}, ${d.engine.host || 'host ?'}`)
+  if (d && d.engine) add('engine', true, `${d.engine.pixels}, config from ${d.engine.config}, ${d.engine.host || 'host ?'}, algorithm ${d.engine.algorithm || 'not recorded (≤ shared-color-v1)'}`)
+  if (algorithm) add('algorithm', !!(d && d.engine && d.engine.algorithm === algorithm), `${(d && d.engine && d.engine.algorithm) || 'not recorded (≤ shared-color-v1)'} (expected ${algorithm})`)
   add('no diagnostic carriers', !carriers.xmp && !carriers.strip && !carriers.layers.length, [carriers.xmp && 'TCD1 caption', carriers.strip && 'pixel strip', carriers.layers.length && 'TCD layers'].filter(Boolean).join(', ') || 'none')
   let out = null
   try { out = await Jimp.read(Buffer.from(outBytes)) } catch (e) { add('pixels', true, `not readable here (${String(e.message).slice(0, 60)}) — e.g. PSD; open it in Photoshop to inspect`) }
@@ -51,7 +53,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!file) { console.error('usage: verify-output.mjs <downloaded file> [--input <png>] [--expected <json>]'); process.exit(2) }
   const input = arg('--input', join(HERE, 'test-data/marderabwehr_background_1080.png'))
   const expected = arg('--expected', join(HERE, 'test-data/expected-decision.black-white.json'))
-  const r = await verifyOutput(readFileSync(file), readFileSync(input), JSON.parse(readFileSync(expected, 'utf8')))
+  const r = await verifyOutput(readFileSync(file), readFileSync(input), JSON.parse(readFileSync(expected, 'utf8')), arg('--algorithm'))
   for (const c of r.checks) console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}: ${c.detail}`)
   console.log(r.ok ? '\nRESULT: PASS' : '\nRESULT: FAIL')
   process.exit(r.ok ? 0 : 1)
