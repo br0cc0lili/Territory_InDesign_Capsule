@@ -41,6 +41,7 @@ Tests 1 and 2 match the frozen algorithm's output exactly. The basis wording exi
 | 2 both-black | ✅ v1 output PASS; v1.1 not run (decision identical by construction) |
 | 3 split-shared: near tie, review, subline LOW | ❌ **no cloud output found** |
 | 4 review-low: review, subline LOW | ❌ **no cloud output found** |
+| 5a/5b resolution 1× vs 2× (new; v1 would pick Audi Black at 2×) | ❌ not run yet; desktop PASS 6/6 |
 
 Also not yet tested in the cloud:
 - **any v1.1 run**, which `engine.algorithm` will now prove;
@@ -49,61 +50,9 @@ Also not yet tested in the cloud:
 - output formats other than PNG;
 - both download paths (a) and (b) for the same run.
 
-## 4. Input/output contract, for Batch Generation and Image Extension
+## 4. Input/output contract
 
-### Node wiring
-
-| Port | Content |
-|---|---|
-| **Input Image** | Background-only render of the **final** layout (after Image Extension, all text hidden). RGB, PNG recommended (JPEG works but isn't bit-exact). Any size. With `pt` coordinates it must show exactly `pageBounds`. |
-| **Assets** | Config PNG: JSON in the iTXt chunk `territory-color-detection`, built by `make-config-png.mjs`. The same file may also be the Input Image: InDesign `measure` writes the render and the config into one `color-input-<page>.png`. |
-| **Script** | `color-decision.js` v1.1 (`f9e4bfa41eceddb2`) from `dist/upload-v1.1/` |
-| Fonts, input[0] | Leave empty (input[0] text does not reach the script) |
-| Output | **Processed Image**: same pixels + XMP. Output Formats: **PNG** |
-
-### Config JSON: one per layout or page
-
-```json
-{
-  "id": "<layout identity, echoed as decision.configId>",
-  "textLayout": {
-    "coordinateSpace": { "unit": "pt", "pageBounds": [0, 0, 1920, 1080] },
-    "roles": [
-      { "role": "headline", "fontSizePt": 80, "lines": [[120, 1100, 220, 1820]] },
-      { "role": "subline",  "fontSizePt": 34, "lines": [[250, 1100, 290, 1700]] }
-    ]
-  },
-  "palette": { "swatches": ["…Audi Black RGB, White RGB (poc/palettes/audi-black-white.json)…"] },
-  "options": {}
-}
-```
-
-Producer rules:
-- **Coordinates:**
-  - boxes are `[top, left, bottom, right]`, **one box per rendered text line**;
-  - `unit: "px"` means background pixels; `unit: "pt"` with `pageBounds` is mapped per axis (a warning is added if the aspect ratios differ);
-  - `frame` instead of `lines` is accepted, as a fallback with a warning.
-- **`fontSizePt`** sets the threshold: 3:1 from 18 pt (large text), 4.5:1 below; missing → treated as normal text (4.5:1) with a warning.
-- **Geometry must be the final one:** after text fitting and Image Extension, matching the image actually passed in. **`id`** must identify that exact layout. The InDesign `measure` uses `layout/<page>/<geometry hash>.<render digest>`.
-- **Render resolution:** any. Since v1.1, the same layout gives the same decision at 1×, 1.5× and 2× (§5).
-- **Limits:** ≤ 10 roles, ≤ 50 lines per role, ≤ 200 swatches.
-
-### Decision (XMP `tcd:ColorDecision`, JSON), what consumers read
-
-| Field | Meaning |
-|---|---|
-| `schema` | `territory.colorDecision/2`; `colorMode: "shared"` (format unchanged in v1.1) |
-| `engine.algorithm` | `shared-color-v1.1` (absent = v1 or older) |
-| `status` | `ok`: apply. `review`: apply and surface the warnings. `error`: apply nothing |
-| `shared.id` / `shared.name` | **The one colour for headline and subline** (original swatch id, e.g. `Audi_Colour_Library_digital/White RGB`) |
-| `shared.basis`, `darkShare`, `margin`, `worstRole`, `ranking` | Why it was chosen |
-| `roles[]` | Per role: `readability` (`OK` / `LOW` / `NO_DATA`), `weakestZone` contrast, `threshold`, `swatch`, `warning` |
-| `warnings[]` | Human-readable LOW / NO_DATA messages |
-| `configId`, `image.width/height` | Must match the layout and image the consumer colours. Otherwise **refuse** (stale decision) |
-
-Consumer rules:
-- Treat a `NO_DATA` role as undecided: review it.
-- Never pair a decision with a layout whose `configId` differs.
+The final contract, for Data Merge and Image Extension, is in **`COLOR-DETECTION-CONTRACT.md`**.
 
 ## 5. v1.1 changes (from `shared-color-v1`) and the remaining limitation
 
@@ -123,6 +72,6 @@ Consumer rules:
 
 ## 6. To finish the component
 
-1. Run the four tests with the **v1.1 upload set**, exactly as in `VALIDATION-CHECKLIST.md`. Re-upload the Script file, and use PNG output.
-2. Verify each download with its **own** test's reference files and `--algorithm shared-color-v1.1`, then fill in the result log. Tests 3 and 4 are the decisive ones.
-3. Optional: landscape and portrait cloud cases. Locally covered; cloud files not built yet.
+1. Run `check-upload.mjs` on `dist/upload-v1.1/` (6 tests OK), then the cloud runs in `VALIDATION-CHECKLIST.md`: tests 1–4 and the 1×/2× pair 5a/5b. Re-upload the Script file, and use PNG output.
+2. Verify each download with its **own** reference files and `--algorithm shared-color-v1.1`, then fill in the result log.
+3. Once all PASS: Color Detection is complete. Next step: Data Merge with the native Merge InDesign Data V2 node.
