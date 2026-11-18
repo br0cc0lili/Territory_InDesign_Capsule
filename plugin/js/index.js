@@ -1599,7 +1599,39 @@ globalThis.posterBatchDebug = Object.assign(globalThis.posterBatchDebug || {}, {
         return g;
     },
     layoutGeometries: () => Object.fromEntries(layoutGeometries),
+    // Product geometry: every matched product × Template Set, measured with the
+    // product's real copy before placement (render.js measureProductGeometry).
+    // Cached in <output folder>/product_geometry.json — products whose copy is
+    // unchanged are reused. Read-only for the templates.
+    async productGeometry(options) {
+        if (!render || !templatePaths.length || !hasMatchedRows()) return null;
+        const cache = await loadProductGeometries();
+        const res = await render.measureProductGeometry(manifestRows, templatePaths, Object.assign({ cache, placementMode: placementMode() }, options || {}));
+        for (const r of res) cache[String(r.templatePath).toLowerCase()] = r.productGeometry;
+        try { await saveProductGeometries(cache); } catch (e) {}
+        return res;
+    },
 });
+
+const PRODUCT_GEOMETRY_FILE = "product_geometry.json";
+
+async function loadProductGeometries() {
+    if (!outputEntry) return {};
+    try {
+        const storage = require("uxp").storage;
+        const f = await storage.localFileSystem.getEntryWithUrl("file:" + outputEntry.nativePath.replace(/\/+$/, "") + "/" + PRODUCT_GEOMETRY_FILE);
+        const j = JSON.parse(await f.read());
+        return j && j.templates ? j.templates : {};
+    } catch (e) { return {}; }
+}
+
+async function saveProductGeometries(templates) {
+    if (!outputEntry) return false;
+    const storage = require("uxp").storage;
+    const f = await storage.localFileSystem.createEntryWithUrl("file:" + outputEntry.nativePath.replace(/\/+$/, "") + "/" + PRODUCT_GEOMETRY_FILE, { overwrite: true });
+    await f.write(JSON.stringify({ schema: "posterbatch.product-geometry-store", version: 1, templates }, null, 1));
+    return true;
+}
 
 // ---------- step 1: output folder ----------
 

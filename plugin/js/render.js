@@ -1389,11 +1389,24 @@ function validatePage(page, layout, rec, subline) {
 //     free area clear of the text; red subject frames in the template are
 //     ignored. "frames" — Custom Subject Frames: each page's red frame decides
 //     where (and how big) the subject goes; pages without one use "auto".
-function populateDocument(doc, t, rec, subject, options) {
-    const framesMode = !!(options && options.placementMode === "frames");
+// ---------- product document: shared by Generate and the product geometry ----------
+//
+// populateDocument() is split into these steps so the product geometry
+// (measureProductGeometry) runs EXACTLY the same text population and
+// measurement as Generate — same functions, same order — and stops before the
+// image is placed. Generate's behaviour is unchanged (regression-tested
+// against the original code).
+
+// The working copy as a product document, before any page is filled:
+// recovered client sublines, image placeholders unbound, the optional footer
+// page removed when DANIS ADD ON is empty, then the page plan.
+// Returns { plan, reports, errors, keptTemplatePages } — keptTemplatePages[i]
+// = the template page index of product page i.
+function prepareProductDocument(doc, t, rec) {
     const errors = [];
     const reports = [];
-    const subline = sublineFor(rec, t.subType); // null = keep the template's subline text
+    const keptTemplatePages = [];
+    for (let p = 0; p < doc.pages.length; p++) keptTemplatePages.push(p);
 
     // Older prepared templates: the client's subline (recovered by
     // inspectTemplates) goes onto each headline frame BEFORE pages may be
@@ -1418,7 +1431,7 @@ function populateDocument(doc, t, rec, subject, options) {
             errors.push(`page ${p + 1}: ${FRAME_NAMES.image} frame disappeared when its Data Merge placeholder was unbound`);
         }
     }
-    if (errors.length) return { plan: null, reports, errors };
+    if (errors.length) return { plan: null, reports, errors, keptTemplatePages: null };
 
     // Optional footer layout (any page with a <<Footer>> frame): not
     // applicable -> page removed, so the INDD holds exactly the exported layouts.
@@ -1428,13 +1441,65 @@ function populateDocument(doc, t, rec, subject, options) {
             const l = pageLayout(page, t.subType);
             if (l.position === "footer") {
                 page.remove();
+                keptTemplatePages.splice(p, 1);
                 reports.push(`${t.subType}_footer ${l.size} page removed (DANIS ADD ON empty)`);
             }
         }
     }
 
     const plan = planPages(doc, t.subType);
-    if (plan.problems.length) return { plan, reports, errors: plan.problems };
+    if (plan.problems.length) return { plan, reports, errors: plan.problems, keptTemplatePages };
+    return { plan, reports, errors, keptTemplatePages };
+}
+
+// The product's copy on ONE page: headline + subline, fitted, and the footer.
+// Same calls and order as before; the report line is pushed here.
+function fillPageText(doc, page, rec, subline, where, reports) {
+    const textDiag = setHeadlineText(doc, findHeadlineFrame(page), rec.headline, subline);
+    // No hyphenation; template size, or the largest size that fits.
+    // Overset is flagged by validatePage(); a word broken across
+    // lines (no overset) only here.
+    const fit = fitHeadlineToFrame(findHeadlineFrame(page));
+    const brokenWord = !fit.fits && !oversets(findHeadlineFrame(page));
+    reports.push(`${brokenWord ? "WARNING " : ""}${where} text fit: ${fit.note}${brokenWord ? " (a word is broken across lines)" : ""}`);
+    const footerFrame = findFooterFrame(page);
+    const footerDiag = footerFrame ? setFooterText(doc, footerFrame, rec.danis_addon || "") : "";
+    return { textDiag, fit, brokenWord, footerFrame, footerDiag };
+}
+
+// Text over the image (headline / footer): the area the text actually uses
+// (textAvoidBounds) — what the subject is placed clear of.
+function measureTextAreas(page, footerFrame) {
+    return [findHeadlineFrame(page), footerFrame].filter(Boolean).map(textAvoidBounds);
+}
+
+// What the product geometry records about one filled page (read-only).
+function measuredPage(page, txt, textAreas) {
+    const hl = findHeadlineFrame(page);
+    const frames = [hl, txt.footerFrame].filter(Boolean);
+    const roles = [hl ? "headline" : null, txt.footerFrame ? "footer" : null].filter(Boolean);
+    const idOf = (f) => { try { return f.id; } catch (e) { return null; } };
+    const isEmpty = (f) => { try { return !String(f.parentStory.contents || "").trim(); } catch (e) { return null; } };
+    let pageBounds = null;
+    try { pageBounds = Array.from(page.bounds, Number); } catch (e) {}
+    return {
+        pageBounds,
+        areas: textAreas.map((a, i) => ({ role: roles[i], frameId: idOf(frames[i]), bounds: a.bounds, trimmed: a.trimmed })),
+        headline: hl ? { fits: !!txt.fit.fits, brokenWord: !!txt.brokenWord, overset: oversets(hl), empty: isEmpty(hl) } : null,
+        footer: txt.footerFrame ? { overset: oversets(txt.footerFrame), empty: isEmpty(txt.footerFrame) } : null,
+    };
+}
+
+function populateDocument(doc, t, rec, subject, options) {
+    const framesMode = !!(options && options.placementMode === "frames");
+    const errors = [];
+    const reports = [];
+    const subline = sublineFor(rec, t.subType); // null = keep the template's subline text
+
+    const prep = prepareProductDocument(doc, t, rec);
+    reports.push(...prep.reports);
+    if (prep.errors.length) return { plan: prep.plan, reports, errors: prep.errors, keptTemplatePages: prep.keptTemplatePages };
+    const plan = prep.plan;
 
     // Fill every page. Each page resolves its OWN frames — nothing is cached
     // or reused across pages.
@@ -1448,21 +1513,15 @@ function populateDocument(doc, t, rec, subject, options) {
         subject = productSubject && typeof productSubject.forLayout === "function" ? productSubject.forLayout(pg.layout) : productSubject;
         if (subject !== productSubject) reports.push(`${where} subject: Capsule box adjusted for this layout only`);
         try {
-            const textDiag = setHeadlineText(doc, findHeadlineFrame(page), rec.headline, subline);
-            // No hyphenation; template size, or the largest size that fits.
-            // Overset is flagged by validatePage(); a word broken across
-            // lines (no overset) only here.
-            const fit = fitHeadlineToFrame(findHeadlineFrame(page));
-            const brokenWord = !fit.fits && !oversets(findHeadlineFrame(page));
-            reports.push(`${brokenWord ? "WARNING " : ""}${where} text fit: ${fit.note}${brokenWord ? " (a word is broken across lines)" : ""}`);
-            const footerFrame = findFooterFrame(page);
-            const footerDiag = footerFrame ? setFooterText(doc, footerFrame, rec.danis_addon || "") : "";
+            const txt = fillPageText(doc, page, rec, subline, where, reports);
+            const { textDiag, footerFrame, footerDiag } = txt;
             const imageFrame = findImageFrame(page);
             if (!imageFrame) throw new Error(`no ${FRAME_NAMES.image} frame`);
             // Text over the image (headline / footer): a subject is centred
             // outside it — outside the area the text actually uses.
-            const textAreas = [findHeadlineFrame(page), footerFrame].filter(Boolean).map(textAvoidBounds);
+            const textAreas = measureTextAreas(page, footerFrame);
             const avoid = textAreas.map((a) => a.bounds).filter(Boolean);
+            pg.measured = measuredPage(page, txt, textAreas); // product geometry (read-only record)
             // Red subject frame (read fresh from this page) — Custom Subject
             // Frames only. Used with a real subject box: a chosen one, or a
             // detected one that doesn't just cover the whole photo.
@@ -1526,7 +1585,7 @@ function populateDocument(doc, t, rec, subject, options) {
             "removed by this InDesign DOM — page content validated above");
     }
 
-    return { plan, reports, errors };
+    return { plan, reports, errors, keptTemplatePages: prep.keptTemplatePages };
 }
 
 // ---------- Image Extension (analysis during Generate) ----------
@@ -2039,6 +2098,8 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 run.success(headline, label, inddPath, "populated + validated" +
                     (warnings.length ? ` (${warnings.length} warning(s))` : ""));
                 generated.push({ rec, subType: t.subType, inddPath, warnings, image: image.summary, textColor,
+                    // the text areas Generate measured before placing the image (product geometry, read-only)
+                    textGeometry: productTextRecord(t, result),
                     // for the panel's status line only (Subject ✓ Detected / — Default placement)
                     // (also without detection in frames mode, so "red frame not used" shows)
                     subject: subject || placementMode === "frames" ? { detected: !!(subject && subject.box),
@@ -3150,6 +3211,116 @@ async function readLayoutGeometry(templatePath, options) {
     }
 }
 
+// ---------- Product geometry (productgeometry.js): the product's real copy ----------
+
+let _productGeometry = null;
+function productGeometryModule() {
+    if (_productGeometry) return _productGeometry;
+    for (const path of ["./productgeometry.js", "./js/productgeometry.js"]) {
+        try {
+            const mod = require(path);
+            if (mod && typeof mod.buildProductEntry === "function") return (_productGeometry = mod);
+        } catch (e) {}
+    }
+    throw new Error("Could not load productgeometry.js");
+}
+
+// Generate's own measurement of a product (populateDocument → pg.measured).
+function productTextRecord(t, result) {
+    if (!result || !result.plan) return null;
+    return {
+        templatePath: t.path,
+        pages: result.plan.pages.map((pg) => ({ productPage: pg.index,
+            templatePage: result.keptTemplatePages ? result.keptTemplatePages[pg.index] : pg.index, layout: pg.layout, measured: pg.measured || null })),
+    };
+}
+
+// The product's copy, exactly as Generate fills it, on an open working copy
+// of the template (opened, usePoints, unlockAll — as in generateIndds), then
+// measured — the image is NOT placed and nothing is saved.
+// Returns { pages: [{ productPage, templatePage, layout, measured }], errors, reports }.
+function measureProductText(doc, t, rec) {
+    const prep = prepareProductDocument(doc, t, rec);
+    if (prep.errors.length) return { pages: [], errors: prep.errors, reports: prep.reports };
+    const subline = sublineFor(rec, t.subType);
+    const reports = prep.reports.slice();
+    const errors = [];
+    const pages = [];
+    for (const pg of prep.plan.pages) {
+        const page = doc.pages.item(pg.index);
+        const where = `${pg.layout.key} ${pg.layout.size} (page ${pg.index + 1})`;
+        try {
+            const txt = fillPageText(doc, page, rec, subline, where, reports);
+            const textAreas = measureTextAreas(page, txt.footerFrame);
+            pages.push({ productPage: pg.index, templatePage: prep.keptTemplatePages[pg.index], layout: pg.layout, measured: measuredPage(page, txt, textAreas) });
+        } catch (e) {
+            errors.push(`${where}: ${e}`);
+        }
+    }
+    return { pages, errors, reports };
+}
+
+// What the product's measurement depends on (productgeometry.js contentHash).
+function productCopyOf(rec, subType) {
+    return { headline: rec.headline || "", subline: sublineFor(rec, subType), footer: String(rec.danis_addon || "").trim(), footerApplies: hasAddOn(rec) };
+}
+
+// Product geometry of matched products for each Template Set, measured
+// BEFORE placement with the product's real copy (one fresh disposable copy of
+// the template per product and template, as Generate does; never saved).
+//   options.cache: { [template path (lower case)]: earlier product geometry doc } —
+//     products whose contentHash is unchanged are reused, not re-measured
+//   options.onProgress(done, total, label)
+// Returns [{ templatePath, templateGeometry, productGeometry, measured, reused }].
+async function measureProductGeometry(manifestRows, templatePaths, options) {
+    const pgm = productGeometryModule();
+    const opts = options || {};
+    const rows = (manifestRows || []).filter((r) => r && r.status === "matched");
+    const templates = await inspectTemplates(templatePaths);
+    const usedIndd = new Set();
+    const ids = new Map(); // rec → { subType → productId }, same naming as generateIndds
+    for (const rec of rows) {
+        const m = {};
+        for (const t of templates) m[t.subType] = uniqueName(buildInddFileName(rec, t.subType), usedIndd).replace(/\.indd$/i, "");
+        ids.set(rec, m);
+    }
+    const total = rows.length * templates.length;
+    let done = 0;
+    const out = [];
+    for (const t of templates) {
+        const templateGeometry = await readLayoutGeometry(t.path, { placementMode: opts.placementMode });
+        const cache = opts.cache && opts.cache[String(t.path).toLowerCase()];
+        const cached = new Map(((cache && cache.products) || []).map((p) => [p.productId, p]));
+        const entries = [];
+        let measuredCount = 0, reused = 0;
+        for (const rec of rows) {
+            const productId = ids.get(rec)[t.subType];
+            const hash = pgm.contentHash(productCopyOf(rec, t.subType), templateGeometry.geometryHash);
+            if (opts.onProgress) opts.onProgress(done, total, `${productId}`);
+            const prev = cached.get(productId);
+            if (pgm.isCurrent(prev, hash)) { entries.push(prev); reused++; done++; continue; }
+            let doc = null;
+            let m;
+            try {
+                doc = await openTemplateCopy(t.path);
+                usePoints(doc);
+                unlockAll(doc);
+                m = measureProductText(doc, t, rec);
+            } catch (e) {
+                m = { pages: [], errors: [String((e && e.message) || e)], reports: [] };
+            } finally {
+                closeWithoutSaving(doc);
+                await settle(250);
+            }
+            entries.push(pgm.buildProductEntry({ templateGeometry, productId, contentHash: hash, imagePath: rec.imagePath, measured: m }));
+            measuredCount++;
+            done++;
+        }
+        out.push({ templatePath: t.path, templateGeometry, productGeometry: pgm.buildProductGeometry(templateGeometry, entries), measured: measuredCount, reused });
+    }
+    return out;
+}
+
 async function detectTemplateLayouts(templatePath) {
     const subType = subTypeFromPath(templatePath);
     let doc = null;
@@ -3193,5 +3364,5 @@ module.exports = {
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry,
-    collectLayoutGeometry, readLayoutGeometry,
+    collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
 };

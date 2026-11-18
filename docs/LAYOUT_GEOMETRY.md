@@ -104,10 +104,58 @@ Image + Layout Geometry JSON → Detect Focal Point → Placement Calculation �
 | Non-integer page size (e.g. 777.5 × 333.25) | `canvas` exact. `size` is rounded ("778x333") as in Generate's layout names |
 | Document units mm / in, spread ruler origin, facing pages | Geometry always in pt, page-relative; the document's own settings are recorded in `template` |
 
+## Product geometry (the product's real copy)
+
+The template geometry is static. The text areas Auto Placement avoids depend on each product's copy. Generate measures them after the copy is in and **before the image is placed**:
+
+```
+open template copy → usePoints → unlockAll
+→ prepareProductDocument   (recovered sublines, image placeholders unbound, footer page removed when DANIS ADD ON is empty)
+→ per page: fillPageText   (setHeadlineText → fitHeadlineToFrame → setFooterText)
+→ measureTextAreas          (textAvoidBounds)          ← product geometry is measured here
+→ placeProductImage         (placement.js, unchanged)
+```
+
+- **Shared steps.** These are the steps `populateDocument` always ran, now split into shared functions (regression-tested identical to the original code).
+- **Generate keeps its measurement** in `generated[].textGeometry`.
+- **`render.js measureProductGeometry(rows, templatePaths, { cache })`** runs the **same functions** on a fresh disposable template copy per product, stops before the image, and closes without saving.
+  - The result equals Generate's own measurement.
+  - It's cached in `<output folder>/product_geometry.json`; development hook: `await posterBatchDebug.productGeometry()`.
+
+```jsonc
+{
+  "schema": "posterbatch.product-geometry", "schemaVersion": 1, "measurementVersion": 1,
+  "units": "pt", "origin": "page-top-left",      // same rules as the template geometry
+  "templateGeometry": { "name", "subType", "geometryHash", "layoutIds" },   // reference to layout_geometry.json
+  "products": [ {
+    "productId": "DANIS_Herbst_2026_A3",          // the product INDD's base name (Generate's naming)
+    "imagePath": "…",
+    "contentHash": "fnv1a32:…",                    // copy (headline, subline, footer, add-on applies) + template geometryHash + measurementVersion; the copy itself is not stored
+    "layouts": [ {
+      "layoutId", "layoutKey", "templatePageNumber", "productPageNumber", "canvas",
+      "textAvoidBounds": [ { "role", "frameId", "rect", "normalized", "trimmedToText" } ],   // the product's real text areas
+      "text": { "headline": { "fits", "overset", "brokenWord", "empty" }, "footer": { "overset", "empty" } | null },
+      "subjectFrame": { "rect", "normalized" } | null,   // from the template (red frame as drawn)
+      "geometryHash", "warnings": []
+    } ],
+    "skippedLayouts": [ { "layoutId", "reason" } ],     // e.g. footer page removed — DANIS ADD ON is empty
+    "warnings": [], "ok": true                          // not ok: a page couldn't be measured, or a headline is overset
+  } ]
+}
+```
+
+**Caching:**
+- A product is re-measured only when its `contentHash` changes (its copy, or the template's geometry).
+- A changed headline is a new `productId`, as it gives a new INDD in Generate.
+
+**Speed:** one template copy is opened per product and template, as Generate does (about 0.5 s each in the test).
+
 ## Tests
 
 | Test | Covers |
 |---|---|
 | `node tools/tests/run.js` → `layoutgeometry.test.js` | Schema; page offsets; normalization (not clamped); bleed; ids for repeated layouts; footer optional; red frames; every diagnostic; determinism; validator; placement.js plans equal from JSON and from document coordinates |
 | `node tools/tests/indesign/layout-reader.js` | Builds 3 synthetic Template Sets in InDesign, covering every case above and a template with a single layout. Checks: construction values on every page; the same layouts as Generate's discovery; avoid areas = Generate's; Preview Placement from the JSON = from the document (Auto + Custom Subject Frames); three reads = one hash; template files unchanged; only test documents opened |
+| `node tools/tests/run.js` → `productgeometry.test.js` | Product entries: footer page removal, mapping to template layouts, text status, contentHash and cache invalidation, validator, preview page with the product's text area |
+| `node tools/tests/indesign/product-geometry.js` | 2 synthetic Template Sets × 3 products (short, multi-line, add-on / none / "N/A"), hidden, grouped and locked frames, red frame. Pre-placement measurement = Generate's measurement (6/6 INDDs); every placed graphic = the preview from the product geometry (Auto and Custom Subject Frames); cache reuse and re-measure |
 | `capsule-regression.js`, `capsule-indesign.js` | Generate unchanged: the original `main` vs this branch give identical pages, warnings, Image Extension records and exports |
