@@ -282,7 +282,19 @@ Read-only check of the published definition (first publish, `2026-11-18T17:00:48
    - every value equals the local Placement Engine.
    The old script's output fails four of these checks (checked locally).
 
-### Proposed Stage configuration (NOT deployed; needs approval)
+### Stage deployment (approved, 2026-11-18 18:05 UTC)
+- **Target:** org Bertelsmann - G+J - Territory → project territoryAutomation → workspace **Stage** (namespace `44531-territoryautomation-stage`).
+- **Config:** territory-app `dev/capsule-place` commit `e2165a6`, exactly the 8 approved lines (the four values below in `capsule-place` and `capsule-place-status`).
+- **Deploy:** `aio app deploy -a capsule-place -a capsule-place-status --no-web-assets --no-publish`. Only `capsule-place` and `capsule-place-status` changed (v0.0.1 → v0.0.2). The other 14 Runtime actions kept their versions and timestamps.
+- **Values:** Runtime stores inputs encrypted, so the values can't be read back. They come from the committed config, and all four inputs were re-written in both actions. Final confirmation: the first live batch ID starts with `batch-0af4149c-`.
+- **Smoke tests (non-executing, 9/9):**
+  - without a key or with a wrong key → 401;
+  - with the key, invalid input → 400, and an unknown job → 404, both after the config is loaded;
+  - unchanged actions still reject calls without a key.
+- **Workflows:** all three published workflows re-checked after the deploy, all unchanged.
+- **Rollback:** the previous values are in `380f8ca` and in `Territory_Backups/2026-11-18/ROLLBACK-stage-placement.md`.
+
+### Stage configuration (deployed; previously the proposal)
 In territory-app `app.config.yaml`, set these inputs in **both** `capsule-place` and `capsule-place-status`:
 ```yaml
 PLACEMENT_WORKFLOW_ID: 0af4149c-70c1-4f9c-8c6a-bfd5ab718c16
