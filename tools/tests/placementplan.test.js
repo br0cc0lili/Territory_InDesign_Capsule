@@ -150,6 +150,14 @@ const asArray = JSON.parse(node([[det(BOXES[0])], J(reqD)]));
 ok(J(asArray.plans) === J(pD.plans) && asArray.errors.length === 0, "detection as a one-entry array (one per input image) → same plan");
 const viaTextPort = JSON.parse(node([det(BOXES[0]), undefined, J(reqD)]));
 ok(J(viaTextPort.plans) === J(pD.plans), "request on input-text ($inputs[2]) accepted");
+// The Workflow Builder canvas delivers BOTH inputs as already-parsed objects (compatibility test 1)
+const deepFreeze = (o) => { if (o && typeof o === "object") { Object.values(o).forEach(deepFreeze); Object.freeze(o); } return o; };
+const objDet = deepFreeze(JSON.parse(J(det(BOXES[0])))), objReq = deepFreeze(JSON.parse(J(reqD)));
+const asObjects = JSON.parse(node([objDet, objReq]));
+ok(J(asObjects.plans) === J(pD.plans) && asObjects.errors.length === 0, "request as an already-parsed OBJECT on $inputs[1] (as in the canvas) → same plan as JSON text");
+ok(J(objDet) === J(det(BOXES[0])) && J(objReq) === J(reqD), "inputs are only read — deep-frozen objects work and stay unchanged");
+ok(J(JSON.parse(node([J(det(BOXES[0])), objReq])).plans) === J(pD.plans) && J(JSON.parse(node([objDet, J(reqD)])).plans) === J(pD.plans), "mixed: text detection + object request, object detection + text request → same plan");
+ok(build().script === build().script && build().script === script, "bundle build is deterministic (same sources → identical script)");
 const badDet = JSON.parse(node([{ focalPoint: { x: 0.5, y: 0.5, normalized: true } }, J(reqD)]));
 ok(badDet.plans.length === 0 && badDet.errors.some((e) => /detection: .*boundingBox/.test(e)), "invalid detection → errors (capsule.js validation), no plan invented");
 const noPx = JSON.parse(node([det(BOXES[0]), J(Object.assign({}, reqD, { image: { id: "x" } }))]));
