@@ -350,6 +350,19 @@ function capsuleModule() {
     return null;
 }
 
+// Layout Geometry JSON (layoutgeometry.js, pure) — loaded the same way.
+let _layoutGeometry = null;
+function layoutGeometryModule() {
+    if (_layoutGeometry) return _layoutGeometry;
+    for (const path of ["./layoutgeometry.js", "./js/layoutgeometry.js"]) {
+        try {
+            const mod = require(path);
+            if (mod && typeof mod.buildLayoutGeometry === "function") return (_layoutGeometry = mod);
+        } catch (e) {}
+    }
+    throw new Error("Could not load layoutgeometry.js");
+}
+
 // Red subject frame (subjectzone.js) — loaded the same way; if it can't
 // load, pages simply have no zone.
 let _zone = null;
@@ -3019,17 +3032,145 @@ async function addDefaultSubjectFrames(templatePath, options) {
     return { name: basename(templatePath), pages, saved, hadEdits };
 }
 
+// ---------- Layout Reader (Layout Geometry JSON, layoutgeometry.js) ----------
+//
+// READ-ONLY: the geometry of every page of an open document, with the SAME
+// discovery Generate uses — describePage / planPages (the <<MainImage>>,
+// <<Headline>>, <<Footer>> frames Prepare names from the client's "Image",
+// "text", "footer" layers; generatable pages; variant; known policy), the
+// avoid areas from textAvoidBounds (the frame's text lines, as in
+// populateDocument) and the red subject frame from subjectzone.js. Nothing
+// is changed except the view units of the (unsaved) copy, set to points as
+// everywhere in this file. Returns the raw input of
+// layoutgeometry.js buildLayoutGeometry().
+
+function documentUnitsOf(doc) {
+    const out = { horizontal: "", vertical: "", rulerOrigin: "", facingPages: null };
+    try { out.horizontal = String(doc.viewPreferences.horizontalMeasurementUnits); } catch (e) {}
+    try { out.vertical = String(doc.viewPreferences.verticalMeasurementUnits); } catch (e) {}
+    try { out.rulerOrigin = String(doc.viewPreferences.rulerOrigin); } catch (e) {}
+    try { out.facingPages = !!doc.documentPreferences.facingPages; } catch (e) {}
+    return out;
+}
+
+function frameRecord(it, role) {
+    const r = { id: null, name: "", role, layer: layerOf(it), type: "", bounds: null, rotation: 0, shear: 0,
+        inGroup: false, layerVisible: true, layerLocked: false, itemVisible: true };
+    try { r.id = it.id; } catch (e) {}
+    try { r.name = String(it.name || ""); } catch (e) {}
+    try { r.type = String(it.constructor.name); } catch (e) {}
+    try { r.bounds = Array.from(it.geometricBounds, Number); } catch (e) {}
+    try { r.rotation = Number(it.absoluteRotationAngle) || 0; } catch (e) {}
+    try { r.shear = Number(it.absoluteShearAngle) || 0; } catch (e) {}
+    try { r.inGroup = String(it.parent.constructor.name) === "Group"; } catch (e) {}
+    try { r.layerVisible = it.itemLayer.visible !== false; r.layerLocked = !!it.itemLayer.locked; } catch (e) {}
+    try { r.itemVisible = it.visible !== false; } catch (e) {}
+    return r;
+}
+
+// units: documentUnitsOf(doc) read BEFORE usePoints (the document's own units).
+function collectLayoutGeometry(doc, subType, meta, units) {
+    const u = units || documentUnitsOf(doc);
+    usePoints(doc);
+    const plan = planPages(doc, subType);
+    const placeholderNames = [FRAME_NAMES.image, FRAME_NAMES.text, FRAME_NAMES.footer];
+    const spreadsSeen = new Set();
+    const pages = [];
+    for (let p = 0; p < doc.pages.length; p++) {
+        const page = doc.pages.item(p);
+        const d = describePage(page, p, subType);
+        const rec = { index: p, name: d.pageName, bounds: Array.from(page.bounds, Number), generatable: d.generatable,
+            variant: d.position, size: d.size, known: d.known, problems: d.errors.slice(), notes: d.notes.slice(),
+            zone: d.zone || null, pasteboard: [], avoid: [], otherText: [] };
+        // placeholders lying on the pasteboard of this page's spread (not on any page): ignored by Generate
+        try {
+            const spread = page.parent;
+            const sid = spread.id;
+            if (!spreadsSeen.has(sid)) {
+                spreadsSeen.add(sid);
+                const items = spread.allPageItems;
+                for (let i = 0; i < items.length; i++) {
+                    const it = itemAt(items, i);
+                    let onPage = true;
+                    try { onPage = !!it.parentPage; } catch (e) {}
+                    if (!onPage && placeholderNames.indexOf(String(it.name)) !== -1) rec.pasteboard.push(String(it.name));
+                }
+            }
+        } catch (e) {}
+        if (d.generatable) {
+            const img = findImageFrame(page), hl = findHeadlineFrame(page), ft = findFooterFrame(page);
+            rec.image = img ? frameRecord(img, "image") : null;
+            rec.headline = hl ? frameRecord(hl, "headline") : null;
+            rec.footer = ft ? frameRecord(ft, "footer") : null;
+            for (const [frame, role] of [[hl, "headline"], [ft, "footer"]]) {
+                if (!frame) continue;
+                const a = textAvoidBounds(frame);
+                let id = null; try { id = frame.id; } catch (e) {}
+                rec.avoid.push({ role, frameId: id, bounds: a.bounds, trimmed: a.trimmed });
+            }
+            const own = new Set([rec.headline, rec.footer].filter(Boolean).map((f) => f.id));
+            const items = page.allPageItems;
+            for (let i = 0; i < items.length; i++) {
+                const it = itemAt(items, i);
+                if (!isTextFrame(it)) continue;
+                let id = null; try { id = it.id; } catch (e) {}
+                if (!own.has(id)) rec.otherText.push(frameRecord(it, "other-text"));
+            }
+            try {
+                const pol = placementModule().getLayoutPolicy({ subType, size: d.size, position: d.position });
+                rec.policy = pol.known ? { id: pol.id, placementMode: pol.placementMode, anchor: pol.anchor }
+                    : { id: "fallback/geometry", placementMode: null, anchor: null, note: "resolved at placement from the photo's proportions (placement.js resolvePlacementPolicy)" };
+            } catch (e) { rec.policy = null; }
+        }
+        pages.push(rec);
+    }
+    return {
+        template: Object.assign({ subType, pageCount: doc.pages.length,
+            documentUnits: { horizontal: u.horizontal, vertical: u.vertical }, rulerOrigin: u.rulerOrigin, facingPages: u.facingPages }, meta || {}),
+        pages, problems: plan.problems, notes: plan.notes,
+    };
+}
+
+// Layout Geometry JSON of a prepared Template Set, read from a fresh COPY
+// (OPEN_COPY; closed without saving — the file is never changed).
+//   options: { placementMode: "auto" | "frames" }
+async function readLayoutGeometry(templatePath, options) {
+    const subType = subTypeFromPath(templatePath);
+    let fingerprint = null;
+    try { const c = capsuleModule(); fingerprint = c ? await c.photoFingerprint(templatePath) : null; } catch (e) {}
+    let doc = null;
+    try {
+        doc = await openTemplateCopy(templatePath);
+        const units = documentUnitsOf(doc);
+        const raw = collectLayoutGeometry(doc, subType, { name: basename(templatePath), fingerprint }, units);
+        return layoutGeometryModule().buildLayoutGeometry(raw, options);
+    } finally {
+        closeWithoutSaving(doc);
+        await settle(250);
+    }
+}
+
 async function detectTemplateLayouts(templatePath) {
     const subType = subTypeFromPath(templatePath);
     let doc = null;
     try {
         doc = await openTemplateCopy(templatePath);
+        const units = documentUnitsOf(doc);
         usePoints(doc);
         const plan = planPages(doc, subType);
+        // Layout Geometry JSON from the same copy (never breaks the detection)
+        let geometry = null;
+        try {
+            let fingerprint = null;
+            try { const c = capsuleModule(); fingerprint = c ? await c.photoFingerprint(templatePath) : null; } catch (e) {}
+            geometry = layoutGeometryModule().buildLayoutGeometry(collectLayoutGeometry(doc, subType, { name: basename(templatePath), fingerprint }, units));
+        } catch (e) {
+            geometry = { error: String((e && e.message) || e) };
+        }
         return {
             subType, detected: plan.problems.length ? "" : describeTemplateLayouts(plan),
             layouts: plan.pages.map((pg) => ({ page: pg.index + 1, size: pg.layout.size, position: pg.layout.position, known: pg.layout.known })),
-            notes: plan.notes, problems: plan.problems,
+            notes: plan.notes, problems: plan.problems, geometry,
         };
     } finally {
         closeWithoutSaving(doc);
@@ -3052,4 +3193,5 @@ module.exports = {
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry,
+    collectLayoutGeometry, readLayoutGeometry,
 };

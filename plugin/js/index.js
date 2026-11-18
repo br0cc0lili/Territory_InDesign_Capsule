@@ -1534,6 +1534,8 @@ el.btnDmPrepare.addEventListener("click", async () => {
                 const t = await render.detectTemplateLayouts(result.copyPath);
                 if (t.problems.length) pageLines.unshift("⚠ Template structure: " + t.problems.join("; "));
                 else pageLines.unshift(t.detected);
+                const line = await keepLayoutGeometry(result.copyPath, t.geometry);
+                if (line) pageLines.splice(1, 0, line);
             } catch (e) {
                 pageLines.push("Layouts not checked: " + errorText(e));
             }
@@ -1544,6 +1546,59 @@ el.btnDmPrepare.addEventListener("click", async () => {
     } finally {
         setBusy(false);
     }
+});
+
+// ---------- Layout Geometry JSON (Layout Reader, layoutgeometry.js) ----------
+// Read automatically with the layout detection after Prepare (same template
+// copy, nothing changed) and kept per Template Set: in memory, and in
+// <output folder>/layout_geometry.json when an output folder is selected.
+// Not used by Generate (placement reads the pages itself, as before) — it is
+// the data contract for the future workflow placement step.
+const LAYOUT_GEOMETRY_FILE = "layout_geometry.json";
+const layoutGeometries = new Map(); // template path (lower case) → geometry JSON
+
+async function saveLayoutGeometries() {
+    if (!outputEntry) return false;
+    const storage = require("uxp").storage;
+    const path = outputEntry.nativePath.replace(/\/+$/, "") + "/" + LAYOUT_GEOMETRY_FILE;
+    let doc = { schema: "posterbatch.layout-geometry-store", version: 1, templates: {} };
+    try {
+        const old = JSON.parse(await (await storage.localFileSystem.getEntryWithUrl("file:" + path)).read());
+        if (old && old.templates) doc = old;
+    } catch (e) {}
+    for (const [k, g] of layoutGeometries) doc.templates[k] = g;
+    const f = await storage.localFileSystem.createEntryWithUrl("file:" + path, { overwrite: true });
+    await f.write(JSON.stringify(doc, null, 1));
+    return true;
+}
+
+// Returns the summary line for step 2 ("" when there is nothing to say).
+async function keepLayoutGeometry(templatePath, geometry) {
+    if (!geometry) return "";
+    if (geometry.error) return "⚠ Layout geometry not read: " + geometry.error;
+    layoutGeometries.set(String(templatePath).toLowerCase(), geometry);
+    let saved = false;
+    try { saved = await saveLayoutGeometries(); } catch (e) {}
+    const errors = geometry.diagnostics.filter((d) => d.level === "error").length;
+    const warnings = geometry.diagnostics.filter((d) => d.level === "warning").length;
+    return `${errors ? "⚠" : "✓"} Layout geometry: ${geometry.layouts.length} layout${geometry.layouts.length === 1 ? "" : "s"} read` +
+        (errors || warnings ? ` · ${errors ? errors + " error" + (errors === 1 ? "" : "s") : ""}${errors && warnings ? ", " : ""}${warnings ? warnings + " warning" + (warnings === 1 ? "" : "s") : ""}` : "") +
+        (saved ? "" : " (kept until an output folder is selected)");
+}
+
+// Development only (UXP Developer Tools console): read a Template Set's
+// geometry on demand —  await posterBatchDebug.layoutGeometry("/path/X_DataMerge.indd")
+// (default: the first Template Set). Read-only.
+globalThis.posterBatchDebug = Object.assign(globalThis.posterBatchDebug || {}, {
+    async layoutGeometry(path) {
+        const p = path || templatePaths[0];
+        if (!p || !render) return null;
+        const g = await render.readLayoutGeometry(p, { placementMode: placementMode() });
+        layoutGeometries.set(String(p).toLowerCase(), g);
+        try { await saveLayoutGeometries(); } catch (e) {}
+        return g;
+    },
+    layoutGeometries: () => Object.fromEntries(layoutGeometries),
 });
 
 // ---------- step 1: output folder ----------
