@@ -1808,62 +1808,17 @@ function capsuleStatusRecord(subject) {
 }
 
 // PURE. The placement populateDocument + placeProductImage would make on one
-// page for a subject result — computed with the SAME placement.js functions
-// and the same decisions (red frame → extend → fill), without InDesign.
-//   page: { layout, frameBounds, pageBounds, avoid, zone } (readPlacementGeometry)
-//   subject: subject result (capsule.js) or null
-//   pixelSize: { width, height } of the photo. placeImageInZone measures the
-//     photo placed at 100% (pixels × 72 / ppi) and caps the scale at
-//     ppi / 72 — the same as pixel size with a cap of 1.
-//   framesMode: Custom Subject Frames
-// Returns { kind: "zone"|"extend"|"fill", policyId, graphicBounds, subjectRect,
-//           focal, stats, warnings, notes } (+ the page geometry).
+// page — now in placementplan.js (moved there verbatim, so the panel's
+// Preview Placement and the workflow placement plan share ONE implementation).
+let _placementPlan = null;
 function previewPlacementForPage(page, subject, pixelSize, framesMode) {
-    const pl = placementModule();
-    const s = subject && typeof subject.forLayout === "function" ? subject.forLayout(page.layout) : subject;
-    const sourceSize = { width: pixelSize.width, height: pixelSize.height };
-    const out = { layout: page.layout, frameBounds: page.frameBounds, pageBounds: page.pageBounds, avoid: page.avoid || [],
-        zone: page.zone || null, kind: "fill", policyId: "", graphicBounds: null, subjectRect: null, focal: null,
-        stats: {}, warnings: [], notes: [], boxSource: s && s.capsule ? s.capsule.boxSource : "" };
-    const zone = framesMode ? page.zone : null;
-    const usableBox = s && s.box && (s.source === "chosen" || !s.wholePhoto) ? s.box : null;
-    const box = usableBox || (s && s.box) || null;
-    if (framesMode && !page.zone) out.notes.push("no red subject frame on this layout — Auto Placement used");
-    if (zone && s && s.box && !usableBox) out.warnings.push("the subject box covers the whole photo, so the red subject frame is not used");
-    if (!(s && s.box)) out.warnings.push("no subject box — the original default placement is used");
-    let policy = pl.getLayoutPolicy(page.layout);
-    if (!policy.known) policy = pl.resolvePlacementPolicy(page.layout, page.frameBounds, sourceSize);
-    out.policyId = policy.id;
-    const finish = (graphicBounds) => {
-        out.graphicBounds = graphicBounds;
-        if (graphicBounds && box) {
-            const [t, l, b, r] = graphicBounds, w = r - l, h = b - t;
-            out.subjectRect = [t + box.y * h, l + box.x * w, t + (box.y + box.height) * h, l + (box.x + box.width) * w];
-            if (s.focalPoint) out.focal = { y: t + s.focalPoint.y * h, x: l + s.focalPoint.x * w };
+    if (!_placementPlan) {
+        for (const path of ["./placementplan.js", "./js/placementplan.js"]) {
+            try { const mod = require(path); if (mod && typeof mod.previewPlacementForPage === "function") { _placementPlan = mod; break; } } catch (e) {}
         }
-        return out;
-    };
-    if (zone && usableBox) {
-        const plan = pl.planZonePlacement({ frameBounds: page.frameBounds, zoneBounds: zone.bounds, sourceSize, subjectBounds: box, policy, maxScale: 1 });
-        if (plan) {
-            out.kind = "zone";
-            out.stats = { scale: plan.scale, gaps: plan.gaps };
-            out.warnings.push(...plan.warnings);
-            out.notes.push(...plan.notes);
-            return finish(plan.graphicBounds);
-        }
-        out.warnings.push("the red subject frame lies outside the image frame — normal placement used");
+        if (!_placementPlan) throw new Error("Could not load placementplan.js");
     }
-    if (policy.placementMode === "extend") {
-        const plan = pl.planImagePlacement({ frameBounds: page.frameBounds, sourceSize, policy, subjectBounds: box, avoidBounds: page.avoid || null });
-        out.kind = "extend";
-        const sh = plan.subjectShift;
-        if (sh) out.stats = { frameFill: sh.frameFill, fill: sh.fill, zoom: sh.zoom, overText: sh.overText };
-        if (sh && sh.overText) out.notes.push("the product overlaps the text area to reach its size (existing rule)");
-        return finish(plan.graphicBounds);
-    }
-    out.notes.push("Fill layout: InDesign's Content-Aware Fit decides the crop (original behaviour) — no preview of the crop");
-    return out;
+    return _placementPlan.previewPlacementForPage(page, subject, pixelSize, framesMode);
 }
 
 // Page geometry for Preview Placement, read from fresh COPIES (nothing is
