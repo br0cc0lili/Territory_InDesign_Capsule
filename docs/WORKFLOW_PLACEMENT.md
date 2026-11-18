@@ -251,6 +251,12 @@ Read-only check of the published definition (first publish, `2026-11-18T17:00:48
   - Both existing workflows are unchanged: same publish dates, SubjectPlacement-Test's script is still `359332f8…`, and the detection workflow's definition is identical to the copy saved at the F.3 check.
 - **What doesn't.** ❌ The Execute Script code of the first publish is the **old** bundle (sha256 `359332f8…`, `placementplan.js` hash `fnv1a32:81a602b8`), not the stored-subject bundle. That workflow ignores `request.subject`, and its plans are never applied by Generate. The code must be replaced and the workflow republished, then checked again.
 
+**Republish (`2026-11-18T17:52:29Z`), checked read-only:**
+- ✅ The Execute Script code is byte-identical to `execute-script-stored-subject.js` (sha256 `fd863851269bd3cd1759aa556aa13a1199e0748695040ab99adff649dfe71518`), and all six source hashes match the current sources.
+- ✅ Node IDs, connections and parameters are unchanged. Both existing workflows are unchanged.
+- ⚠ The saved Input text default is still the F canvas-test-2 request, with no `subject` and no adjustments. The API replaces this content on every run, so it doesn't affect Stage. But a canvas run with it does not test the stored subject.
+- Canvas output for the stored-subject request: not received yet.
+
 **Re-check (after republishing):**
 1. Run `Territory_Dev_Tools/workflow-checks/verify-workflow.js` for the three IDs.
 2. Run `compare-stored-subject-workflow.js` on its output. It requires:
