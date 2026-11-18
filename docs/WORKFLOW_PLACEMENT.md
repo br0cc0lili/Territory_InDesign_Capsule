@@ -167,3 +167,15 @@ Step 3 → **Detect with Adobe Workflow** → **Check Placement (Shadow)…**, o
 - backend `test/capsule-place.test.js` (on the real result view and request of the live run);
 - plugin `workflowplacement.test.js` (the "cloud" = the optimised bundle) and `capsulepanel.test.js` (the panel flow);
 - `tools/tests/integration/placement-shadow-e2e.js`: plugin → **real backend actions** → simulated Workflow API running the bundle → shadow comparison, on real measured InDesign geometry.
+
+## Requirements before Phase G (placement results applied in InDesign)
+
+1. **The Capsule data stays authoritative for placement.** In Phase F.5 shadow mode, the workflow detects the subject itself, and that's acceptable because the result is only compared, never applied. Before any workflow plan is *applied*:
+   - The stored Capsule bounding box and focal point (imported, pasted or detected) **plus every user adjustment** (all layouts and per layout) must be the placement input.
+   - The request has to carry the stored values. For example, the stored box as the subject with the edits as overrides, or a mode where the script uses the request's box instead of Detect Focal Point.
+   - The workflow's own detection may replace stored data **only when the user explicitly chooses to re-detect**, with the existing keep / discard question for adjustments.
+   - A plan computed from a different subject than the stored one must never be applied silently. The shadow comparison must then compare against the stored box too.
+2. **Opaque identities in requests sent to Adobe.**
+   - In F.5, `productId` is the product INDD's base name, derived from the headline (e.g. `Service_Herbst_2026_A6AvantDachbox`), and `image.id` is the photo's file name.
+   - Before real client data is sent, both should become opaque IDs (e.g. a hash), mapped back in the plugin. The requests already carry no copy text (checked: headline, subline and add-on strings do not occur).
+3. **Fill layouts** stay host-dependent (InDesign Content-Aware Fit) unless a deterministic Fill rule is approved as a new rule.
