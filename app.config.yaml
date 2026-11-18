@@ -115,3 +115,14 @@ application:
               require-adobe-auth: false
               include-ims-credentials: true
               final: true
+          # ---- Workflow subject detection: temporary READ URL for a subject upload (no Adobe credential) ----
+          workflow-image-url:
+            function: actions/workflow-image-url/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+            annotations:
+              require-adobe-auth: false
+              final: true
