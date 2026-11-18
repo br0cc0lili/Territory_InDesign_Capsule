@@ -1,0 +1,32 @@
+--- app.config.yaml	2026-11-18 14:28:57
++++ app.config.proposed.yaml	2026-11-18 17:58:32
+@@ -169,10 +169,10 @@
+             inputs:
+               LOG_LEVEL: info
+               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+-              PLACEMENT_WORKFLOW_ID: a1b8998f-fbc5-424e-b365-062b3d1a2d0b
+-              PLACEMENT_IMAGE_NODE_ID: node-1795008514939-97bisl1g3
+-              PLACEMENT_TEXT_NODE_ID: node_1795009651737_0khw1xex0_5_3zk703
+-              PLACEMENT_SCRIPT_NODE_ID: node_1795008530656_2iwunx017_2_64eb9u
++              PLACEMENT_WORKFLOW_ID: 0af4149c-70c1-4f9c-8c6a-bfd5ab718c16
++              PLACEMENT_IMAGE_NODE_ID: node_1795021107425_6dh28yamm_0_mkdttt
++              PLACEMENT_TEXT_NODE_ID: node_1795021188608_lk58eaf70_5_b61mdi
++              PLACEMENT_SCRIPT_NODE_ID: node_1795021142055_cbo76tjki_2_r2rjco
+             annotations:
+               require-adobe-auth: false
+               include-ims-credentials: true
+@@ -186,10 +186,10 @@
+             inputs:
+               LOG_LEVEL: info
+               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+-              PLACEMENT_WORKFLOW_ID: a1b8998f-fbc5-424e-b365-062b3d1a2d0b
+-              PLACEMENT_IMAGE_NODE_ID: node-1795008514939-97bisl1g3
+-              PLACEMENT_TEXT_NODE_ID: node_1795009651737_0khw1xex0_5_3zk703
+-              PLACEMENT_SCRIPT_NODE_ID: node_1795008530656_2iwunx017_2_64eb9u
++              PLACEMENT_WORKFLOW_ID: 0af4149c-70c1-4f9c-8c6a-bfd5ab718c16
++              PLACEMENT_IMAGE_NODE_ID: node_1795021107425_6dh28yamm_0_mkdttt
++              PLACEMENT_TEXT_NODE_ID: node_1795021188608_lk58eaf70_5_b61mdi
++              PLACEMENT_SCRIPT_NODE_ID: node_1795021142055_cbo76tjki_2_r2rjco
+             annotations:
+               require-adobe-auth: false
+               include-ims-credentials: true

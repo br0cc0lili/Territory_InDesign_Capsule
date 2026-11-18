@@ -255,7 +255,11 @@ Read-only check of the published definition (first publish, `2026-11-18T17:00:48
 - ✅ The Execute Script code is byte-identical to `execute-script-stored-subject.js` (sha256 `fd863851269bd3cd1759aa556aa13a1199e0748695040ab99adff649dfe71518`), and all six source hashes match the current sources.
 - ✅ Node IDs, connections and parameters are unchanged. Both existing workflows are unchanged.
 - ⚠ The saved Input text default is still the F canvas-test-2 request, with no `subject` and no adjustments. The API replaces this content on every run, so it doesn't affect Stage. But a canvas run with it does not test the stored subject.
-- Canvas output for the stored-subject request: not received yet.
+- ✅ **Canvas test** (stored-subject request, synthetic image; output `canvas-output-stored.json`, 2026-11-18 17:58), checked with `compare-canvas-output-stored.js`: all checks passed.
+  - `subjectInput` is `"request"`; the plan subject is the stored box (x 0.3, y 0.08, w 0.4, h 0.55), not Detect Focal Point's box (x 0.249, y 0.412, w 0.501, h 0.464).
+  - The per-layout adjustment applies on `danis/1200x1200/up` only: 2 plans with `boxSource: "layout"`, the others `"auto"`.
+  - All 5 plans equal the local Placement Engine, the whole document is identical to `expected-plan.json`, and there are no errors.
+- **Proposed Stage change:** `docs/stage-config-storedsubject.patch` (not applied).
 
 **Re-check (after republishing):**
 1. Run `Territory_Dev_Tools/workflow-checks/verify-workflow.js` for the three IDs.
