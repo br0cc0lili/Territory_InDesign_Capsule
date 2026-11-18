@@ -2,7 +2,8 @@
 // (compatibility test 2). Local only: no Workflow API call, nothing published.
 //   node tools/workflow/placement-script/prepare-canvas-test.js
 // Writes tools/test-output/execute-script/canvas-test/:
-//   execute-script.js        → paste into the Execute Script node (JavaScript, text output)
+//   execute-script.js        → the full bundle (187 KB — the editor lags on it)
+//   execute-script-optimized.js → paste THIS into the Execute Script node (JavaScript, text output; ~25 KB, same output)
 //   input-text-request.json  → paste into the Input Text node (connected to Execute Script input-1)
 //   synthetic-car.png        → the image for Input assets (1200 × 800 PNG — the request's pixelSize)
 //   expected-plan.json       → the plan this computes locally for the detection Adobe returned for this
@@ -54,6 +55,8 @@ function main() {
     fs.mkdirSync(OUT, { recursive: true });
     const files = {
         "execute-script.js": script,
+        // the optimised bundle (tree-shaken + minified; same output — tools/tests/placementplan-optimized.test.js)
+        "execute-script-optimized.js": fs.readFileSync(path.join(__dirname, "bundles/execute-script-optimized.js"), "utf8"),
         "input-text-request.json": JSON.stringify(request, null, 2),
         "synthetic-car.png": png,
         "expected-plan.json": JSON.stringify(expected, null, 2),

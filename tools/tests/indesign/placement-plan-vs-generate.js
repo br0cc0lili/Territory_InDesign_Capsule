@@ -16,7 +16,12 @@ const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++
 if (!fs.existsSync(RES)) { console.log("FAIL no data — run tools/tests/indesign/product-geometry.js first"); process.exit(1); }
 const R = JSON.parse(fs.readFileSync(RES, "utf8"));
 const { script } = build();
-const node = vm.runInContext("(function ($inputs) {\n" + script + "\n})", vm.createContext({}));
+const fullNode = vm.runInContext("(function ($inputs) {\n" + script + "\n})", vm.createContext({}));
+// the OPTIMISED bundle (tree-shaken + minified) — its output must be identical
+const OPT = REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js";
+const optNode = vm.runInContext("(function ($inputs) {\n" + fs.readFileSync(OPT, "utf8") + "\n})", vm.createContext({}));
+let optSame = 0, optRuns = 0;
+const node = (inputs) => { const a = fullNode(inputs), b = optNode(inputs); optRuns++; if (a === b) optSame++; return b; };
 // the same detection product-geometry.js imported for every photo
 const DETECTION = { boundingBox: { x: 0.3, y: 0.08, width: 0.4, height: 0.55, normalized: true }, focalPoint: { x: 0.5, y: 0.3, normalized: true } };
 const PIXELS = { width: 1200, height: 800 }; // tools/workflow/synthetic.js
@@ -75,5 +80,6 @@ for (const mode of ["auto", "frames"]) {
     ok(n > 0 && same === n, `${mode}: ${same}/${n} plans = what Generate placed in InDesign (±0.05 pt; ${zone} via red frame; ${fill} Fill layouts reported host-dependent, not computed)` + (miss.length ? "\n   " + miss.join("\n   ") : ""));
     ok(extSame === extChecked && extChecked > 0, `${mode}: Image Extension status = Generate's on ${extSame}/${extChecked} non-Fill pages (not required / extension required with exact source px / needs review with the same reasons)`);
 }
+ok(optRuns > 0 && optSame === optRuns, `optimised bundle output = full bundle output in ${optSame}/${optRuns} runs (the comparisons above use the OPTIMISED bundle)`);
 console.log(fails ? `${fails} FAILED` : "all passed");
 process.exit(fails ? 1 : 0);
