@@ -126,3 +126,38 @@ application:
             annotations:
               require-adobe-auth: false
               final: true
+          # ---- Capsule subject detection via the published Workflow (one batch per click; Stage OAuth S2S) ----
+          capsule-detect:
+            function: actions/capsule-detect/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              CAPSULE_WORKFLOW_ID: 2d69b6ea-70a5-4119-b930-3d5e15ceff4e
+              CAPSULE_INPUT_NODE_ID: node-1794841303181-lnger91fw
+              CAPSULE_DETECT_NODE_ID: node-1794841415538-c57lz5lzl
+              CAPSULE_SCRIPT_NODE_ID: node_1795000368213_1dsxsedrd_7_5pwzy8
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 120000
+          capsule-detect-status:
+            function: actions/capsule-detect-status/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              CAPSULE_WORKFLOW_ID: 2d69b6ea-70a5-4119-b930-3d5e15ceff4e
+              CAPSULE_INPUT_NODE_ID: node-1794841303181-lnger91fw
+              CAPSULE_DETECT_NODE_ID: node-1794841415538-c57lz5lzl
+              CAPSULE_SCRIPT_NODE_ID: node_1795000368213_1dsxsedrd_7_5pwzy8
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 60000
