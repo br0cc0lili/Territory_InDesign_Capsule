@@ -1,7 +1,7 @@
 # Handoff: state before Phase G (2026-11-18)
 
 Phases D, E, E.1, F, F.3 and F.5 are complete and committed. Nothing is pushed or merged. Production is untouched.
-Phase G (real placement from the workflow plan) has **not** started.
+**Phase G update:** branch `dev/workflow-apply` applies verified workflow plans in Generate. See `docs/WORKFLOW_PLACEMENT.md` → "Phase G". It is tested offline and in InDesign with a simulated workflow. Live use needs a newly published workflow with `bundles/execute-script-stored-subject.js`, plus a scoped Stage config redeploy (approval required).
 
 ## Branches (local only; each one builds on the previous)
 
@@ -11,7 +11,8 @@ Phase G (real placement from the workflow plan) has **not** started.
 | | `dev/layout-reader` | `1fc3c60` | E: Layout Geometry JSON |
 | | `dev/product-geometry` | `0fe493c` | E.1: product-specific measured geometry |
 | | `dev/workflow-placement` | `eb54584` | F/F.3: Execute Script plan bundle, live API test |
-| | `dev/placement-shadow` | see `git log` | F.5: shadow-mode Check Placement, plus this handoff and `tools/dev/sync-test-plugin.js` |
+| | `dev/placement-shadow` | `ac3dcb7` | F.5: shadow-mode Check Placement, plus this handoff and `tools/dev/sync-test-plugin.js` |
+| | `dev/workflow-apply` | see `git log` | G: Generate applies verified workflow plans (stored Capsule subject authoritative) |
 | territory-app (`~/territory-app`) | `dev/workflow-image-url` | `96fe3bb` | `workflow-image-url` action |
 | | `dev/capsule-detect` | `5f9abba` | `capsule-detect`, `capsule-detect-status` |
 | | `dev/capsule-place` | `380f8ca` | `capsule-place`, `capsule-place-status` |

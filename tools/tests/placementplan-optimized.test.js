@@ -5,6 +5,11 @@
 // plan value, warning, note and extension decision — on the 1680-case matrix and
 // on the edge inputs. Also: no global dependencies, and the committed file equals
 // a fresh build when the build tools are available.
+// Phase G: the OPTIMISED bundle is bundles/execute-script-stored-subject.js (uses the
+// request's stored Capsule subject when sent). The bundle in the PUBLISHED
+// SubjectPlacement-Test workflow (bundles/execute-script-optimized.js) is frozen:
+// byte-identical, and for requests without a stored subject it still prints the
+// same plans as the current sources (only the engine source hashes differ).
 const path = require("path");
 const fs = require("fs");
 const vm = require("vm");
@@ -12,7 +17,9 @@ const REPO = path.resolve(__dirname, "../..");
 const pp = require(REPO + "/plugin/js/placementplan.js");
 const { build } = require(REPO + "/tools/workflow/placement-script/build.js");
 const { TEMPLATES, product, PHOTOS, BOXES, det, OVERRIDES } = require(REPO + "/tools/tests/fixtures/placementmatrix.js");
-const DIST = REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js";
+const DIST = REPO + "/tools/workflow/placement-script/bundles/execute-script-stored-subject.js";
+const PUBLISHED = REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js";
+const PUBLISHED_SHA256 = "359332f81ebd97cb31fe688e9a9e9439b313ef13a47cee971a10843d20c23d36";
 let f = 0;
 const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
 const J = JSON.stringify;
@@ -25,7 +32,7 @@ const J = JSON.stringify;
     try { tools = require(REPO + "/tools/workflow/placement-script/build-optimized.js"); } catch (e) {}
     if (tools) {
         const fresh = (await tools.buildOptimized()).script;
-        ok(fresh === optScript, "committed execute-script-optimized.js = a fresh build from the current sources (deterministic)");
+        ok(fresh === optScript, "committed execute-script-stored-subject.js = a fresh build from the current sources (deterministic)");
     } else {
         console.log("SKIP fresh-build check (acorn / terser not installed here) — the committed bundle is still verified below");
     }
@@ -79,6 +86,50 @@ const J = JSON.stringify;
     }
     ok(edgeSame === Object.keys(edge).length, `edge inputs: identical output text in ${edgeSame}/${Object.keys(edge).length} cases (errors, warnings, host-dependent, extension eligibility)`);
     ok(Object.keys(OPT.ctx).length === 0, "the optimised bundle leaks no globals and needs none (empty sandbox)");
+
+    // Phase G: the request's stored Capsule subject is the placement input
+    {
+        const tgS = TEMPLATES.service;
+        const prods = [product(tgS, "s_short", 0.25, false), product(tgS, "s_long", 0.95, true)];
+        let n = 0, good = 0;
+        const bad = [];
+        for (const bx of BOXES) for (const mode of ["auto", "frames"]) for (const ov of OVERRIDES) {
+            const stored = det(bx);
+            const other = det(BOXES[(BOXES.indexOf(bx) + 1) % BOXES.length]);
+            const base = pp.buildPlacementRequest({ templateGeometry: tgS, productEntries: prods, image: { id: "photo", pixelSize: { width: 3000, height: 2000 }, format: "jpeg" }, placementMode: mode, subjectOverrides: ov });
+            const withStored = pp.buildPlacementRequest({ templateGeometry: tgS, productEntries: prods, image: { id: "photo", pixelSize: { width: 3000, height: 2000 }, format: "jpeg" }, placementMode: mode, subjectOverrides: ov, subject: stored });
+            const fromDetection = JSON.parse(OPT.fn([stored, base]));
+            const a = JSON.parse(OPT.fn([other, withStored])), b = JSON.parse(FULL.fn([other, withStored]));
+            n++;
+            const strip = (x) => { const y = Object.assign({}, x); delete y.subjectInput; return y; };
+            if (J(a) === J(b) && a.subjectInput === "request" && J(strip(a)) === J(fromDetection) && J(a) === J(Object.assign(pp.planPlacements(null, withStored), { engine: a.engine }))) good++;
+            else if (bad.length < 2) bad.push(`${bx.name} ${mode} ${!!ov}`);
+        }
+        ok(n > 0 && good === n, `stored subject sent: the plan uses it and ignores the workflow's detection (= the plan from that box as detection; full = optimised = local) in ${good}/${n} cases` + (bad.length ? ": " + bad.join("; ") : ""));
+        const brokenStored = pp.buildPlacementRequest({ templateGeometry: tgS, productEntries: prods, image: { id: "photo", pixelSize: { width: 3000, height: 2000 }, format: "jpeg" }, placementMode: "auto", subject: { boundingBox: { x: 0.9, y: 0.1, width: 0.5, height: 0.5 }, focalPoint: { x: 0.5, y: 0.5 } } });
+        const e = JSON.parse(OPT.fn([det(BOXES[0]), brokenStored]));
+        ok(e.plans.length === 0 && e.errors.some((x) => /^request\.subject: /.test(x)), "an invalid stored subject is an error — never replaced by the workflow's detection");
+    }
+
+    // the PUBLISHED workflow's bundle: frozen, and backward compatible with the current sources
+    {
+        const pub = fs.readFileSync(PUBLISHED);
+        ok(require("crypto").createHash("sha256").update(pub).digest("hex") === PUBLISHED_SHA256, "published execute-script-optimized.js unchanged (sha256 359332f8…)");
+        const PUB = mk(pub.toString("utf8"));
+        let n = 0, same = 0;
+        for (const [subType, tgx] of Object.entries(TEMPLATES)) for (const bx of BOXES) for (const mode of ["auto", "frames"]) for (const ov of OVERRIDES) {
+            const request = pp.buildPlacementRequest({ templateGeometry: tgx, productEntries: [product(tgx, "p", 0.5, false)], image: { id: "photo", pixelSize: { width: 1200, height: 800 }, format: "png" }, placementMode: mode, subjectOverrides: ov });
+            const a = JSON.parse(PUB.fn([det(bx), request]));
+            const b = pp.planPlacements(det(bx), request);
+            b.engine = a.engine;
+            n++;
+            if (J(a) === J(b)) same++;
+        }
+        ok(same === n, `published bundle = current sources for requests without a stored subject (${same}/${n}; engine hashes aside)`);
+        const req2 = pp.buildPlacementRequest({ templateGeometry: TEMPLATES.danis, productEntries: [product(TEMPLATES.danis, "p", 0.5, false)], image: { id: "photo", pixelSize: { width: 1200, height: 800 }, format: "png" }, placementMode: "auto", subject: det(BOXES[0]) });
+        const old = JSON.parse(PUB.fn([det(BOXES[2]), req2]));
+        ok(old.subjectInput === undefined && old.subject.boundingBox.x === BOXES[2].b.x, "published bundle ignores a stored subject (uses its own detection, no subjectInput) — such plans are never applied");
+    }
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);
 })().catch((e) => { console.log("FAIL harness error: " + (e && e.stack || e)); process.exit(1); });

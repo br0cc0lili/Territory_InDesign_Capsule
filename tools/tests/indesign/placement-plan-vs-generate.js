@@ -18,7 +18,7 @@ const R = JSON.parse(fs.readFileSync(RES, "utf8"));
 const { script } = build();
 const fullNode = vm.runInContext("(function ($inputs) {\n" + script + "\n})", vm.createContext({}));
 // the OPTIMISED bundle (tree-shaken + minified) — its output must be identical
-const OPT = REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js";
+const OPT = REPO + "/tools/workflow/placement-script/bundles/execute-script-stored-subject.js"; // the current sources (Phase G bundle)
 const optNode = vm.runInContext("(function ($inputs) {\n" + fs.readFileSync(OPT, "utf8") + "\n})", vm.createContext({}));
 let optSame = 0, optRuns = 0;
 const node = (inputs) => { const a = fullNode(inputs), b = optNode(inputs); optRuns++; if (a === b) optSame++; return b; };

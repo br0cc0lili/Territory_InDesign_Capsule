@@ -179,3 +179,56 @@ Step 3 → **Detect with Adobe Workflow** → **Check Placement (Shadow)…**, o
    - In F.5, `productId` is the product INDD's base name, derived from the headline (e.g. `Service_Herbst_2026_A6AvantDachbox`), and `image.id` is the photo's file name.
    - Before real client data is sent, both should become opaque IDs (e.g. a hash), mapped back in the plugin. The requests already carry no copy text (checked: headline, subline and add-on strings do not occur).
 3. **Fill layouts** stay host-dependent (InDesign Content-Aware Fit) unless a deterministic Fill rule is approved as a new rule.
+
+## Phase G: applying verified workflow plans in Generate (branch `dev/workflow-apply`)
+
+Status: implemented and tested locally and in InDesign with a **simulated** workflow. Live use needs a newly published workflow (see "Before live use" below). Nothing was deployed, and Production is unchanged.
+
+### Requirement 1 (Capsule data authoritative): done
+- **Request.** `buildPlacementRequest` gains an optional `subject`: the stored Capsule box and focal point (`workflowplacement.js capsuleInputs`). The edits stay in `subjectOverrides`. Check Placement with Adobe Workflow now always sends both.
+- **Planner.** When `request.subject` is present, `planPlacements` computes the plan from it and ignores the workflow's Detect Focal Point result. It marks the plan `subjectInput: "request"`. An invalid stored subject is an error and is never replaced by the detection. Without `request.subject`, the output is byte-for-byte as before.
+- **Bundles.**
+  - New Execute Script bundle `tools/workflow/placement-script/bundles/execute-script-stored-subject.js` (25.5 KB, fresh build of the current sources).
+  - The published bundle `execute-script-optimized.js` is **unchanged** (sha256 `359332f8…`, checked by test). It still gives identical plans for requests without a stored subject. It ignores `request.subject`, so its plans are **never applied** (shadow comparison only).
+- **Shadow comparison.** It now reports `subjectInput` (`stored` / `workflow-detection`) and `storedSubject` (`used` / `ignored` / `not sent`).
+
+### What Generate applies
+Setting: **Placement calculation**, either *Local (plugin)* (the default, the original behaviour) or *Adobe Workflow plans (verified)*. It is stored in panel settings as `posterBatch.placementSource`, and Generate receives it as `options.placementSource`.
+
+1. **Per photo × Template Set** (`verifyForApply`, pure). The stored plan (`placement_plans.json`) is used only if every check passes:
+   - it was computed from the request's stored subject (`subjectInput: "request"`);
+   - the photo has current Capsule data (not missing or stale);
+   - the placement mode is the same, and the photo fingerprint is unchanged;
+   - the stored box and focal point, **and every adjustment** (all layouts and per layout), equal the request's;
+   - the plan is identical, value by value, to the plugin's own `planPlacements` from that stored data.
+2. **Per page, in InDesign** (`render.js applyWorkflowPlan`). These live values must match the plan within ±0.05 pt:
+   - the layout key, the image frame, the measured text areas, and the red frame (Custom Subject Frames);
+   - the policy, the placed photo's proportions, and the plan's extension rule versus the layout policy.
+3. **Placement.** The photo is placed and the graphic set to the plan's bounds, then read back.
+   - It returns the **same placement contract** as `placeProductImage`: mode, allowExtension, policy, subject, zone, warnings and notes.
+   - So the frame label, Image Extension (analysis, plans, Extend Image) and Auto Text Color are unchanged.
+4. **Fill layouts:** always local (InDesign Content-Aware Fit), as before.
+5. **Fallback:** a failed check on either level means the original local placement (`placeProductImage`, unchanged). The reason goes to `generation_log.csv`, and the Generate summary gives the counts. A fallback is not a Review warning, because local placement is the original, valid result.
+
+`placement.js`, the Fill behaviour, Image Extension, the Capsule editor and the adjustment storage are not modified.
+
+### Tests
+- `tools/tests/workflowapply.test.js`:
+  - 600/600 Zone/Extend pages on a simulated frame at a non-zero page origin: the applied plan gives the same graphic bounds and the whole placement contract as local `placeProductImage`;
+  - 280 Fill pages left local;
+  - every live-page check;
+  - every `verifyForApply` rejection (including adjustments changed, reset or added per layout, a tampered plan, and published-workflow plans).
+- `placementplan-optimized.test.js`: the stored subject is used and the detection ignored; the published bundle is frozen and backward compatible.
+- `integration/placement-shadow-e2e.js`: real backend actions plus a simulated workflow running the Phase G bundle. Plans pass backend validation, are usable by Generate, and are rejected after an adjustment.
+- `capsulepanel.test.js`: requests carry the stored subject; the setting is passed to Generate.
+- InDesign: `tools/tests/indesign/workflow-apply-generate.js`. It uses synthetic Template Sets and photos, Capsule adjustments for all layouts and for one layout, and a simulated workflow validated with the backend's `planProblems`. It runs Generate Local vs Workflow in both placement modes and compares:
+  - placed graphics, labels, Review warnings and Image Extension results must be identical;
+  - an adjustment made after the plans must lead to local placement.
+
+### Before live use (needs approval)
+1. **Publish a new workflow.** Make a separate copy of SubjectPlacement-Test whose Execute Script contains `execute-script-stored-subject.js`. Don't modify the tested workflow.
+2. **Point Stage at it.** Set `PLACEMENT_WORKFLOW_ID` and the node IDs in territory-app `app.config.yaml` to the new workflow, then do a scoped Stage redeploy of `capsule-place` and `capsule-place-status` only.
+3. **Run one live test.** Synthetic images only: Check Placement, then Generate with Adobe Workflow plans, then compare with Local.
+4. **Open items:**
+   - Requirement 2 (opaque `productId` / `image.id`) is still open and needed before real client data.
+   - The new workflow still runs Detect Focal Point, which costs credits but is unused when a stored subject is sent. A workflow without that node would need a backend change, because the image node and storage path are part of the contract.

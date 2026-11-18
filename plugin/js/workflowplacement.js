@@ -56,7 +56,9 @@ const baseName = (p) => String(p || "").split(/[\\/]/).pop();
 
 // templates: [{ templatePath, templateGeometry, productGeometry }] (measureProductGeometry results)
 // photos: Map(lower-case image path → { pixelSize, format, fingerprint }) — missing → skipped
-// options: { placementMode, overridesFor(imagePath) → { all, layouts } | null, onlyProductIds: Set | null }
+// options: { placementMode, overridesFor(imagePath) → { all, layouts } | null, onlyProductIds: Set | null,
+//            subjectFor(imagePath) → stored Capsule detection { boundingBox, focalPoint } | null (Phase G:
+//            sent as request.subject — the authoritative placement input) }
 // → { runs: [{ imagePath, templatePath, subType, request, requestHash, productIds }], skipped: [{ imagePath, reason }] }
 function assembleRuns(templates, photos, options) {
     const o = options || {};
@@ -79,6 +81,7 @@ function assembleRuns(templates, photos, options) {
                 templateGeometry: t.templateGeometry, productEntries: g.products,
                 image: { id: baseName(g.imagePath), pixelSize: info.pixelSize, format: info.format || null },
                 placementMode: o.placementMode, subjectOverrides: o.overridesFor ? o.overridesFor(g.imagePath) : null,
+                subject: o.subjectFor ? o.subjectFor(g.imagePath) : null,
             });
             // fingerprints of everything the plan depends on (ignored by the workflow script)
             request.fingerprints = {
@@ -123,19 +126,102 @@ function diff(a, b, path, out) {
     return out;
 }
 
-// plan (from the workflow) vs the local calculation for the same detection + request.
-// → { status: "match" | "differs" | "failed", differences: [paths], plans, layouts }
+// plan (from the workflow) vs the local calculation for the same subject input + request.
+//   A plan whose script used the request's stored Capsule subject (plan.subjectInput
+//   "request", Phase G bundle) is recomputed from that stored subject. Any other plan
+//   was computed from the workflow's own detection (the plan's subject) — recomputed
+//   from it, with the stored subject left out (the older script ignores it).
+// → { status: "match" | "differs" | "failed", differences: [paths], plans, layouts,
+//     subjectInput: "stored" | "workflow-detection", storedSubject: "used" | "ignored" | "not sent" }
 function shadowCompare(plan, request) {
     if (!plan || !Array.isArray(plan.plans)) return { status: "failed", differences: ["no plan"] };
     if ((plan.errors || []).length) return { status: "failed", differences: plan.errors.map((e) => "error: " + e) };
     if (!plan.subject || !plan.subject.boundingBox) return { status: "failed", differences: ["plan has no subject"] };
-    const detection = { boundingBox: Object.assign({ normalized: true }, plan.subject.boundingBox), focalPoint: Object.assign({ normalized: true }, plan.subject.focalPoint) };
-    const local = pp().planPlacements(detection, request);
+    const usedStored = plan.subjectInput === "request";
+    let local;
+    if (usedStored) local = pp().planPlacements(null, request);
+    else {
+        const detection = { boundingBox: Object.assign({ normalized: true }, plan.subject.boundingBox), focalPoint: Object.assign({ normalized: true }, plan.subject.focalPoint) };
+        const withoutStored = Object.assign({}, request);
+        delete withoutStored.subject;
+        local = pp().planPlacements(detection, withoutStored);
+    }
     local.engine = plan.engine; // the workflow script records which sources it ran — not computed locally
     const d = diff(plan, local, "plan", []);
     return { status: d.length ? "differs" : "match", differences: d, plans: plan.plans.length,
+        subjectInput: usedStored ? "stored" : "workflow-detection",
+        storedSubject: request && request.subject ? (usedStored ? "used" : "ignored") : "not sent",
         hostDependent: plan.plans.filter((p) => p.hostDependent).length,
         extension: plan.plans.reduce((a, p) => { const s = p.extension && p.extension.status; a[s] = (a[s] || 0) + 1; return a; }, {}) };
+}
+
+// ---------- Capsule inputs (Phase G: authoritative) ----------
+
+// One capsule_subjects.json entry → what a request carries: the stored detection
+// (request.subject) and the designer's edits (request.subjectOverrides).
+function capsuleInputs(entry) {
+    if (!entry || !entry.auto || !entry.auto.boundingBox) return { subject: null, overrides: null };
+    const layouts = entry.layouts || {};
+    return {
+        subject: { boundingBox: entry.auto.boundingBox, focalPoint: entry.auto.focalPoint || null },
+        overrides: entry.manual || Object.keys(layouts).length ? { all: entry.manual || null, layouts } : null,
+    };
+}
+
+// ---------- applying plans (Phase G) ----------
+
+const sameJson = (a, b) => lg().canonical(a === undefined ? null : a) === lg().canonical(b === undefined ? null : b);
+
+// May Generate APPLY this stored workflow plan? Pure. Checks, in order:
+//   the plan exists and the workflow computed it from the request's STORED Capsule
+//   subject (never from its own detection); the photo has current Capsule data; same
+//   placement mode; the photo is unchanged; the stored box and every adjustment are
+//   still exactly what the plan was computed from; and the plan is identical, value
+//   by value, to the plugin's own calculation from that stored data.
+// The live page geometry (frame, text areas, red frame) is checked per page in
+// InDesign before placing (render.js applyWorkflowPlan).
+//   item: placement_plans.json item for (photo, Template Set)
+//   ctx: { capsuleEntry, capsuleStatus (capsule.js entryStatus with the photo's
+//          fingerprint), placementMode, fingerprint: { size, modified } }
+// → { ok: true, batchId, receivedAt, byProduct: Map(productId → Map(pageNumber → layout plan)) }
+//   | { ok: false, code, reason }
+function verifyForApply(item, ctx) {
+    const no = (code, reason) => ({ ok: false, code, reason });
+    const c = ctx || {};
+    if (!item) return no("no-plan", "no Adobe Workflow plan for this photo and Template Set yet (Check Placement with Adobe Workflow)");
+    if (!item.plan || !item.request) return no("no-plan", item.lastError ? "the Adobe Workflow run failed: " + item.lastError : "no Adobe Workflow plan stored");
+    const plan = item.plan, request = item.request;
+    if (plan.subjectInput !== "request" || !request.subject) {
+        return no("workflow-detection", "the plan was computed from the workflow's own subject detection, not your stored Capsule box");
+    }
+    if (!c.capsuleEntry || c.capsuleStatus === "missing" || c.capsuleStatus === "stale") {
+        return no("capsule-missing", "no current Capsule data for this photo");
+    }
+    if (request.placementMode !== (c.placementMode === "frames" ? "frames" : "auto")) {
+        return no("mode", `the plan was made for ${request.placementMode === "frames" ? "Custom Subject Frames" : "Auto Placement"}`);
+    }
+    const was = request.fingerprints && request.fingerprints.image;
+    const now = c.fingerprint;
+    if (!was || !now || was.size !== now.size || String(was.modified) !== String(now.modified)) {
+        return no("photo-changed", "the photo changed since the plan was made");
+    }
+    const cur = capsuleInputs(c.capsuleEntry);
+    if (!cur.subject || !sameJson(pp().storedSubject(cur.subject), request.subject)) {
+        return no("capsule-changed", "the stored Capsule box changed since the plan was made");
+    }
+    if (!sameJson(cur.overrides, request.subjectOverrides)) {
+        return no("edits-changed", "your Capsule adjustments changed since the plan was made");
+    }
+    const sh = shadowCompare(plan, request);
+    if (sh.status !== "match") {
+        return no("differs", "the plan differs from the plugin's own calculation (" + (sh.differences || []).slice(0, 3).join(", ") + ")");
+    }
+    const byProduct = new Map();
+    for (const lp of plan.plans) {
+        if (!byProduct.has(lp.productId)) byProduct.set(lp.productId, new Map());
+        byProduct.get(lp.productId).set(lp.pageNumber, lp);
+    }
+    return { ok: true, batchId: item.batchId || null, receivedAt: item.receivedAt || null, byProduct };
 }
 
 // ---------- store ----------
@@ -289,4 +375,4 @@ async function runPlacement(runs, deps) {
     return results;
 }
 
-module.exports = { WORKFLOW_PLACEMENT, assembleRuns, chunkRuns, shadowCompare, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };
+module.exports = { WORKFLOW_PLACEMENT, assembleRuns, chunkRuns, shadowCompare, capsuleInputs, verifyForApply, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };

@@ -1133,6 +1133,141 @@ function placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, zo
         (policy.gap ? `; ${policy.gap.axis} gap ${Math.round(policy.gap.ratio * 100)}% > limit` : "") + ")" };
 }
 
+// ---------- Adobe Workflow placement plans (Phase G) ----------
+// Generate can APPLY a stored, verified workflow plan (placement_plans.json,
+// workflowplacement.js verifyForApply) instead of computing the placement here.
+// Only Zone / Extend pages: the plan gives the whole photo's bounds. Fill pages
+// keep InDesign Content-Aware Fit (host-dependent) — placed locally as before.
+// Every page is checked against the LIVE page first (frame, text areas, red
+// frame, policy, the photo's proportions); anything that doesn't match → the
+// original local placement (placeProductImage), with the reason in the log.
+// The placement contract returned is the same shape placeProductImage returns,
+// so Image Extension, the frame label and Auto Text Color are unchanged.
+let _workflowPlacement = null;
+function workflowPlacementModule() {
+    if (_workflowPlacement) return _workflowPlacement;
+    for (const path of ["./workflowplacement.js", "./js/workflowplacement.js"]) {
+        try {
+            const mod = require(path);
+            if (mod && typeof mod.verifyForApply === "function") return (_workflowPlacement = mod);
+        } catch (e) {}
+    }
+    return null;
+}
+
+const WORKFLOW_APPLY = { tolerancePt: 0.05, aspectTolerance: 0.002 };
+// Messages previewPlacementForPage adds that populateDocument reports itself (not
+// part of placeProductImage's result) — left out of the applied contract.
+const WORKFLOW_PREVIEW_ONLY = [
+    "the subject box covers the whole photo, so the red subject frame is not used",
+    "no subject box — the original default placement is used",
+    "no red subject frame on this layout — Auto Placement used",
+    "the product overlaps the text area to reach its size (existing rule)",
+];
+const ZONE_OUTSIDE_WARNING = "the red subject frame lies outside the image frame — normal placement used";
+
+function relBounds(b, origin) {
+    return b ? [Number(b[0]) - origin[0], Number(b[1]) - origin[1], Number(b[2]) - origin[0], Number(b[3]) - origin[1]] : null;
+}
+function nearBounds(a, b, tol) {
+    return !!a && !!b && a.length === 4 && b.length === 4 && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) <= tol);
+}
+function sameBoundsList(a, b, tol) {
+    const sort = (l) => (l || []).slice().sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]);
+    const A = sort(a), B = sort(b);
+    return A.length === B.length && A.every((x, i) => nearBounds(x, B[i], tol));
+}
+
+// PURE: is this layout plan still the plan for the live page? → "" or the reason.
+//   live: { layoutKey, frameBounds, avoid: [bounds], zone: bounds | null, framesMode } (page-relative pt)
+function workflowPlanMismatch(lp, live) {
+    const T = WORKFLOW_APPLY.tolerancePt;
+    if (!lp) return "no plan for this page";
+    if (lp.error) return "the plan for this layout failed (" + lp.error + ")";
+    if (lp.layoutKey !== live.layoutKey) return `the plan is for layout ${lp.layoutKey}, this page is ${live.layoutKey}`;
+    if (!nearBounds(lp.frameBounds, live.frameBounds, T)) return "the image frame differs from when the plan was made";
+    if (!sameBoundsList(lp.avoidBounds, live.avoid, T)) return "the text areas differ from when the plan was made (copy or template changed)";
+    if (live.framesMode && !(lp.zoneBounds ? nearBounds(lp.zoneBounds, live.zone, T) : !live.zone)) return "the red subject frame differs from when the plan was made";
+    return "";
+}
+
+// Places the photo with a verified layout plan.
+//   lp: the layout plan; ctx: { origin: [top, left] of the page, avoid: [absolute bounds],
+//        zone: absolute red frame bounds | null (descriptor), framesMode, subjectBox,
+//        pixelSize: the plan's photo pixels, batchId }
+// → { ok: true, placed } | { ok: false, local: true (Fill — local by design) | undefined, reason }
+function applyWorkflowPlan(frame, imagePath, layout, lp, ctx) {
+    const no = (reason, local) => ({ ok: false, reason, local: !!local });
+    const T = WORKFLOW_APPLY.tolerancePt;
+    let placement, cm;
+    try { placement = placementModule(); } catch (e) { return no("placement.js unavailable"); }
+    cm = capsuleModule();
+    if (!cm) return no("capsule.js unavailable");
+    const origin = ctx.origin;
+    const live = {
+        layoutKey: cm.layoutId(layout),
+        frameBounds: relBounds(frame.geometricBounds, origin),
+        avoid: (ctx.avoid || []).map((b) => relBounds(b, origin)),
+        zone: ctx.zone ? relBounds(ctx.zone, origin) : null,
+        framesMode: !!ctx.framesMode,
+    };
+    const mismatch = workflowPlanMismatch(lp, live);
+    if (mismatch) return no(mismatch);
+    if (lp.decision === "fill") return no("Fill layout — InDesign Content-Aware Fit decides the crop, as before", true);
+    if ((lp.decision !== "zone" && lp.decision !== "extend") || !lp.graphicBounds) return no("the plan has no image bounds for this page");
+    const px = ctx.pixelSize;
+    if (!px || !(px.width > 0) || !(px.height > 0)) return no("the plan has no photo size");
+
+    frame.place(imagePath);
+    const graphics = frame.allGraphics;
+    if (!graphics || graphics.length !== 1) return no(`expected 1 placed graphic, found ${graphics ? graphics.length : 0}`);
+    const graphic = itemAt(graphics, 0);
+    const g = graphic.geometricBounds.map(Number);
+    const gw = g[3] - g[1], gh = g[2] - g[0];
+    if (!(gw > 0 && gh > 0)) return no("the placed photo has no size");
+    // policy exactly as placeProductImage resolves it
+    let policy = placement.getLayoutPolicy(layout);
+    if (!policy.known) policy = placement.resolvePlacementPolicy(layout, frame.geometricBounds, { width: gw, height: gh });
+    if (!lp.policy || policy.id !== lp.policy.id) return no(`the placement policy differs (${policy.id} here, ${lp.policy && lp.policy.id} in the plan)`);
+    const aspect = px.width / px.height;
+    if (Math.abs(gw / gh - aspect) / aspect > WORKFLOW_APPLY.aspectTolerance) return no("the placed photo's proportions differ from the plan's photo");
+    const fillMode = policy.placementMode !== "extend";
+    const mode = lp.decision === "extend" ? "extend" : (fillMode ? "fill" : "extend");
+    const allowExtension = mode === "extend";
+    if (!lp.extension || lp.extension.allowed !== allowExtension) return no("the plan's extension rule differs from this layout's policy");
+
+    const target = [lp.graphicBounds[0] + origin[0], lp.graphicBounds[1] + origin[1], lp.graphicBounds[2] + origin[0], lp.graphicBounds[3] + origin[1]];
+    graphic.geometricBounds = target;
+    if (!nearBounds(graphic.geometricBounds, target, T)) return no("InDesign did not take the planned image bounds");
+
+    const batch = ctx.batchId ? `; batch ${ctx.batchId}` : "";
+    const keep = (list) => (list || []).filter((m) => WORKFLOW_PREVIEW_ONLY.indexOf(m) < 0);
+    if (lp.decision === "zone") {
+        const f = frame.geometricBounds.map(Number), z = ctx.zone.map(Number);
+        const r = (n) => Math.round(n * 100) / 100;
+        const zoneRect = [Math.max(z[0], f[0]), Math.max(z[1], f[1]), Math.min(z[2], f[2]), Math.min(z[3], f[3])].map(r);
+        return { ok: true, placed: { mode, allowExtension, policy, subject: ctx.subjectBox || null, zone: zoneRect,
+            note: `placement=workflow-plan (subject-frame; ${mode}; policy ${policy.id}; scale x${lp.stats && lp.stats.scale}${batch})`,
+            warnings: keep(lp.warnings), notes: keep(lp.notes), source: "workflow" } };
+    }
+    // extend — the notes placeImageForExtension writes, from the plan's numbers
+    const notes = [];
+    const sh = lp.stats || {};
+    if (sh.zoom > 1) {
+        notes.push(`enlarged x${sh.zoom} — the product fills ${Math.round(sh.frameFill * 100)}% of the image` +
+            (sh.overText ? " and overlaps the text area (check the text is readable)" : ", clear of the text"));
+        try {
+            const ppi = Array.from(graphic.effectivePpi || [], Number).filter((v) => v > 0);
+            if (ppi.length && Math.min(...ppi) < placement.PLACEMENT_CONFIG.subject.printPpi) {
+                notes.push(`photo enlarged x${sh.zoom} to make the product bigger — effective resolution ${Math.round(Math.min(...ppi))} ppi, check print quality`);
+            }
+        } catch (e) {}
+    }
+    return { ok: true, placed: { mode: "extend", allowExtension: true, policy, subject: ctx.subjectBox || null,
+        note: `placement=workflow-plan (extend; policy ${policy.id}${sh.zoom > 1 ? `; enlarged x${sh.zoom}` : ""}${batch})`,
+        warnings: (lp.warnings || []).filter((w) => w === ZONE_OUTSIDE_WARNING), notes, source: "workflow" } };
+}
+
 // The placement contract is stored on the Image frame, so a later Extend
 // Image on the saved INDD knows whether this page may be extended without
 // re-running (or knowing) placement. Script label only — nothing visible.
@@ -1541,8 +1676,28 @@ function populateDocument(doc, t, rec, subject, options) {
                 const off = !subject || /\b(off|disabled|not configured|missing)\b/i.test(reason);
                 reports.push(`${off ? "" : "WARNING "}${where}: red subject frame not used — no subject found (${reason})`);
             }
-            const placed = placeProductImage(imageFrame, rec.imagePath, pg.layout, usableBox || (subject && subject.box),
-                avoid, zone && usableBox ? zone.bounds : null);
+            // Phase G: a verified Adobe Workflow plan for this page, else the local placement (unchanged)
+            let placed = null;
+            const wf = options && options.workflow;
+            if (wf && wf.byPage) {
+                const lp = wf.byPage.get(pg.index + 1) || null;
+                let r;
+                try {
+                    const pb = page.bounds;
+                    r = applyWorkflowPlan(imageFrame, rec.imagePath, pg.layout, lp, { origin: [Number(pb[0]), Number(pb[1])], avoid,
+                        zone: framesMode && pg.descriptor && pg.descriptor.zone ? pg.descriptor.zone.bounds : null, framesMode,
+                        subjectBox: usableBox || (subject && subject.box), pixelSize: wf.pixelSize, batchId: wf.batchId });
+                } catch (e) {
+                    r = { ok: false, reason: "could not apply the plan (" + String((e && e.message) || e).replace(/,/g, ";") + ")" };
+                }
+                if (r.ok) { placed = r.placed; reports.push(`${where} placement: Adobe Workflow plan applied (${lp.decision})`); }
+                else reports.push(`${where} placement: ${r.local ? r.reason : "Adobe Workflow plan not used — " + r.reason + "; local placement used"}`);
+            }
+            if (!placed) {
+                placed = placeProductImage(imageFrame, rec.imagePath, pg.layout, usableBox || (subject && subject.box),
+                    avoid, zone && usableBox ? zone.bounds : null);
+                if (wf) placed.source = "local";
+            }
             for (const w of placed.warnings || []) reports.push(`WARNING ${where}: ${w}`);
             for (const n of placed.notes || []) reports.push(`${where} subject: ${n}`);
             pg.fitNote = placed.note + (textAreas.some((a) => a.trimmed) ? " [text area = its lines]" : "");
@@ -1944,6 +2099,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
     // Subject detection (bounding box → placement.js), once per photo. Off or
     // failing → no box → placement exactly as without it; never blocks Generate.
     let subjectDetector = null;
+    let capsuleStore = null; // Capsule mode: capsule_subjects.json (also the authoritative input for workflow plans)
     // Capsule mode: subjects come ONLY from the imported Capsule JSON
     // (<output>/capsule_subjects.json). The backend API is never called —
     // a photo without data gets no box (Missing Detection Data, below).
@@ -1953,6 +2109,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         let store = { items: {} };
         if (cm) {
             try { store = await cm.loadCapsuleStore(root); } catch (e) {}
+            capsuleStore = store;
             if (store.error) run.line("", "subject detection", store.path || "", "warning", store.error + " — every photo counts as Missing Detection Data");
         }
         subjectDetector = cm ? cm.createCapsuleDetector(store) : { enabled: true, hasChoices: false,
@@ -1972,6 +2129,38 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
             subjectDetector = mod.createSubjectDetector(sc.config, sc.reason, choices);
         }
     } catch (e) {}
+    // Phase G — Adobe Workflow placement plans (options.placementSource "workflow"):
+    // stored plans (placement_plans.json) verified against the Capsule data, the
+    // photo and the plugin's own calculation; per page against the live layout.
+    // Anything not verified → local placement, exactly as before.
+    const wfm = options && options.placementSource === "workflow" ? workflowPlacementModule() : null;
+    let wfStore = null;
+    const wfVerified = new Map();
+    const wfCount = { applied: 0, local: 0 };
+    if (options && options.placementSource === "workflow") {
+        if (!capsuleSource) run.line("", "workflow placement", "", "info", "Adobe Workflow plans need Capsule subjects (capsule_subjects.json) — local placement used");
+        else if (!wfm || !capsuleModule()) run.line("", "workflow placement", "", "warning", "workflowplacement.js failed to load — local placement used");
+        else {
+            try { wfStore = await wfm.loadStore(root); } catch (e) { wfStore = null; }
+            if (wfStore) run.line("", "workflow placement", "", "info", `Adobe Workflow placement plans (verified): ${Object.keys(wfStore.items).length} stored — a page that fails verification is placed locally`);
+        }
+    }
+    const workflowFor = async (rec, t, inddName) => {
+        if (!wfStore) return null;
+        const cm = capsuleModule();
+        const k = wfm.storeKey(rec.imagePath, t.path);
+        if (!wfVerified.has(k)) {
+            const entry = (capsuleStore && capsuleStore.items && capsuleStore.items[cm.storeKey(rec.imagePath)]) || null;
+            let fp = null;
+            try { fp = await cm.photoFingerprint(rec.imagePath); } catch (e) {}
+            wfVerified.set(k, wfm.verifyForApply(wfStore.items[k], { capsuleEntry: entry, capsuleStatus: cm.entryStatus(entry, fp), placementMode, fingerprint: fp }));
+        }
+        const v = wfVerified.get(k);
+        const productId = inddName.replace(/\.indd$/i, "");
+        if (!v.ok) return { reason: v.reason };
+        if (!v.byProduct.has(productId)) return { reason: "no plan for this product (run Check Placement with Adobe Workflow again)" };
+        return { byPage: v.byProduct.get(productId), batchId: v.batchId, pixelSize: wfStore.items[k].plan.image.pixelSize };
+    };
     const usedIndd = new Set();
     for (const rec of matchedRows) {
         const headline = rec.headline;
@@ -2017,7 +2206,10 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 usePoints(doc);
                 unlockAll(doc);
 
-                const result = populateDocument(doc, t, rec, subject, { placementMode });
+                const wf = await workflowFor(rec, t, inddName);
+                if (wf && !wf.byPage) run.line(headline, "workflow placement", "", "info", `${t.name}: Adobe Workflow plan not used — ${wf.reason}; local placement`);
+                const result = populateDocument(doc, t, rec, subject, { placementMode, workflow: wf && wf.byPage ? wf : null });
+                if (wf) for (const pg of result.plan ? result.plan.pages : []) if (pg.placement) wfCount[pg.placement.source === "workflow" ? "applied" : "local"]++;
                 for (const r of result.reports) run.line(headline, `${t.name} check`, "", "info", r);
                 if (result.errors.length) {
                     throw new Error("not saved — " + result.errors.join(" / "));
@@ -2082,8 +2274,10 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         planText = imageExt().formatPlanSummary(imagePlanSummary);
     } catch (e) {}
     const divider = "\n\n" + "-".repeat(60) + "\n\n";
+    const workflowPlacement = options && options.placementSource === "workflow" ? { requested: true, active: !!wfStore, appliedPages: wfCount.applied, localPages: wfCount.local } : null;
+    if (workflowPlacement) run.line("", "workflow placement", "", "info", `Adobe Workflow plans applied on ${wfCount.applied} page(s); ${wfCount.local} page(s) placed locally`);
     return run.result({
-        generated, failed, imageChecks, imagePlanSummary,
+        generated, failed, imageChecks, imagePlanSummary, workflowPlacement,
         templates: templates.map((t) => ({ name: t.name, subType: t.subType, detected: t.detected, layouts: t.layouts, notes: t.notes })),
         imageReport: ["EXTENSION PLANS PER PRODUCT", planText, "PER PAGE"].concat(imageReports).join(divider),
     });
@@ -3318,6 +3512,6 @@ module.exports = {
     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
-    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry,
+    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
 };

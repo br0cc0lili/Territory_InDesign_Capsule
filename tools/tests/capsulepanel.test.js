@@ -272,16 +272,23 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push({ pick: /Continue with Default Placement/ }, { pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
     ok(calls.generate.length === 1 && calls.generate[0].options.subjectSource === "capsule" && calls.generate[0].rows.length === 4, "continue → Generate with subjectSource capsule");
+    ok(calls.generate[0].options.placementSource === "local" && text("btn-placement-source") === "Local (plugin)", "default Placement calculation: Local (plugin) — Generate places as before");
     ok(dialogs[dialogs.length - 1].title === "Generate All .indd", "the existing 'replace existing INDDs' warning still follows");
 
     // Backend API source: no Capsule check, the original options
     P.setSubjectSource("api");
     ok(nodes["capsule-actions"].classList.contains("hidden"), "Backend API → Capsule controls hidden");
     const nDialogs = dialogs.length;
+    await nodes["btn-placement-source"].fire("click");
+    ok(text("btn-placement-source") === "Adobe Workflow plans (verified)" && /only where they match your Capsule boxes and adjustments/.test(text("placement-source-hint")) && /Fill layouts are placed locally/.test(text("placement-source-hint")),
+        "Placement calculation → Adobe Workflow plans (verified), with what is checked and that Fill stays local");
     answers.push({ pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
     ok(dialogs.length === nDialogs + 1 && dialogs[dialogs.length - 1].title === "Generate All .indd" && calls.generate[1].options.subjectSource === "api",
         "API mode: no Missing Detection Data prompt, subjectSource api (original path)");
+    ok(calls.generate[1].options.placementSource === "workflow", "Generate gets placementSource 'workflow'");
+    await nodes["btn-placement-source"].fire("click");
+    ok(text("btn-placement-source") === "Local (plugin)" && text("placement-source-hint") === "", "… and back to Local (plugin)");
     P.setSubjectSource("capsule");
 
     // status lines
@@ -528,8 +535,14 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const items = Object.values(pstore.items);
     ok(pstore.schema === "posterbatch.placement-plan-store" && items.length === 3 && items.every((i) => i.shadow.status === "match" && i.plan && i.requestHash && /^batch-a1b8998f-test-1$/.test(i.batchId)),
         "placement_plans.json: 3 photo × Template Set entries, each with plan, request hash, batch and shadow result 'match'");
-    ok(/^Adobe Workflow placement \(shadow\): ✓ 3 identical — InDesign placement unchanged\./.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg · service: \d+ layout plans identical to the plugin/.test(text("capsule-message")),
-        "message: per photo 'identical to the plugin': " + text("capsule-message").split("\n")[0]);
+    ok(/^Adobe Workflow placement \(shadow\): ✓ 3 identical — nothing placed yet \(Placement calculation: Local\)\./.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg · service: \d+ layout plans identical to the plugin.* — computed from the workflow's own detection: comparison only, never applied/.test(text("capsule-message")),
+        "message: per photo 'identical to the plugin' + published workflow's plans marked comparison-only: " + text("capsule-message").split("\n")[0]);
+    {
+        const cs = JSON.parse(fs.readFileSync(storeFile, "utf8")).items;
+        ok(sent.every((r) => { const e = Object.values(cs).find((x) => x.imagePath.split("/").pop() === r.request.image.id);
+            return e && r.request.subject && r.request.subject.source === "capsule" && r.request.subject.boundingBox.x === e.auto.boundingBox.x && r.request.subject.boundingBox.width === e.auto.boundingBox.width && r.request.subject.focalPoint.y === e.auto.focalPoint.y; }),
+            "Phase G: every request carries the STORED Capsule box + focal point (request.subject), edits as subjectOverrides");
+    }
     ok(calls.generate.length === genBefore && fs.readFileSync(storeFile, "utf8") === capsuleBefore, "shadow mode: nothing generated, Capsule data unchanged — InDesign placement not touched");
     wfb.placeTamper = true;
     answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, { pick: /^Send 3 Runs$/ });

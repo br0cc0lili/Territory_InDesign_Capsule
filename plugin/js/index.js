@@ -97,6 +97,8 @@ const el = {
     btnSaveFrames: document.getElementById("btn-save-frames"),
     framesUnsaved: document.getElementById("frames-unsaved"),
     framesSummary: document.getElementById("frames-summary"),
+    btnPlacementSource: document.getElementById("btn-placement-source"),
+    placementSourceHint: document.getElementById("placement-source-hint"),
     srcCapsule: document.getElementById("src-capsule"),
     srcApi: document.getElementById("src-api"),
     capsuleActions: document.getElementById("capsule-actions"),
@@ -128,6 +130,7 @@ const STORE = {
     statuses: "posterBatch.inddStatuses",
     placementMode: "posterBatch.placementMode",
     subjectSource: "posterBatch.subjectSource", // "capsule" (default) | "api"
+    placementSource: "posterBatch.placementSource", // "local" (default) | "workflow" (Phase G)
 };
 
 function remember(key, value) {
@@ -148,6 +151,25 @@ const FEATURES = { chooseSubject: false };
 //   "frames" — Custom Subject Frames: the red frames in the template decide
 function placementMode() {
     return recall(STORE.placementMode) === "frames" ? "frames" : "auto";
+}
+
+// Placement calculation (Phase G):
+//   "local"    — placement.js in the plugin (the original behaviour)
+//   "workflow" — Generate applies the stored Adobe Workflow placement plans
+//                (placement_plans.json) where they verify against the Capsule data,
+//                the photo, the plugin's own calculation and the live page; every
+//                other page — and every Fill layout — is placed locally as before.
+function placementSource() {
+    return recall(STORE.placementSource) === "workflow" ? "workflow" : "local";
+}
+
+function showPlacementSource() {
+    if (!el.btnPlacementSource) return;
+    const wf = placementSource() === "workflow";
+    el.btnPlacementSource.textContent = wf ? "Adobe Workflow plans (verified)" : "Local (plugin)";
+    el.placementSourceHint.textContent = wf
+        ? "Generate uses the stored Adobe Workflow plans (⋯ → Check Placement with Adobe Workflow) only where they match your Capsule boxes and adjustments, the photo and the layout exactly. Other pages and Fill layouts are placed locally as before."
+        : "";
 }
 
 // classList.toggle(name, force) isn't reliable in every UXP version.
@@ -544,6 +566,15 @@ function showDialog(title, message, buttons, options) {
 }
 
 // ---------- step 3: Subject Placement handlers ----------
+
+if (el.btnPlacementSource) {
+    showPlacementSource();
+    el.btnPlacementSource.addEventListener("click", () => {
+        if (busy) return;
+        remember(STORE.placementSource, placementSource() === "workflow" ? "local" : "workflow");
+        showPlacementSource();
+    });
+}
 
 if (el.modeAuto) {
     el.modeAuto.addEventListener("click", () => setPlacementMode("auto"));
@@ -1011,11 +1042,11 @@ async function checkPlacementWithWorkflow(rec, sc) {
         for (const t of templates) cache[String(t.templatePath).toLowerCase()] = t.productGeometry;
         try { await saveProductGeometries(cache); } catch (e) {}
         const info = await placementMod.photoInfo(photos, (p) => capsuleMod.photoFingerprint(p));
-        const overridesFor = (p) => {
-            const e = capsuleStore && capsuleStore.items[capsuleMod.storeKey(p)];
-            return e && (e.manual || Object.keys(e.layouts || {}).length) ? { all: e.manual || null, layouts: e.layouts || {} } : null;
-        };
-        ({ runs, skipped } = placementMod.assembleRuns(templates, info, { placementMode: placementMode(), overridesFor }));
+        // the STORED Capsule data is the placement input (Phase G): the box + focal point as
+        // request.subject, the designer's edits as overrides
+        const inputs = (p) => placementMod.capsuleInputs(capsuleStore && capsuleStore.items[capsuleMod.storeKey(p)]);
+        ({ runs, skipped } = placementMod.assembleRuns(templates, info, { placementMode: placementMode(),
+            overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject }));
         const wanted = new Set(photos.map((p) => String(p).toLowerCase()));
         runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
     } catch (e) {
@@ -1029,8 +1060,8 @@ async function checkPlacementWithWorkflow(rec, sc) {
     const go = await showDialog("Check Placement with Adobe Workflow (Shadow)",
         `${nPhotos} photo${nPhotos === 1 ? "" : "s"} · ${runs.length} workflow run${runs.length === 1 ? "" : "s"} (photo × Template Set) · ` +
         `${runs.reduce((a, r) => a + r.request.products.reduce((b, p) => b + p.layouts.length, 0), 0)} product layouts\n\n` +
-        "The published placement workflow computes the placement of every layout; the plugin compares each value with its own calculation. " +
-        "Nothing in InDesign changes — Generate keeps placing as before. Uses Adobe credits; the uploaded copies are deleted afterwards.",
+        "The published placement workflow computes the placement of every layout from your stored Capsule boxes and adjustments; the plugin compares each value with its own calculation and stores the plans. " +
+        "Nothing in InDesign changes now. With Placement calculation set to Adobe Workflow plans, Generate applies the verified plans. Uses Adobe credits; the uploaded copies are deleted afterwards.",
         [{ label: `Send ${runs.length} Run${runs.length === 1 ? "" : "s"}`, value: "go" }]);
     if (go !== "go") return;
     setBusy(true);
@@ -1058,12 +1089,13 @@ async function checkPlacementWithWorkflow(rec, sc) {
         const where = `${who ? who + " — " : ""}${photoLabel(res.run.imagePath)} · ${res.run.subType}`;
         if (!res.ok) { n.failed++; lines.push(`✗ ${where}: ${res.error}`); continue; }
         const sh = item.shadow;
-        if (sh.status === "match") { n.match++; lines.push(`✓ ${where}: ${sh.plans} layout plan${sh.plans === 1 ? "" : "s"} identical to the plugin` + (sh.hostDependent ? ` (${sh.hostDependent} Fill — InDesign Content-Aware Fit)` : "")); }
+        const usable = sh.subjectInput === "stored" ? " — usable by Generate" : " — computed from the workflow's own detection: comparison only, never applied";
+        if (sh.status === "match") { n.match++; lines.push(`✓ ${where}: ${sh.plans} layout plan${sh.plans === 1 ? "" : "s"} identical to the plugin` + (sh.hostDependent ? ` (${sh.hostDependent} Fill — InDesign Content-Aware Fit)` : "") + usable); }
         else { n[sh.status === "failed" ? "failed" : "differs"]++; lines.push(`⚠ ${where}: ${sh.status === "failed" ? "plan not usable" : "differs from the plugin"} — ${sh.differences.slice(0, 3).join(", ")}`); }
     }
     try { await placementMod.saveStore(outputEntry.nativePath, store); } catch (e) { lines.push("Couldn't save placement_plans.json: " + errorText(e)); }
     say([`Adobe Workflow placement (shadow): ✓ ${n.match} identical` + (n.differs ? ` · ⚠ ${n.differs} differ` : "") + (n.failed ? ` · ✗ ${n.failed} failed` : "") +
-        " — InDesign placement unchanged."].concat(lines.slice(0, 15), skipped.slice(0, 5).map((s) => `– ${photoLabel(s.imagePath)}: ${s.reason}`)).join("\n"));
+        " — nothing placed yet" + (placementSource() === "workflow" ? "; Generate will apply the verified plans." : " (Placement calculation: Local).")].concat(lines.slice(0, 15), skipped.slice(0, 5).map((s) => `– ${photoLabel(s.imagePath)}: ${s.reason}`)).join("\n"));
 }
 
 // ---------- Step 3 → Paste Capsule JSON (the box under the button) ----------
@@ -2206,7 +2238,7 @@ async function runGenerate(rows, title) {
         if (!(await waitForInDesign())) throw new Error(NOT_READY);
         const result = await render.generateIndds(rows, templatePaths, outputEntry.nativePath,
             progressTo(channels.generate), { placementMode: placementMode(), useChoices: FEATURES.chooseSubject, textColor: textColorOptions(),
-                subjectSource: subjectSource() });
+                subjectSource: subjectSource(), placementSource: placementSource() });
         recordGeneration(result);
         await refreshProducts();
         return result;
@@ -2249,12 +2281,20 @@ el.btnGenerate.addEventListener("click", async () => {
             (result.failed.length ? ` · ✗ ${result.failed.length} failed` : "") +
             (toExtend ? ` · ↗ ${toExtend} product(s) can be extended — use Extend Image` : "") +
             (extendPages ? ` (${extendPages} page(s); one shared Firefly generation per product on Extend)` : "") +
+            workflowPlacementText(result.workflowPlacement) +
             " — logs: generation_log.csv, image_extension_log.txt / .json", result, channels.generate,
             (result.templates || []).map((t) => t.detected).join("\n"));
     } catch (e) {
         setMessage(errorText(e), channels.generate);
     }
 });
+
+// " · Adobe Workflow plans: N page(s), M local" for the Generate summary ("" = Local).
+function workflowPlacementText(wp) {
+    if (!wp) return "";
+    if (!wp.active) return " · Adobe Workflow plans unavailable — local placement";
+    return ` · Adobe Workflow plans applied on ${wp.appliedPages} page(s), ${wp.localPages} placed locally (reasons in generation_log.csv)`;
+}
 
 // ---------- per-product actions ----------
 

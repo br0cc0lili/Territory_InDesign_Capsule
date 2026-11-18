@@ -210,6 +210,13 @@ tr.row-matched {
     color: #bbb;
 }
 
+.placement-source {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
 .step-last {
     border-bottom: none;
 }

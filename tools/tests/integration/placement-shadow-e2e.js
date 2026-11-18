@@ -28,7 +28,9 @@ const CFG = {
 };
 const KEY = "k";
 const BUNDLE = fs.readFileSync(REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js", "utf8");
-const script = vm.runInContext("(function ($inputs) {\n" + BUNDLE + "\n})", vm.createContext({}));
+let script = vm.runInContext("(function ($inputs) {\n" + BUNDLE + "\n})", vm.createContext({}));
+// Phase G: the Execute Script that uses the request's stored Capsule subject
+const G_BUNDLE = fs.readFileSync(REPO + "/tools/workflow/placement-script/bundles/execute-script-stored-subject.js", "utf8");
 const DET = { focalPoint: { x: 0.49999999, y: 0.64375, normalized: true }, boundingBox: { x: 0.24947034, y: 0.41171876, width: 0.5010593, height: 0.46406248, normalized: true } };
 
 // in-memory App Builder Files
@@ -79,6 +81,25 @@ const deps = Object.assign({
         ok(results.every((r) => r.ok) && sh.every((s) => s.status === "match"), `${mode}: every plan validated by the backend and identical to the plugin's calculation (${layouts} product-layout plans)` +
             (sh.some((s) => s.status !== "match") ? "\n   " + sh.map((s) => s.status + " " + s.differences.slice(0, 3).join(",")).join("\n   ") : ""));
         ok([...store.keys()].every((k) => /^capsule-place\/jobs\//.test(k)), `${mode}: uploads and claims deleted after the job (only job records left)`);
+    }
+    // Phase G: a workflow running the stored-subject script → plans Generate may apply
+    {
+        script = vm.runInContext("(function ($inputs) {\n" + G_BUNDLE + "\n})", vm.createContext({}));
+        const STORED = { boundingBox: { x: 0.3, y: 0.08, width: 0.4, height: 0.55, normalized: true }, focalPoint: { x: 0.5, y: 0.3, normalized: true } }; // ≠ the workflow's detection (DET)
+        const entry = { auto: STORED, manual: null, layouts: {} };
+        lastBody = null;
+        const { runs } = wp.assembleRuns(templates, photos, { placementMode: "auto", subjectFor: () => wp.capsuleInputs(entry).subject, overridesFor: () => wp.capsuleInputs(entry).overrides });
+        const results = await wp.runPlacement(runs, Object.assign({}, deps));
+        const store = wp.emptyStore();
+        for (const r of results) wp.recordResult(store, r.run, r, { now: "t", batchId: r.batchId });
+        const items = Object.values(store.items);
+        const v = items.map((it) => wp.verifyForApply(it, { capsuleEntry: entry, capsuleStatus: "imported", placementMode: "auto", fingerprint: { size: 8276, modified: 1 } }));
+        ok(results.every((r) => r.ok) && items.every((it) => it.shadow.status === "match" && it.shadow.subjectInput === "stored" && it.plan.subject.boundingBox.x === 0.3) && v.every((x) => x.ok),
+            `Phase G: plans computed from the STORED Capsule box (not the workflow's detection), validated by the backend, identical to the plugin, usable by Generate (${items.length} photo × Template Set)` +
+            (v.some((x) => !x.ok) ? " — " + v.filter((x) => !x.ok).map((x) => x.reason).join("; ") : ""));
+        const moved = Object.assign({}, entry, { manual: { boundingBox: { x: 0.25, y: 0.1, width: 0.4, height: 0.5 }, focalPoint: null } });
+        ok(items.every((it) => wp.verifyForApply(it, { capsuleEntry: moved, capsuleStatus: "manual", placementMode: "auto", fingerprint: { size: 8276, modified: 1 } }).code === "edits-changed"),
+            "Phase G: after a Capsule adjustment the stored plans are no longer applied (local placement until checked again)");
     }
     console.log(fails ? `${fails} FAILED` : "all passed");
     process.exit(fails ? 1 : 0);

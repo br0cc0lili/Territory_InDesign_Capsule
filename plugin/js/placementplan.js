@@ -115,12 +115,17 @@ function previewPlacementForPage(page, subject, pixelSize, framesMode) {
 //          Image Extension's eligibility check — imageextension.js readImagePixelSize gives both)
 //   placementMode: "auto" | "frames"             (the panel setting)
 //   subType, subjectOverrides: { all, layouts }  (the designer's Capsule edits, optional)
+//   subject: { boundingBox, focalPoint, source: "capsule" } (optional, Phase G) — the
+//          STORED Capsule detection (imported / pasted / detected earlier). When present
+//          it is the authoritative placement input: the plan is computed from it, and
+//          the workflow's own Detect Focal Point result is NOT used (plan.subjectInput
+//          = "request"). Without it, the detection is used, exactly as before.
 //   products: [{ productId, ok, warnings, layouts: [{ layoutId, layoutKey, size, variant, known,
 //                pageName, canvas, imageFrame: { rect }, textAvoidBounds: [{ role, rect }] (the
 //                PRODUCT's measured text), subjectFrame: { rect } | null }], skippedLayouts }]
 // templateGeometry: layoutgeometry.js JSON; productEntries: productgeometry.js products
 // (all for this photo; several products may share one photo).
-function buildPlacementRequest({ templateGeometry, productEntries, image, placementMode, subjectOverrides }) {
+function buildPlacementRequest({ templateGeometry, productEntries, image, placementMode, subjectOverrides, subject }) {
     const tg = templateGeometry;
     const products = (productEntries || []).map((p) => ({
         productId: p.productId,
@@ -140,7 +145,7 @@ function buildPlacementRequest({ templateGeometry, productEntries, image, placem
             };
         }),
     }));
-    return {
+    return Object.assign({
         schema: PLACEMENT_PLAN.requestSchema,
         schemaVersion: PLACEMENT_PLAN.schemaVersion,
         units: PLACEMENT_PLAN.units,
@@ -151,6 +156,16 @@ function buildPlacementRequest({ templateGeometry, productEntries, image, placem
         image: { id: (image && image.id) || "", pixelSize: image && image.pixelSize, format: (image && image.format) || null },
         subjectOverrides: subjectOverrides || null,
         products,
+    }, subject && subject.boundingBox ? { subject: storedSubject(subject) } : {});
+}
+
+// The stored Capsule detection as sent in a request (only the values placement uses).
+function storedSubject(s) {
+    const box = s.boundingBox, fp = s.focalPoint;
+    return {
+        source: "capsule",
+        boundingBox: { x: box.x, y: box.y, width: box.width, height: box.height, normalized: true },
+        focalPoint: fp ? { x: fp.x, y: fp.y, normalized: true } : null,
     };
 }
 
@@ -197,8 +212,12 @@ function planPlacements(detection, request) {
     const reqErrors = validateRequest(request);
     if (reqErrors.length) { out.errors.push(...reqErrors); return out; }
     const capsule = lib("capsule");
-    const parsed = capsule.parseCapsuleJson(typeof detection === "string" ? detection : JSON.stringify(detection));
-    if (!parsed.ok) { out.errors.push(...parsed.errors.map((e) => "detection: " + e)); return out; }
+    // Phase G: the request's stored Capsule subject, when sent, replaces the detection
+    const stored = request.subject && request.subject.boundingBox ? request.subject : null;
+    const input = stored ? { boundingBox: stored.boundingBox, focalPoint: stored.focalPoint } : detection;
+    if (stored) out.subjectInput = "request";
+    const parsed = capsule.parseCapsuleJson(typeof input === "string" ? input : JSON.stringify(input));
+    if (!parsed.ok) { out.errors.push(...parsed.errors.map((e) => (stored ? "request.subject: " : "detection: ") + e)); return out; }
     // the same subject result the plugin uses (capsule.js), with the designer's edits if sent
     const ov = request.subjectOverrides || {};
     const entry = { auto: { boundingBox: parsed.detection.boundingBox, focalPoint: parsed.detection.focalPoint }, manual: ov.all || null, layouts: ov.layouts || {}, photo: null };
@@ -279,4 +298,4 @@ function planPlacements(detection, request) {
     return out;
 }
 
-module.exports = { PLACEMENT_PLAN, previewPlacementForPage, buildPlacementRequest, validateRequest, planPlacements, pageFor, resolvedPolicy };
+module.exports = { PLACEMENT_PLAN, previewPlacementForPage, buildPlacementRequest, storedSubject, validateRequest, planPlacements, pageFor, resolvedPolicy };
