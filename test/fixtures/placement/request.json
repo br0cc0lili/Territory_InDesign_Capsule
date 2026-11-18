@@ -1,0 +1,263 @@
+{
+  "schema": "posterbatch.placement-request",
+  "schemaVersion": 1,
+  "units": "pt",
+  "origin": "page-top-left",
+  "templateGeometryHash": "fnv1a32:391768d9",
+  "subType": "danis",
+  "placementMode": "auto",
+  "image": {
+    "id": "synthetic-car.png",
+    "pixelSize": {
+      "width": 1200,
+      "height": 800
+    },
+    "format": "png"
+  },
+  "subjectOverrides": null,
+  "products": [
+    {
+      "productId": "DANIS_Herbst_2026_A3",
+      "ok": true,
+      "warnings": [],
+      "skippedLayouts": [
+        {
+          "layoutId": "danis/1200x1200/footer",
+          "reason": "footer page removed — DANIS ADD ON is empty (as in Generate)"
+        }
+      ],
+      "layouts": [
+        {
+          "layoutId": "danis/1200x1200/up",
+          "layoutKey": "danis/1200x1200/up",
+          "pageNumber": 1,
+          "pageName": "1",
+          "size": "1200x1200",
+          "variant": "up",
+          "known": true,
+          "canvas": {
+            "width": 1200,
+            "height": 1200
+          },
+          "imageFrame": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1200,
+              "height": 1200
+            }
+          },
+          "textAvoidBounds": [
+            {
+              "role": "headline",
+              "rect": {
+                "x": 60,
+                "y": 60,
+                "width": 163.293,
+                "height": 139.999
+              }
+            }
+          ],
+          "subjectFrame": null,
+          "textStatus": {
+            "headline": {
+              "fits": true,
+              "overset": false,
+              "brokenWord": false,
+              "empty": false
+            },
+            "footer": null
+          }
+        },
+        {
+          "layoutId": "danis/1080x1920/bottom",
+          "layoutKey": "danis/1080x1920/bottom",
+          "pageNumber": 2,
+          "pageName": "3",
+          "size": "1080x1920",
+          "variant": "bottom",
+          "known": false,
+          "canvas": {
+            "width": 1080,
+            "height": 1920
+          },
+          "imageFrame": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1080,
+              "height": 1920
+            }
+          },
+          "textAvoidBounds": [
+            {
+              "role": "headline",
+              "rect": {
+                "x": 60,
+                "y": 1450,
+                "width": 163.293,
+                "height": 139.999
+              }
+            }
+          ],
+          "subjectFrame": null,
+          "textStatus": {
+            "headline": {
+              "fits": true,
+              "overset": false,
+              "brokenWord": false,
+              "empty": false
+            },
+            "footer": null
+          }
+        }
+      ]
+    },
+    {
+      "productId": "DANIS_Herbst_2026_AudiA6AvantDachboxmiteinemsehrlangenProduktnamenübermehrereZeilen",
+      "ok": true,
+      "warnings": [],
+      "skippedLayouts": [],
+      "layouts": [
+        {
+          "layoutId": "danis/1200x1200/up",
+          "layoutKey": "danis/1200x1200/up",
+          "pageNumber": 1,
+          "pageName": "1",
+          "size": "1200x1200",
+          "variant": "up",
+          "known": true,
+          "canvas": {
+            "width": 1200,
+            "height": 1200
+          },
+          "imageFrame": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1200,
+              "height": 1200
+            }
+          },
+          "textAvoidBounds": [
+            {
+              "role": "headline",
+              "rect": {
+                "x": 60,
+                "y": 60,
+                "width": 1080,
+                "height": 207.199
+              }
+            }
+          ],
+          "subjectFrame": null,
+          "textStatus": {
+            "headline": {
+              "fits": true,
+              "overset": false,
+              "brokenWord": false,
+              "empty": false
+            },
+            "footer": null
+          }
+        },
+        {
+          "layoutId": "danis/1200x1200/footer",
+          "layoutKey": "danis/1200x1200/footer",
+          "pageNumber": 2,
+          "pageName": "2",
+          "size": "1200x1200",
+          "variant": "footer",
+          "known": true,
+          "canvas": {
+            "width": 1200,
+            "height": 1200
+          },
+          "imageFrame": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1200,
+              "height": 1200
+            }
+          },
+          "textAvoidBounds": [
+            {
+              "role": "headline",
+              "rect": {
+                "x": 60,
+                "y": 820,
+                "width": 1080,
+                "height": 207.199
+              }
+            },
+            {
+              "role": "footer",
+              "rect": {
+                "x": 60,
+                "y": 1100,
+                "width": 317.3,
+                "height": 31.2
+              }
+            }
+          ],
+          "subjectFrame": null,
+          "textStatus": {
+            "headline": {
+              "fits": true,
+              "overset": false,
+              "brokenWord": false,
+              "empty": false
+            },
+            "footer": {
+              "overset": false,
+              "empty": false
+            }
+          }
+        },
+        {
+          "layoutId": "danis/1080x1920/bottom",
+          "layoutKey": "danis/1080x1920/bottom",
+          "pageNumber": 3,
+          "pageName": "3",
+          "size": "1080x1920",
+          "variant": "bottom",
+          "known": false,
+          "canvas": {
+            "width": 1080,
+            "height": 1920
+          },
+          "imageFrame": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 1080,
+              "height": 1920
+            }
+          },
+          "textAvoidBounds": [
+            {
+              "role": "headline",
+              "rect": {
+                "x": 60,
+                "y": 1450,
+                "width": 926.953,
+                "height": 274.399
+              }
+            }
+          ],
+          "subjectFrame": null,
+          "textStatus": {
+            "headline": {
+              "fits": true,
+              "overset": false,
+              "brokenWord": false,
+              "empty": false
+            },
+            "footer": null
+          }
+        }
+      ]
+    }
+  ]
+}

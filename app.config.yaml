@@ -161,3 +161,38 @@ application:
               final: true
             limits:
               timeout: 60000
+          # ---- Workflow placement, SHADOW mode (published SubjectPlacement-Test workflow; one batch per click) ----
+          capsule-place:
+            function: actions/capsule-place/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              PLACEMENT_WORKFLOW_ID: a1b8998f-fbc5-424e-b365-062b3d1a2d0b
+              PLACEMENT_IMAGE_NODE_ID: node-1795008514939-97bisl1g3
+              PLACEMENT_TEXT_NODE_ID: node_1795009651737_0khw1xex0_5_3zk703
+              PLACEMENT_SCRIPT_NODE_ID: node_1795008530656_2iwunx017_2_64eb9u
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 120000
+          capsule-place-status:
+            function: actions/capsule-place-status/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              PLACEMENT_WORKFLOW_ID: a1b8998f-fbc5-424e-b365-062b3d1a2d0b
+              PLACEMENT_IMAGE_NODE_ID: node-1795008514939-97bisl1g3
+              PLACEMENT_TEXT_NODE_ID: node_1795009651737_0khw1xex0_5_3zk703
+              PLACEMENT_SCRIPT_NODE_ID: node_1795008530656_2iwunx017_2_64eb9u
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 60000

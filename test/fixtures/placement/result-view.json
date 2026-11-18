@@ -1,0 +1,127 @@
+{
+ "workflowId": "a1b8998f-fbc5-424e-b365-062b3d1a2d0b",
+ "batchId": "batch-a1b8998f-fbc5-424e-b365-062b3d1a2d0b-20261118-c74e4836",
+ "status": "running",
+ "progress": 100,
+ "batch_summary": {
+  "total_input_sets": 1,
+  "successful_sets": 1,
+  "failed_sets": 0,
+  "running_sets": 0
+ },
+ "outputs": [
+  {
+   "status": "completed",
+   "progress": 100,
+   "outputs": [
+    {
+     "node_id": "node-1795008514939-97bisl1g3",
+     "status": "completed",
+     "content": {
+      "id": "SUB_90f045ffa105-1795011653123",
+      "name": "as_2022_4652-15834829 (web_2160p).jpeg",
+      "presignedUrl": "https://firefly.azureedge.net/13dfc6d30d7701091dcdec63648ce8c2/subject/uploads/SUB_90f045ffa105-1795011653123.png?…",
+      "mimeType": "image/jpeg",
+      "metadata": {
+       "current": {
+        "schemaVersion": 1,
+        "name": "as_2022_4652-15834829 (web_2160p).jpeg",
+        "mimeType": "image/jpeg",
+        "url": "firefly.azureedge.net/13dfc6d30d7701091dcdec63648ce8c2/subject/uploads/SUB_90f045ffa105-1795011653123.png",
+        "storageType": "external",
+        "width": 1200,
+        "height": 800,
+        "sourceName": "as_2022_4652-15834829 (web_2160p).jpeg",
+        "assetId": "as_2022_4652-15834829 (web_2160p).jpeg"
+       },
+       "provenance": {
+        "schemaVersion": 1,
+        "assetId": "as_2022_4652-15834829 (web_2160p).jpeg",
+        "rootAssetIds": [
+         "as_2022_4652-15834829 (web_2160p).jpeg"
+        ],
+        "events": [
+         {
+          "eventId": "8b48d2e48f8176d55eb6fa1230bf524126117f28cb6888d0673388cb64468551",
+          "timestamp": "2026-11-18T14:20:59.969Z",
+          "assetId": "as_2022_4652-15834829 (web_2160p).jpeg",
+          "outputIndex": 0,
+          "actionId": "node-1795008514939-97bisl1g3",
+          "actionType": "input-images",
+          "executionId": "batch-a1b8998f-fbc5-424e-b365-062b3d1a2d0b-20261118-c74e4836_exec-0",
+          "parentAssetIds": [],
+          "changes": {
+           "name": {
+            "to": "as_2022_4652-15834829 (web_2160p).jpeg"
+           },
+           "mimeType": {
+            "to": "image/jpeg"
+           },
+           "url": {
+            "to": "firefly.azureedge.net/13dfc6d30d7701091dcdec63648ce8c2/subject/uploads/SUB_90f045ffa105-1795011653123.png"
+           },
+           "storageType": {
+            "to": "external"
+           },
+           "width": {
+            "to": 1200
+           },
+           "height": {
+            "to": 800
+           },
+           "sourceName": {
+            "to": "as_2022_4652-15834829 (web_2160p).jpeg"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "node_id": "node_1795009651737_0khw1xex0_5_3zk703",
+     "status": "completed",
+     "content": "{\n  \"schema\": \"posterbatch.placement-request\",\n  \"schemaVersion\": 1,\n  \"units\": \"pt\",\n  \"origin\": \"page-top-left\",\n  \"templateGeometryHash\": \"fnv1a32:391768d9\",\n  \"subType\": \"danis\",\n  \"placementMode\": \"auto\",\n  \"image\": {\n    \"id\": \"synthetic-car.png\",\n    \"pixelSize\": {\n      \"width\": 1200,\n      \"height\": 800\n    },\n    \"format\": \"png\"\n  },\n  \"subjectOverrides\": null,\n  \"products\": [\n    {\n      \"productId\": \"DANIS_Herbst_2026_A3\",\n      \"ok\": true,\n      \"warnings\": [],\n      \"skippedLayouts\": [\n        {\n          \"layoutId\": \"danis/1200x1200/footer\",\n          \"reason\": \"footer page removed — DANIS ADD ON is empty (as in Generate)\"\n        }\n      ],\n      \"layouts\": [\n        {\n          \"layoutId\": \"danis/1200x1200/up\",\n          \"layoutKey\": \"danis/1200x1200/up\",\n          \"pageNumber\": 1,\n          \"pageName\": \"1\",\n          \"size\": \"1200x1200\",\n          \"variant\": \"up\",\n          \"known\": true,\n          \"canvas\": {\n            \"width\": 1200,\n            \"height\": 1200\n          },\n          \"imageFrame\": {\n            \"rect\": {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 1200,\n              \"height\": 1200\n            }\n          },\n          \"textAvoidBounds\": [\n            {\n              \"role\": \"headline\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 60,\n                \"width\": 163.293,\n                \"height\": 139.999\n              }\n            }\n          ],\n          \"subjectFrame\": null,\n          \"textStatus\": {\n            \"headline\": {\n              \"fits\": true,\n              \"overset\": false,\n              \"brokenWord\": false,\n              \"empty\": false\n            },\n            \"footer\": null\n          }\n        },\n        {\n          \"layoutId\": \"danis/1080x1920/bottom\",\n          \"layoutKey\": \"danis/1080x1920/bottom\",\n          \"pageNumber\": 2,\n          \"pageName\": \"3\",\n          \"size\": \"1080x1920\",\n          \"variant\": \"bottom\",\n          \"known\": false,\n          \"canvas\": {\n            \"width\": 1080,\n            \"height\": 1920\n          },\n          \"imageFrame\": {\n            \"rect\": {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 1080,\n              \"height\": 1920\n            }\n          },\n          \"textAvoidBounds\": [\n            {\n              \"role\": \"headline\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 1450,\n                \"width\": 163.293,\n                \"height\": 139.999\n              }\n            }\n          ],\n          \"subjectFrame\": null,\n          \"textStatus\": {\n            \"headline\": {\n              \"fits\": true,\n              \"overset\": false,\n              \"brokenWord\": false,\n              \"empty\": false\n            },\n            \"footer\": null\n          }\n        }\n      ]\n    },\n    {\n      \"productId\": \"DANIS_Herbst_2026_AudiA6AvantDachboxmiteinemsehrlangenProduktnamenübermehrereZeilen\",\n      \"ok\": true,\n      \"warnings\": [],\n      \"skippedLayouts\": [],\n      \"layouts\": [\n        {\n          \"layoutId\": \"danis/1200x1200/up\",\n          \"layoutKey\": \"danis/1200x1200/up\",\n          \"pageNumber\": 1,\n          \"pageName\": \"1\",\n          \"size\": \"1200x1200\",\n          \"variant\": \"up\",\n          \"known\": true,\n          \"canvas\": {\n            \"width\": 1200,\n            \"height\": 1200\n          },\n          \"imageFrame\": {\n            \"rect\": {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 1200,\n              \"height\": 1200\n            }\n          },\n          \"textAvoidBounds\": [\n            {\n              \"role\": \"headline\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 60,\n                \"width\": 1080,\n                \"height\": 207.199\n              }\n            }\n          ],\n          \"subjectFrame\": null,\n          \"textStatus\": {\n            \"headline\": {\n              \"fits\": true,\n              \"overset\": false,\n              \"brokenWord\": false,\n              \"empty\": false\n            },\n            \"footer\": null\n          }\n        },\n        {\n          \"layoutId\": \"danis/1200x1200/footer\",\n          \"layoutKey\": \"danis/1200x1200/footer\",\n          \"pageNumber\": 2,\n          \"pageName\": \"2\",\n          \"size\": \"1200x1200\",\n          \"variant\": \"footer\",\n          \"known\": true,\n          \"canvas\": {\n            \"width\": 1200,\n            \"height\": 1200\n          },\n          \"imageFrame\": {\n            \"rect\": {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 1200,\n              \"height\": 1200\n            }\n          },\n          \"textAvoidBounds\": [\n            {\n              \"role\": \"headline\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 820,\n                \"width\": 1080,\n                \"height\": 207.199\n              }\n            },\n            {\n              \"role\": \"footer\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 1100,\n                \"width\": 317.3,\n                \"height\": 31.2\n              }\n            }\n          ],\n          \"subjectFrame\": null,\n          \"textStatus\": {\n            \"headline\": {\n              \"fits\": true,\n              \"overset\": false,\n              \"brokenWord\": false,\n              \"empty\": false\n            },\n            \"footer\": {\n              \"overset\": false,\n              \"empty\": false\n            }\n          }\n        },\n        {\n          \"layoutId\": \"danis/1080x1920/bottom\",\n          \"layoutKey\": \"danis/1080x1920/bottom\",\n          \"pageNumber\": 3,\n          \"pageName\": \"3\",\n          \"size\": \"1080x1920\",\n          \"variant\": \"bottom\",\n          \"known\": false,\n          \"canvas\": {\n            \"width\": 1080,\n            \"height\": 1920\n          },\n          \"imageFrame\": {\n            \"rect\": {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 1080,\n              \"height\": 1920\n            }\n          },\n          \"textAvoidBounds\": [\n            {\n              \"role\": \"headline\",\n              \"rect\": {\n                \"x\": 60,\n                \"y\": 1450,\n                \"width\": 926.953,\n                \"height\": 274.399\n              }\n            }\n          ],\n          \"subjectFrame\": null,\n          \"textStatus\": {\n            \"headline\": {\n              \"fits\": true,\n              \"overset\": false,\n              \"brokenWord\": false,\n              \"empty\": false\n            },\n            \"footer\": null\n          }\n        }\n      ]\n    }\n  ]\n}"
+    },
+    {
+     "node_id": "node_1795008523133_det9dhsse_1_cbxrn3",
+     "status": "completed",
+     "content": {
+      "focalPoint": {
+       "x": 0.49999999,
+       "y": 0.64375,
+       "normalized": true
+      },
+      "boundingBox": {
+       "x": 0.24947034,
+       "y": 0.41171876,
+       "width": 0.5010593,
+       "height": 0.46406248,
+       "normalized": true
+      }
+     }
+    },
+    {
+     "node_id": "node_1795008530656_2iwunx017_2_64eb9u",
+     "status": "completed",
+     "content": "{\"schema\":\"posterbatch.placement-plan\",\"schemaVersion\":1,\"plannerVersion\":1,\"units\":\"pt\",\"origin\":\"page-top-left\",\"boundsConvention\":\"[top, left, bottom, right]\",\"image\":{\"id\":\"synthetic-car.png\",\"pixelSize\":{\"width\":1200,\"height\":800},\"format\":\"png\"},\"templateGeometryHash\":\"fnv1a32:391768d9\",\"placementMode\":\"auto\",\"subject\":{\"boundingBox\":{\"x\":0.24947,\"y\":0.411719,\"width\":0.501059,\"height\":0.464062},\"focalPoint\":{\"x\":0.5,\"y\":0.64375},\"wholePhoto\":false,\"source\":\"capsule\",\"notes\":[]},\"plans\":[{\"productId\":\"DANIS_Herbst_2026_A3\",\"layoutId\":\"danis/1200x1200/up\",\"layoutKey\":\"danis/1200x1200/up\",\"pageNumber\":1,\"canvas\":{\"width\":1200,\"height\":1200},\"decision\":\"extend\",\"policy\":{\"id\":\"danis/1200x1200\",\"placementMode\":\"extend\",\"anchor\":{\"vertical\":\"top\",\"horizontal\":\"center\"},\"known\":true},\"frameBounds\":[0,0,1200,1200],\"frame\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":1200},\"avoidBounds\":[[60,60,199.999,223.293]],\"zoneBounds\":null,\"graphicBounds\":[0,-186.45043070077566,1197.4637717314727,1609.7452268964335],\"graphic\":{\"x\":-186.45,\"y\":0,\"width\":1796.196,\"height\":1197.464},\"subjectRect\":[493.0185866335102,261.64650000000006,1048.7160194707608,1161.6464999999998],\"focal\":{\"y\":770.8673030521355,\"x\":711.6473980978288},\"boxSource\":\"auto\",\"stats\":{\"frameFill\":0.75,\"fill\":0.92,\"zoom\":1.5,\"overText\":false},\"warnings\":[],\"notes\":[],\"hostDependent\":null,\"transform\":{\"scale\":1.497,\"scaleY\":1.497,\"x\":-186.45,\"y\":0,\"effectivePpi\":48.102,\"belowPrintPpi\":true},\"crop\":{\"x\":124.564,\"y\":0,\"width\":801.694,\"height\":800},\"extension\":{\"allowed\":true,\"required\":true,\"overlaps\":true,\"missingPt\":{\"top\":0,\"right\":0,\"bottom\":2.54,\"left\":0},\"sourcePixels\":{\"sourceWidth\":1200,\"sourceHeight\":800,\"ratio\":{\"x\":0.67,\"y\":0.67},\"missingLayout\":{\"top\":0,\"right\":0,\"bottom\":2.54,\"left\":0},\"expansionPixels\":{\"top\":0,\"right\":0,\"bottom\":2,\"left\":0},\"targetWidth\":1200,\"targetHeight\":802},\"status\":\"needs_review\",\"reasons\":[\"Firefly's 2688 px limit can't give the output enough resolution (0.67 px/pt < 1)\"],\"autoEligible\":false,\"overridable\":true,\"working\":{\"scale\":1,\"downscaled\":false,\"source\":{\"width\":1200,\"height\":800},\"size\":{\"width\":1200,\"height\":802},\"inset\":{\"top\":0,\"right\":0,\"bottom\":2,\"left\":0},\"originalTarget\":{\"width\":1200,\"height\":802},\"pxPerPt\":0.67,\"requiredPxPerPt\":1,\"resolutionOk\":false},\"target\":{\"width\":1200,\"height\":802},\"ratio\":{\"x\":0,\"y\":0,\"max\":0}},\"productWarnings\":[]},{\"productId\":\"DANIS_Herbst_2026_A3\",\"layoutId\":\"danis/1080x1920/bottom\",\"layoutKey\":\"danis/1080x1920/bottom\",\"pageNumber\":2,\"canvas\":{\"width\":1080,\"height\":1920},\"decision\":\"fill\",\"policy\":{\"id\":\"fallback/geometry\",\"placementMode\":\"fill\",\"anchor\":null,\"known\":false},\"frameBounds\":[0,0,1920,1080],\"frame\":{\"x\":0,\"y\":0,\"width\":1080,\"height\":1920},\"avoidBounds\":[[1450,60,1589.999,223.293]],\"zoneBounds\":null,\"graphicBounds\":null,\"graphic\":null,\"subjectRect\":null,\"focal\":null,\"boxSource\":\"auto\",\"stats\":{},\"warnings\":[],\"notes\":[\"Fill layout: InDesign's Content-Aware Fit decides the crop (original behaviour) — no preview of the crop\"],\"hostDependent\":{\"kind\":\"content-aware-fit\",\"exact\":false,\"reason\":\"placeImageFill: InDesign Content-Aware Fit (FitOptions.CONTENT_AWARE_FIT) chooses the crop — not reproducible outside InDesign\",\"frame\":{\"x\":0,\"y\":0,\"width\":1080,\"height\":1920}},\"transform\":null,\"crop\":null,\"extension\":{\"allowed\":false,\"required\":null,\"status\":\"host-dependent\",\"reasons\":[\"Fill layout: Content-Aware Fit covers the frame in InDesign (Image Extension not allowed)\"]},\"productWarnings\":[]},{\"productId\":\"DANIS_Herbst_2026_AudiA6AvantDachboxmiteinemsehrlangenProduktnamenübermehrereZeilen\",\"layoutId\":\"danis/1200x1200/up\",\"layoutKey\":\"danis/1200x1200/up\",\"pageNumber\":1,\"canvas\":{\"width\":1200,\"height\":1200},\"decision\":\"extend\",\"policy\":{\"id\":\"danis/1200x1200\",\"placementMode\":\"extend\",\"anchor\":{\"vertical\":\"top\",\"horizontal\":\"center\"},\"known\":true},\"frameBounds\":[0,0,1200,1200],\"frame\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":1200},\"avoidBounds\":[[60,60,267.199,1140]],\"zoneBounds\":null,\"graphicBounds\":[-45.36232260073166,-334.0208079288068,1200,1534.0226759722907],\"graphic\":{\"x\":-334.021,\"y\":-45.362,\"width\":1868.043,\"height\":1245.362},\"subjectRect\":[467.3770074981189,132,1045.3023376488595,1068],\"focal\":{\"y\":756.3396725734895,\"x\":600.000934021742},\"boxSource\":\"auto\",\"stats\":{\"frameFill\":0.78,\"fill\":0.78,\"zoom\":1.56,\"overText\":false},\"warnings\":[],\"notes\":[],\"hostDependent\":null,\"transform\":{\"scale\":1.557,\"scaleY\":1.557,\"x\":-334.021,\"y\":-45.362,\"effectivePpi\":46.252,\"belowPrintPpi\":true},\"crop\":{\"x\":214.569,\"y\":29.14,\"width\":770.86,\"height\":770.86},\"extension\":{\"allowed\":true,\"required\":false,\"overlaps\":true,\"missingPt\":{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0},\"sourcePixels\":null,\"status\":\"not_required\",\"reasons\":[],\"autoEligible\":null,\"overridable\":null,\"working\":null},\"productWarnings\":[]},{\"productId\":\"DANIS_Herbst_2026_AudiA6AvantDachboxmiteinemsehrlangenProduktnamenübermehrereZeilen\",\"layoutId\":\"danis/1200x1200/footer\",\"layoutKey\":\"danis/1200x1200/footer\",\"pageNumber\":2,\"canvas\":{\"width\":1200,\"height\":1200},\"decision\":\"extend\",\"policy\":{\"id\":\"danis/1200x1200\",\"placementMode\":\"extend\",\"anchor\":{\"vertical\":\"top\",\"horizontal\":\"center\"},\"known\":true},\"frameBounds\":[0,0,1200,1200],\"frame\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":1200},\"avoidBounds\":[[820,60,1027.199,1140],[1100,60,1131.2,377.3]],\"zoneBounds\":null,\"graphicBounds\":[-391.7019951742209,-334.0208079288068,853.6603274265108,1534.0226759722907],\"graphic\":{\"x\":-334.021,\"y\":-391.702,\"width\":1868.043,\"height\":1245.362},\"subjectRect\":[121.0373349246297,132,698.9626650753703,1068],\"focal\":{\"y\":410.0000000000002,\"x\":600.000934021742},\"boxSource\":\"auto\",\"stats\":{\"frameFill\":0.78,\"fill\":0.78,\"zoom\":1.56,\"overText\":false},\"warnings\":[],\"notes\":[],\"hostDependent\":null,\"transform\":{\"scale\":1.557,\"scaleY\":1.557,\"x\":-334.021,\"y\":-391.702,\"effectivePpi\":46.252,\"belowPrintPpi\":true},\"crop\":{\"x\":214.569,\"y\":251.623,\"width\":770.86,\"height\":548.377},\"extension\":{\"allowed\":true,\"required\":true,\"overlaps\":true,\"missingPt\":{\"top\":0,\"right\":0,\"bottom\":346.34,\"left\":0},\"sourcePixels\":{\"sourceWidth\":1200,\"sourceHeight\":800,\"ratio\":{\"x\":0.64,\"y\":0.64},\"missingLayout\":{\"top\":0,\"right\":0,\"bottom\":346.34,\"left\":0},\"expansionPixels\":{\"top\":0,\"right\":0,\"bottom\":223,\"left\":0},\"targetWidth\":1200,\"targetHeight\":1023},\"status\":\"needs_review\",\"reasons\":[\"Firefly's 2688 px limit can't give the output enough resolution (0.64 px/pt < 1)\"],\"autoEligible\":false,\"overridable\":true,\"working\":{\"scale\":1,\"downscaled\":false,\"source\":{\"width\":1200,\"height\":800},\"size\":{\"width\":1200,\"height\":1023},\"inset\":{\"top\":0,\"right\":0,\"bottom\":223,\"left\":0},\"originalTarget\":{\"width\":1200,\"height\":1023},\"pxPerPt\":0.64,\"requiredPxPerPt\":1,\"resolutionOk\":false},\"target\":{\"width\":1200,\"height\":1023},\"ratio\":{\"x\":0,\"y\":0.28,\"max\":0.28}},\"productWarnings\":[]},{\"productId\":\"DANIS_Herbst_2026_AudiA6AvantDachboxmiteinemsehrlangenProduktnamenübermehrereZeilen\",\"layoutId\":\"danis/1080x1920/bottom\",\"layoutKey\":\"danis/1080x1920/bottom\",\"pageNumber\":3,\"canvas\":{\"width\":1080,\"height\":1920},\"decision\":\"fill\",\"policy\":{\"id\":\"fallback/geometry\",\"placementMode\":\"fill\",\"anchor\":null,\"known\":false},\"frameBounds\":[0,0,1920,1080],\"frame\":{\"x\":0,\"y\":0,\"width\":1080,\"height\":1920},\"avoidBounds\":[[1450,60,1724.399,986.953]],\"zoneBounds\":null,\"graphicBounds\":null,\"graphic\":null,\"subjectRect\":null,\"focal\":null,\"boxSource\":\"auto\",\"stats\":{},\"warnings\":[],\"notes\":[\"Fill layout: InDesign's Content-Aware Fit decides the crop (original behaviour) — no preview of the crop\"],\"hostDependent\":{\"kind\":\"content-aware-fit\",\"exact\":false,\"reason\":\"placeImageFill: InDesign Content-Aware Fit (FitOptions.CONTENT_AWARE_FIT) chooses the crop — not reproducible outside InDesign\",\"frame\":{\"x\":0,\"y\":0,\"width\":1080,\"height\":1920}},\"transform\":null,\"crop\":null,\"extension\":{\"allowed\":false,\"required\":null,\"status\":\"host-dependent\",\"reasons\":[\"Fill layout: Content-Aware Fit covers the frame in InDesign (Image Extension not allowed)\"]},\"productWarnings\":[]}],\"errors\":[],\"engine\":{\"bundle\":\"placement-plan.execute-script\",\"sources\":{\"placement.js\":\"fnv1a32:3a5abe4d\",\"capsule.js\":\"fnv1a32:ec419d62\",\"layoutgeometry.js\":\"fnv1a32:0e7d90db\",\"productgeometry.js\":\"fnv1a32:c4e93c90\",\"imageextension.js\":\"fnv1a32:39696360\",\"placementplan.js\":\"fnv1a32:81a602b8\"}}}"
+    }
+   ],
+   "execution_id": "batch-a1b8998f-fbc5-424e-b365-062b3d1a2d0b-20261118-c74e4836_exec-0",
+   "asset_index": 0,
+   "variation_index": 0,
+   "input_asset": {
+    "name": "as_2022_4652-15834829 (web_2160p).jpeg",
+    "url": "https://firefly.azureedge.net/13dfc6d30d7701091dcdec63648ce8c2/subject/uploads/SUB_90f045ffa105-1795011653123.png?…",
+    "asset_id": "as_2022_4652-15834829 (web_2160p).jpeg",
+    "mime_type": "image/jpeg"
+   }
+  }
+ ],
+ "invocationSource": "api",
+ "tags": [
+  "ffcp"
+ ],
+ "jobName": "SubjectPlacement-Test"
+}

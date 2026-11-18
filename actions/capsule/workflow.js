@@ -139,6 +139,15 @@ function createWorkflowClient (deps) {
       const links = r.json.links || {}
       return { batchId: r.json.batchId, resultHref: links.result && links.result.href, status: r.json.status }
     },
+    // Any batch body (e.g. image + text inputs per run) — same checks as submit().
+    async submitBody (body) {
+      const r = await call('POST', `${API}/batch/execute`, body)
+      if (r.status !== 202 || !r.json || !BATCH_ID.test(String(r.json.batchId || ''))) {
+        throw new Error(`Workflow API rejected the batch (HTTP ${r.status}${r.json && r.json.message ? ': ' + String(r.json.message).slice(0, 200) : ''})`)
+      }
+      const links = r.json.links || {}
+      return { batchId: r.json.batchId, resultHref: links.result && links.result.href, status: r.json.status }
+    },
     async status (batchId) {
       const r = await call('GET', `${API}/batch/${encodeURIComponent(batchId)}/status`)
       if (!r.ok || !r.json) throw new Error(`Workflow API status failed (HTTP ${r.status})`)
