@@ -232,3 +232,61 @@ Setting: **Placement calculation**, either *Local (plugin)* (the default, the or
 4. **Open items:**
    - Requirement 2 (opaque `productId` / `image.id`) is still open and needed before real client data.
    - The new workflow still runs Detect Focal Point, which costs credits but is unused when a stored subject is sent. A workflow without that node would need a backend change, because the image node and storage path are part of the contract.
+
+### SubjectPlacement-StoredSubject-TEST workflow (2026-11-18)
+
+| | Workflow ID | Execute Script |
+|---|---|---|
+| **SubjectPlacement-StoredSubject-TEST** (new) | `0af4149c-70c1-4f9c-8c6a-bfd5ab718c16` | must be `execute-script-stored-subject.js` (sha256 `fd863851…`) |
+| SubjectPlacement-Test (unchanged) | `a1b8998f-fbc5-424e-b365-062b3d1a2d0b` | `execute-script-optimized.js` (sha256 `359332f8…`) |
+| Territory-Adobe-SubjectPlacement / Subject Detection (unchanged) | `2d69b6ea-70a5-4119-b930-3d5e15ceff4e` | (detection only) |
+
+Read-only check of the published definition (first publish, `2026-11-18T17:00:48Z`):
+- **What matches.**
+  - The ID differs from both existing workflows.
+  - Same nodes, node names and canvas nodes as SubjectPlacement-Test.
+  - The same three connections: Input images → Detect Focal Point.image; Detect Focal Point.dimensions → Execute Script.input-0; Input text → Execute Script.input-1.
+  - The same script parameters (runtime js).
+  - Its Input images node has no default image.
+  - Both existing workflows are unchanged: same publish dates, SubjectPlacement-Test's script is still `359332f8…`, and the detection workflow's definition is identical to the copy saved at the F.3 check.
+- **What doesn't.** ❌ The Execute Script code of the first publish is the **old** bundle (sha256 `359332f8…`, `placementplan.js` hash `fnv1a32:81a602b8`), not the stored-subject bundle. That workflow ignores `request.subject`, and its plans are never applied by Generate. The code must be replaced and the workflow republished, then checked again.
+
+**Re-check (after republishing):**
+1. Run `Territory_Dev_Tools/workflow-checks/verify-workflow.js` for the three IDs.
+2. Run `compare-stored-subject-workflow.js` on its output. It requires:
+   - `newScriptIsGBundle: true`;
+   - every source hash `= current`;
+   - same nodes, connections and parameters as SubjectPlacement-Test.
+
+**Canvas compatibility test (synthetic):**
+1. `node tools/workflow/placement-script/prepare-canvas-test-stored.js` writes `tools/test-output/execute-script/canvas-test-stored-subject/` (gitignored). It contains:
+   - the bundle to paste and the request for the Input Text node;
+   - the synthetic image;
+   - the expected plan;
+   - the plan the old script would return, for diagnosis.
+2. The synthetic Capsule data are a stored box (x 0.3, y 0.08, w 0.4, h 0.55) deliberately different from Detect Focal Point's box on this image, plus a per-layout adjustment on `danis/1200x1200/up`.
+3. Save the canvas Text Output as a file, then run `node tools/workflow/placement-script/compare-canvas-output-stored.js <file>`. It passes only if:
+   - `subjectInput` is `"request"` and the plan subject is the stored box;
+   - the adjustment is applied on that layout only;
+   - the source hashes are current;
+   - every value equals the local Placement Engine.
+   The old script's output fails four of these checks (checked locally).
+
+### Proposed Stage configuration (NOT deployed; needs approval)
+In territory-app `app.config.yaml`, set these inputs in **both** `capsule-place` and `capsule-place-status`:
+```yaml
+PLACEMENT_WORKFLOW_ID: 0af4149c-70c1-4f9c-8c6a-bfd5ab718c16
+PLACEMENT_IMAGE_NODE_ID: node_1795021107425_6dh28yamm_0_mkdttt
+PLACEMENT_TEXT_NODE_ID: node_1795021188608_lk58eaf70_5_b61mdi
+PLACEMENT_SCRIPT_NODE_ID: node_1795021142055_cbo76tjki_2_r2rjco
+```
+- Use the node IDs of the first publish. Check them again after republishing; editing the script in place should keep them.
+- Deploy scope: `aio app deploy -a capsule-place -a capsule-place-status --no-web-assets --no-publish` on the Stage workspace, from a commit on territory-app `dev/capsule-place`. No other action, no Production, no plugin change.
+- Rollback: the previous four values (SubjectPlacement-Test), redeployed with the same scope.
+
+### Later optimisation: redundant Detect Focal Point call
+When the request carries stored Capsule data, the workflow still runs Detect Focal Point and uploads the photo for it. That costs credits and time, and the result is ignored. A later optimisation should remove or bypass that node when stored data is present. For example:
+- a workflow without image input whose Execute Script reads only the request;
+- or a conditional branch.
+
+This needs a backend contract change (`capsule-place` currently requires an uploaded photo and the image node). The photo upload is only needed when the user explicitly chooses to re-detect.
