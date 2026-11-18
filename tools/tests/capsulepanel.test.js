@@ -12,6 +12,7 @@ const PLUGIN = REPO + "/plugin";
 const ROOT = REPO + "/tools/test-output/capsule-panel";
 let f = 0;
 const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
+const J = JSON.stringify;
 
 // ---------- synthetic files ----------
 fs.rmSync(ROOT, { recursive: true, force: true });
@@ -60,11 +61,18 @@ Module._load = function (r) { if (r === "uxp") return uxp; if (r === "indesign")
 const realRender = require(PLUGIN + "/js/render.js");
 const capsule = require(PLUGIN + "/js/capsule.js");
 const wdMod = require(PLUGIN + "/js/workflowdetect.js");
+const wpMod = require(PLUGIN + "/js/workflowplacement.js");
+wpMod.WORKFLOW_PLACEMENT.pollIntervalMs = 1;
+// the placement "cloud": the real optimised Execute Script bundle, Detect Focal Point fixed
+const PLACE_BUNDLE = fs.readFileSync(REPO + "/tools/workflow/placement-script/bundles/execute-script-optimized.js", "utf8");
+const placeCloud = require("vm").runInContext("(function ($inputs) {\n" + PLACE_BUNDLE + "\n})", require("vm").createContext({}));
+const PLACE_DET = { focalPoint: { x: 0.5, y: 0.6, normalized: true }, boundingBox: { x: 0.3, y: 0.35, width: 0.4, height: 0.4, normalized: true } };
+const { TEMPLATES: PM_T, product: pmProduct } = require(REPO + "/tools/tests/fixtures/placementmatrix.js");
 wdMod.WORKFLOW_DETECT.pollIntervalMs = 1;
 
 // ---------- fake team backend for "Detect with Adobe Workflow" ----------
 const BACKEND = "https://ns-stage.adobeio-static.net/api/v1/web/territory-app";
-const wfb = { config: null, puts: [], detectCalls: [], polls: 0, results: null, onDone: null, startError: null, n: 0 };
+const wfb = { config: null, puts: [], detectCalls: [], placeCalls: [], placeTamper: false, polls: 0, results: null, onDone: null, startError: null, n: 0 };
 const fakeFetch = async (url, init) => {
     const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
     if (url.startsWith(BACKEND + "/")) {
@@ -78,6 +86,19 @@ const fakeFetch = async (url, init) => {
             if (wfb.startError) return reply(409, { error: wfb.startError });
             wfb.detectCalls.push(body.storagePaths); wfb.polls = 0;
             return reply(200, { jobId: "CDJ_00000000000000aa", batchId: "batch-2d69b6ea-test-0000abcd", count: body.storagePaths.length, status: "pending" });
+        }
+        if (action === "capsule-place") {
+            wfb.placeCalls.push(body.runs);
+            return reply(200, { jobId: "CPJ_00000000000000" + String(wfb.placeCalls.length).padStart(2, "0"), batchId: "batch-a1b8998f-test-" + wfb.placeCalls.length, runs: body.runs.length, status: "pending" });
+        }
+        if (action === "capsule-place-status") {
+            const runs = wfb.placeCalls[Number(body.jobId.slice(-2)) - 1];
+            const results = runs.map((r, index) => {
+                const plan = JSON.parse(placeCloud([PLACE_DET, JSON.stringify(r.request)]));
+                if (wfb.placeTamper && index === 0) plan.plans[0].graphicBounds[0] += 2;
+                return { index, ok: true, plan };
+            });
+            return reply(200, { state: "done", status: "completed", total: results.length, offset: 0, nextOffset: null, results });
         }
         if (action === "capsule-detect-status") {
             wfb.polls++;
@@ -128,6 +149,13 @@ const render = {
     typeOfTemplate: () => "service", typeFolder: () => "Service", templateState: () => ({ open: false, modified: false }),
     outputFolderFor: () => OUT, detectTemplateLayouts: async () => ({ problems: [], detected: "" }),
     readPlacementGeometry: async (indd, tpl) => { calls.geometry = { indd, tpl }; return GEOMETRY; },
+    // Phase E.1 (stub): synthetic Service layout geometry + each matched product's measured text areas
+    measureProductGeometry: async (rows, tpls) => {
+        calls.measure = (calls.measure || 0) + 1;
+        const tg = PM_T.service;
+        return tpls.map((tp) => ({ templatePath: tp, templateGeometry: tg, measured: rows.length, reused: 0, productGeometry: { products: rows.filter((r) => r.status === "matched")
+            .map((r, i) => Object.assign(pmProduct(tg, "Service_" + r.headline.replace(/\W/g, ""), 0.3 + 0.2 * i, false), { imagePath: r.imagePath, contentHash: "fnv1a32:0000000" + i })) } }));
+    },
     previewPlacementForPage: realRender.previewPlacementForPage,
 };
 
@@ -164,6 +192,7 @@ const sandboxRequire = (r) => {
     if (r === "./js/capsule.js") return capsule;
     if (r === "./js/capsulepaste.js") return require(PLUGIN + "/js/capsulepaste.js");
     if (r === "./js/workflowdetect.js") return wdMod;
+    if (r === "./js/workflowplacement.js") return wpMod;
     if (r === "./js/subject.js") return { loadSubjectConfig: async () => (wfb.config ? { config: wfb.config, reason: "" } : { config: null, reason: "backend not configured (plugin/backend.config.json missing)" }) };
     if (r === "./js/capsuleeditor.js") return { showCapsuleEditor: async (opts) => { const a = editorAnswers.shift(); return typeof a === "function" ? a(opts) : a; } };
     return {};
@@ -412,7 +441,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push(null);
     await nodes["btn-capsule-workflow"].fire("click");
     const wd1 = dialogs[dialogs.length - 1];
-    ok(wd1.title === "Detect with Adobe Workflow" && wd1.buttons.join("|") === "Detect 1 photo|Re-detect All 3 photos" && /1 photo without data or changed · 2 photos already with Capsule data/.test(wd1.message) && /Adobe credits/.test(wd1.message),
+    ok(wd1.title === "Detect with Adobe Workflow" && wd1.buttons.join("|") === "Detect 1 photo|Re-detect All 3 photos|Check Placement (Shadow)…" && /1 photo without data or changed · 2 photos already with Capsule data/.test(wd1.message) && /Adobe credits/.test(wd1.message),
         "dialog: detect the photos without data/changed, or re-detect all; credits mentioned");
     ok(wfb.puts.length === 0 && fs.readFileSync(storeFile, "utf8") === raw7, "Cancel → nothing uploaded or stored");
     // detect the changed photo (A6): one upload, one batch, stored through capsule.js, no longer stale
@@ -476,6 +505,43 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(wfb.detectCalls.length === calls11 + 1 && wfb.detectCalls[calls11].length === 1 && readStore().items[P3.toLowerCase()].auto.boundingBox.x === 0.21 && /Adobe Workflow: ✓ 1 detected/.test(text("gen-message")),
         "⋯ → Detect with Adobe Workflow… on one product → only its photo; result in the product area");
     ok(!nodes["btn-capsule-workflow"].disabled && wfb.detectCalls.every((c) => c.every((sp) => /^subject\/uploads\/SUB_\d{12}-\d{13}\.(png|jpg)$/.test(sp))), "button enabled again; only subject-upload-url paths sent to capsule-detect");
+
+    // ---------- Adobe Workflow placement, SHADOW mode ----------
+    const capsuleBefore = fs.readFileSync(storeFile, "utf8");
+    const genBefore = calls.generate.length;
+    const placeFile = OUT + "/placement_plans.json";
+    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, null); // choose it, then Cancel at the confirmation
+    await nodes["btn-capsule-workflow"].fire("click");
+    const conf = dialogs[dialogs.length - 1];
+    ok(conf.title === "Check Placement with Adobe Workflow (Shadow)" && /3 photos · 3 workflow runs \(photo × Template Set\)/.test(conf.message) && /Nothing in InDesign changes/.test(conf.message) && /Adobe credits/.test(conf.message),
+        "Check Placement (Shadow): confirmation lists photos / runs / layouts, says InDesign is not changed and credits are used");
+    ok(wfb.placeCalls.length === 0 && !fs.existsSync(placeFile), "Cancel → nothing sent or stored");
+    const putsBefore = wfb.puts.length;
+    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, { pick: /^Send 3 Runs$/ });
+    await nodes["btn-capsule-workflow"].fire("click");
+    const sent = wfb.placeCalls[0];
+    ok(wfb.puts.length - putsBefore === 3 && wfb.placeCalls.length === 1 && sent.length === 3 && sent.every((r) => r.request.schema === "posterbatch.placement-request" && r.request.products.length === 1),
+        "each photo uploaded once, ONE placement job with 3 runs, each with its product's request — no JSON prepared by hand");
+    ok(J(sent.map((r) => [r.request.image.id, r.request.image.pixelSize, r.request.image.format])) === J([["car_01.jpg", { width: 6000, height: 4000 }, "jpeg"], ["car_02.png", { width: 1920, height: 1280 }, "png"], ["hero.jpg", { width: 1080, height: 1350 }, "jpeg"]]),
+        "pixel size + format read from each photo (as Image Extension reads them)");
+    const pstore = JSON.parse(fs.readFileSync(placeFile, "utf8"));
+    const items = Object.values(pstore.items);
+    ok(pstore.schema === "posterbatch.placement-plan-store" && items.length === 3 && items.every((i) => i.shadow.status === "match" && i.plan && i.requestHash && /^batch-a1b8998f-test-1$/.test(i.batchId)),
+        "placement_plans.json: 3 photo × Template Set entries, each with plan, request hash, batch and shadow result 'match'");
+    ok(/^Adobe Workflow placement \(shadow\): ✓ 3 identical — InDesign placement unchanged\./.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg · service: \d+ layout plans identical to the plugin/.test(text("capsule-message")),
+        "message: per photo 'identical to the plugin': " + text("capsule-message").split("\n")[0]);
+    ok(calls.generate.length === genBefore && fs.readFileSync(storeFile, "utf8") === capsuleBefore, "shadow mode: nothing generated, Capsule data unchanged — InDesign placement not touched");
+    wfb.placeTamper = true;
+    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, { pick: /^Send 3 Runs$/ });
+    await nodes["btn-capsule-workflow"].fire("click");
+    wfb.placeTamper = false;
+    ok(/✓ 2 identical · ⚠ 1 differ/.test(text("capsule-message")) && /⚠ A6 Avant — A6\/car_01\.jpg · service: differs from the plugin — plan\.plans\.0\.graphicBounds\.0/.test(text("capsule-message")),
+        "a workflow plan that differs is shown with the differing value's path");
+    ok(Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).filter((i) => i.shadow.status === "differs").length === 1, "… and stored as 'differs'");
+    answers.push({ pick: /Check Placement with Adobe Workflow \(Shadow\)…/ }, { pick: /^Send 1 Run$/ });
+    await P.productActions(rowOf("A3"));
+    const last = wfb.placeCalls[wfb.placeCalls.length - 1];
+    ok(last.length === 1 && last[0].request.image.id === "hero.jpg" && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Adobe Workflow (Shadow)… → only that product's photo; result in the product area");
 
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);

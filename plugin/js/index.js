@@ -31,11 +31,12 @@ try { datamerge = require("./js/datamerge.js"); } catch (e) { loadErrors.push("d
 try { subjectMod = require("./js/subject.js"); } catch (e) { loadErrors.push("subject.js: " + e); }
 try { pickerMod = require("./js/subjectpicker.js"); } catch (e) { loadErrors.push("subjectpicker.js: " + e); }
 // Capsule subject source: imported Adobe Capsule JSON + its editor window.
-let capsuleMod = null, capsuleEditor = null, capsulePaste = null, workflowMod = null;
+let capsuleMod = null, capsuleEditor = null, capsulePaste = null, workflowMod = null, placementMod = null;
 try { capsuleMod = require("./js/capsule.js"); } catch (e) { loadErrors.push("capsule.js: " + e); }
 try { capsuleEditor = require("./js/capsuleeditor.js"); } catch (e) { loadErrors.push("capsuleeditor.js: " + e); }
 try { capsulePaste = require("./js/capsulepaste.js"); } catch (e) { loadErrors.push("capsulepaste.js: " + e); }
 try { workflowMod = require("./js/workflowdetect.js"); } catch (e) { loadErrors.push("workflowdetect.js: " + e); }
+try { placementMod = require("./js/workflowplacement.js"); } catch (e) { loadErrors.push("workflowplacement.js: " + e); }
 // Optional Auto Text Color palette reader — if it can't load, the palette row just stays empty.
 let colorpalette = null;
 try { colorpalette = require("./js/colorpalette.js"); } catch (e) { loadErrors.push("colorpalette.js: " + e); }
@@ -912,8 +913,11 @@ async function detectWithWorkflow(rec) {
     const buttons = [];
     if (pending.length) buttons.push({ label: `Detect ${n(pending.length)}`, value: "pending" });
     if (withData.length) buttons.push({ label: rec ? "Re-detect This Photo" : `Re-detect All ${n(unique.length)}`, value: "all", danger: !pending.length });
+    // Shadow mode: the workflow's placement plans, checked against the plugin's own (nothing in InDesign changes)
+    if (placementMod && templatePaths.length) buttons.push({ label: "Check Placement (Shadow)…", value: "placement" });
     if (unique.length > workflowMod.WORKFLOW_DETECT.maxPhotos) { say(`At most ${workflowMod.WORKFLOW_DETECT.maxPhotos} photos per detection — detect per product (⋯) or in smaller sets.`); return; }
     const scope = await showDialog("Detect with Adobe Workflow", lines.join("\n\n"), buttons);
+    if (scope === "placement") { await checkPlacementWithWorkflow(rec, sc); return; }
     if (scope !== "pending" && scope !== "all") return;
     const targets = scope === "all" ? unique : pending;
     let keep = true;
@@ -977,6 +981,89 @@ async function detectWithWorkflow(rec) {
     say([head].concat(done.slice(0, 12), failed.slice(0, 12), notes.slice(0, 6)).join("\n"));
     await refreshCapsuleSummary();
     renderTable();
+}
+
+// ---------- Adobe Workflow placement — SHADOW MODE (workflowplacement.js) ----------
+// The published placement workflow computes the placement plans for each photo
+// (its products, every layout); the plugin checks every value against its own
+// calculation and stores the result in <output>/placement_plans.json.
+// InDesign placement is NOT changed — Generate keeps using placement.js.
+//   rec: one product (⋯ menu) → its photo; null → every matched photo
+//   sc: loadSubjectConfig() result (asked again when null)
+async function checkPlacementWithWorkflow(rec, sc) {
+    const say = (t) => workflowSay(rec, t);
+    if (!placementMod || !workflowMod || !capsuleMod || !render || !render.measureProductGeometry) { say("workflowplacement.js / render.js failed to load — see the banner above."); return; }
+    if (!outputEntry) { say("Select the output folder (step 1) first."); return; }
+    if (!templatePaths.length) { say("Prepare the template in step 2 first — the placement needs its layouts."); return; }
+    if (busy) return;
+    if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig({ forObjects: true }) : { config: null, reason: "subject.js failed to load" };
+    if (!sc.config) { say("Adobe Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
+    const photos = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
+    if (!photos || !photos.length) return;
+    const rows = manifestRows.filter((r) => r.status === "matched" && r.imagePath);
+    await loadCapsule();
+    setBusy(true);
+    let runs, skipped, templates;
+    try {
+        say("Adobe Workflow placement: measuring the layouts with each product's copy…");
+        const cache = await loadProductGeometries();
+        templates = await render.measureProductGeometry(rows, templatePaths, { cache, placementMode: placementMode() });
+        for (const t of templates) cache[String(t.templatePath).toLowerCase()] = t.productGeometry;
+        try { await saveProductGeometries(cache); } catch (e) {}
+        const info = await placementMod.photoInfo(photos, (p) => capsuleMod.photoFingerprint(p));
+        const overridesFor = (p) => {
+            const e = capsuleStore && capsuleStore.items[capsuleMod.storeKey(p)];
+            return e && (e.manual || Object.keys(e.layouts || {}).length) ? { all: e.manual || null, layouts: e.layouts || {} } : null;
+        };
+        ({ runs, skipped } = placementMod.assembleRuns(templates, info, { placementMode: placementMode(), overridesFor }));
+        const wanted = new Set(photos.map((p) => String(p).toLowerCase()));
+        runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
+    } catch (e) {
+        setBusy(false);
+        say("Adobe Workflow placement: the geometry could not be measured — " + errorText(e));
+        return;
+    }
+    setBusy(false);
+    if (!runs.length) { say("Adobe Workflow placement: nothing to send" + (skipped.length ? " — " + skipped.map((s) => `${photoLabel(s.imagePath)}: ${s.reason}`).slice(0, 5).join("; ") : "")); return; }
+    const nPhotos = new Set(runs.map((r) => String(r.imagePath).toLowerCase())).size;
+    const go = await showDialog("Check Placement with Adobe Workflow (Shadow)",
+        `${nPhotos} photo${nPhotos === 1 ? "" : "s"} · ${runs.length} workflow run${runs.length === 1 ? "" : "s"} (photo × Template Set) · ` +
+        `${runs.reduce((a, r) => a + r.request.products.reduce((b, p) => b + p.layouts.length, 0), 0)} product layouts\n\n` +
+        "The published placement workflow computes the placement of every layout; the plugin compares each value with its own calculation. " +
+        "Nothing in InDesign changes — Generate keeps placing as before. Uses Adobe credits; the uploaded copies are deleted afterwards.",
+        [{ label: `Send ${runs.length} Run${runs.length === 1 ? "" : "s"}`, value: "go" }]);
+    if (go !== "go") return;
+    setBusy(true);
+    let results;
+    try {
+        const deps = Object.assign(workflowMod.createDeps(sc.config, fetch, require("uxp").storage), {
+            fingerprint: (p) => capsuleMod.photoFingerprint(p),
+            onProgress: (pr) => say(pr.phase === "upload" ? `Adobe Workflow placement: uploading photo ${Math.min(pr.done + 1, pr.total)} of ${pr.total}…`
+                : `Adobe Workflow placement: ${pr.done} of ${pr.total} runs done${pr.status ? " (" + pr.status + ")" : ""}…`),
+        });
+        results = await placementMod.runPlacement(runs, deps);
+    } catch (e) {
+        setBusy(false);
+        say("Adobe Workflow placement failed: " + errorText(e));
+        return;
+    }
+    setBusy(false);
+    const store = await placementMod.loadStore(outputEntry.nativePath);
+    const now = new Date().toISOString();
+    const lines = [];
+    const n = { match: 0, differs: 0, failed: 0 };
+    for (const res of results) {
+        const item = placementMod.recordResult(store, res.run, res, { now, batchId: res.batchId });
+        const who = rows.filter((x) => String(x.imagePath).toLowerCase() === String(res.run.imagePath).toLowerCase()).map((x) => x.headline).slice(0, 2).join(", ");
+        const where = `${who ? who + " — " : ""}${photoLabel(res.run.imagePath)} · ${res.run.subType}`;
+        if (!res.ok) { n.failed++; lines.push(`✗ ${where}: ${res.error}`); continue; }
+        const sh = item.shadow;
+        if (sh.status === "match") { n.match++; lines.push(`✓ ${where}: ${sh.plans} layout plan${sh.plans === 1 ? "" : "s"} identical to the plugin` + (sh.hostDependent ? ` (${sh.hostDependent} Fill — InDesign Content-Aware Fit)` : "")); }
+        else { n[sh.status === "failed" ? "failed" : "differs"]++; lines.push(`⚠ ${where}: ${sh.status === "failed" ? "plan not usable" : "differs from the plugin"} — ${sh.differences.slice(0, 3).join(", ")}`); }
+    }
+    try { await placementMod.saveStore(outputEntry.nativePath, store); } catch (e) { lines.push("Couldn't save placement_plans.json: " + errorText(e)); }
+    say([`Adobe Workflow placement (shadow): ✓ ${n.match} identical` + (n.differs ? ` · ⚠ ${n.differs} differ` : "") + (n.failed ? ` · ✗ ${n.failed} failed` : "") +
+        " — InDesign placement unchanged."].concat(lines.slice(0, 15), skipped.slice(0, 5).map((s) => `– ${photoLabel(s.imagePath)}: ${s.reason}`)).join("\n"));
 }
 
 // ---------- Step 3 → Paste Capsule JSON (the box under the button) ----------
@@ -2476,6 +2563,7 @@ async function productActions(rec) {
         subjectGroup.push({ header: "Subject (Capsule)" }, { status: [text] },
             { label: cst === "missing" || cst === "stale" ? "Detect with Adobe Workflow…" : "Re-detect with Adobe Workflow…", value: "capsule_workflow" },
             { label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" },
+            ...(placementMod && templatePaths.length ? [{ label: "Check Placement with Adobe Workflow (Shadow)…", value: "capsule_place" }] : []),
             { label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" });
         if (cst === "auto" || cst === "manual") subjectGroup.push({ label: "Edit Subject Placement…", value: "capsule_edit" });
         if (cst === "stale") subjectGroup.push({ label: "Keep Capsule Data for Changed Photo…", value: "capsule_keep" });
@@ -2508,6 +2596,7 @@ async function productActions(rec) {
     const choice = answer.value;
     if (choice === "choose_subject") await chooseSubjectRow(rec);
     if (choice === "capsule_workflow") await detectWithWorkflow(rec);
+    if (choice === "capsule_place") await checkPlacementWithWorkflow(rec, null);
     if (choice === "capsule_paste") await pasteForRow(rec);
     if (choice === "capsule_import") await importCapsuleForRow(rec);
     if (choice === "capsule_edit") await editSubjectRow(rec);

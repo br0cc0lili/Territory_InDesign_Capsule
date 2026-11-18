@@ -118,3 +118,52 @@ Applying a plan in Photoshop (later phase): canvas = `canvas` (pt = px at 72 dpi
 2. **If that works:** publish the copy as a **separate** workflow. Read its definition (read-only) and confirm it's not using the subject-detection workflow ID.
 3. **One API run** with the Stage credential: an image (presigned, `external`) + the request as the Input Text node's `content`. Read the result view (`format=preview`), take the Execute Script text, and compare it with `planPlacements` locally (must be identical). It costs one detection and one script run.
 4. **Then:** extend `capsule-detect` to send the request, store the plans, and compare them with the plugin's preview before using them.
+
+## Shadow mode in the plugin (Phase F.5)
+
+Step 3 → **Detect with Adobe Workflow** → **Check Placement (Shadow)…**, or a product's **⋯ → Check Placement with Adobe Workflow (Shadow)…**:
+
+1. **Geometry:** `render.js measureProductGeometry` measures every matched product's layouts with its copy (Phase E.1, cached in `product_geometry.json`).
+2. **Photo:** pixel size and format are read as Image Extension reads them (`readImagePixelSize`).
+3. **Requests:** `workflowplacement.js assembleRuns` makes **one run per (photo, Template Set)**, with every product using the photo and all their layouts.
+   - Each request also carries the designer's Capsule edits and `fingerprints` (photo, template `geometryHash`, each product's `contentHash`). The workflow script ignores those.
+   - `requestHash` detects when a stored plan is stale.
+4. **Confirmation:** it lists photos, runs and layouts, and states that InDesign doesn't change and Adobe credits are used.
+5. **Sending:**
+   - Each photo is uploaded once (`subject-upload-url`).
+   - `capsule-place` runs one job, grouped so a photo never spans two jobs, with at most 50 runs or 600 KB per job.
+   - `capsule-place-status` is polled; results come in pages.
+6. **Shadow comparison:** every returned plan is compared, value by value, with `placementplan.js planPlacements` for the same detection and request. That's the code of the panel's Preview Placement, so **match / differs (with paths) / failed** is shown per photo.
+7. **Stored** in `<output folder>/placement_plans.json`, per photo × Template Set: the request and its hash, the plan, the batch and the shadow result.
+
+**Nothing changes InDesign placement:** Generate still uses `placement.js`. Fill layouts stay host-dependent (Content-Aware Fit). Extension status, pixels and eligibility are only compared; Image Extension and Photoshop are not started.
+
+## Backend contract (territory-app `dev/capsule-place`, not deployed)
+
+| Action | Request | Response |
+|---|---|---|
+| `capsule-place` | `{ runs: [{ storagePath, request }] }` (1–50; a `storagePath` may repeat, one run per Template Set; requests are `posterbatch.placement-request` v1, ≤ 64 KB each) | `{ jobId: "CPJ_…", batchId, runs, status }` |
+| `capsule-place-status` | `{ jobId, offset? }` (only `CPJ_` ids this backend created) | running: `{ state: "running", status, progress }`; done: `{ state: "done", status, progress, total, offset, nextOffset, results: [{ index, ok: true, plan } \| { index, ok: false, error }] }` (10 runs per page) |
+
+- **Same patterns as `capsule-detect`:**
+  - checks: plugin key, upload format and age (< 60 min), existence and size;
+  - single-use claims (`capsule-place/claims/`, separate from detection);
+  - internal read links (20 min);
+  - Adobe's `links.result.href` checked (host, batch, `format=preview`);
+  - our own job IDs; uploads and claims deleted at the end; batches cancelled after 30 minutes.
+- **Per run:**
+  - the batch body sends the image node `{ presignedUrl, storageType: "external" }` and the text node the request JSON text, exactly as in the live test;
+  - the plan is the Execute Script node's text output.
+- **Validated before it's returned** (`planProblems`):
+  - v1 schema, pt / page-top-left, no errors;
+  - the image ID and `templateGeometryHash` equal the request's;
+  - **every requested product × layout exactly once**;
+  - extend / zone plans have finite bounds, and Fill plans are host-dependent;
+  - known extension status, source hashes present.
+- **Settings** (action inputs, not secrets): `PLACEMENT_WORKFLOW_ID` (`a1b8998f-…`), `PLACEMENT_IMAGE_NODE_ID`, `PLACEMENT_TEXT_NODE_ID`, `PLACEMENT_SCRIPT_NODE_ID`.
+- **`capsule-detect` is unchanged.** `workflow.js` only gained `submitBody()`.
+
+**Tests:**
+- backend `test/capsule-place.test.js` (on the real result view and request of the live run);
+- plugin `workflowplacement.test.js` (the "cloud" = the optimised bundle) and `capsulepanel.test.js` (the panel flow);
+- `tools/tests/integration/placement-shadow-e2e.js`: plugin → **real backend actions** → simulated Workflow API running the bundle → shadow comparison, on real measured InDesign geometry.
