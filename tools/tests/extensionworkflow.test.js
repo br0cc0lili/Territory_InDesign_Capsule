@@ -32,9 +32,10 @@ const uxp = {
 const quiet = { info() {}, debug() {}, warn() {}, error() {} };
 const aio = { Core: { Logger: () => quiet, AuthClient: {} }, Files: { init: async () => { throw new Error("use the fake Files"); } } };
 const load = Module._load;
-Module._load = function (r) { if (r === "uxp") return uxp; if (r === "@adobe/aio-sdk") return aio; return load.apply(this, arguments); };
+Module._load = function (r) { if (r === "uxp") return uxp; if (r === "@adobe/aio-sdk") return aio; if (r === "indesign") return { app: {} }; return load.apply(this, arguments); };
 
 const ext = require(REPO + "/plugin/js/imageextension.js");
+const render = require(REPO + "/plugin/js/render.js");
 const Jimp = require(path.join(APP, "node_modules/jimp"));
 const getUploadUrl = require(path.join(APP, "actions/get-upload-url/index.js"));
 const expandImage = require(path.join(APP, "actions/expand-image/index.js"));
@@ -78,6 +79,9 @@ async function simulatedWorkflowOutput() {
     return base.getBufferAsync(Jimp.MIME_PNG);
 }
 const ACTIONS = { "get-upload-url": getUploadUrl, "expand-image": expandImage, "expand-status": expandStatus };
+// how an OLDER Stage deployment (direct Firefly expand-status) answers the probe: its jobId check fails
+const OLD_FIREFLY_STATUS = { main: async () => ({ error: { statusCode: 400, body: { error: "jobId must be a Firefly job id (urn:ff:jobs:…)" } } }) };
+let envOverride = {};
 const hosts = [];
 const calls = [];
 global.fetch = async (url, opts) => {
@@ -86,7 +90,7 @@ global.fetch = async (url, opts) => {
     if (u.hostname === "stage.example") {
         const action = u.pathname.split("/").pop();
         calls.push(action);
-        const params = Object.assign({}, JSON.parse(opts.body), ENV, { __ow_headers: { "x-plugin-key": opts.headers["x-plugin-key"] } });
+        const params = Object.assign({}, JSON.parse(opts.body), ENV, envOverride, { __ow_headers: { "x-plugin-key": opts.headers["x-plugin-key"] } });
         const r = await ACTIONS[action].main(params, { files, workflow, download: simulatedWorkflowOutput });
         const status = r.statusCode || (r.error && r.error.statusCode) || 500;
         const body = r.body || (r.error && r.error.body);
@@ -171,9 +175,48 @@ global.fetch = async (url, opts) => {
     }
     ok(diff / cnt < 12, `source region = the source at working size (mean abs diff ${(diff / cnt).toFixed(2)} / 765 over ${cnt} samples)`);
 
+    // ---- preflight (point 1): only a Creative Workflow backend is ever used for a new generation ----
+    const C = { width: 2048, height: 2048 };
+    const stops = async (fn) => { try { await fn(); return ""; } catch (e) { return e.message; } };
+    const before = { batches: batches.length, calls: calls.length };
+    const pre = await render.checkExtensionBackend(ext, cfg, C);
+    ok(pre.maxJobMinutes === 15, "preflight against the Creative Workflow backend: confirmed (engine creative-workflow, canvas 2048×2048, run limit 15 min)");
+    ACTIONS["expand-status"] = OLD_FIREFLY_STATUS;
+    let msg = await stops(() => render.checkExtensionBackend(ext, cfg, C));
+    ok(/stopped — nothing was generated/.test(msg) && /did not confirm Creative Workflow/.test(msg), "preflight against an OLDER direct-Firefly deployment: Extend stops before anything is sent — \"" + msg.slice(0, 90) + "…\"");
+    ACTIONS["expand-status"] = { main: async () => ({ statusCode: 200, body: { status: "running" } }) };
+    msg = await stops(() => render.checkExtensionBackend(ext, cfg, C));
+    ok(/does not generate through the Creative Workflow/.test(msg), "preflight against a backend without the engine marker: stopped");
+    ACTIONS["expand-status"] = expandStatus;
+    envOverride = { EXTENSION_WORKFLOW_ID: "" };
+    msg = await stops(() => render.checkExtensionBackend(ext, cfg, C));
+    ok(/disabled on the Stage backend/.test(msg), "preflight against a disabled backend (rollback state, EXTENSION_WORKFLOW_ID empty): stopped — \"" + msg.slice(0, 70) + "…\"");
+    envOverride = {};
+    msg = await stops(() => render.checkExtensionBackend(ext, cfg, { width: 2688, height: 2688 }));
+    ok(/canvas is 2048×2048, the plugin expects 2688×2688/.test(msg), "preflight with a canvas mismatch (plugin 2688², backend 2048²): stopped, so the quality gate never uses the wrong canvas");
+    ok(batches.length === before.batches && calls.slice(before.calls).every((a) => a === "expand-status"), "failed preflights: no upload, no expand-image, no workflow run");
+
+    // ---- wait time (point 3): the planner reads CONFIG.firefly at poll time, so render.js can raise it for one Extend ----
+    {
+        const job2 = await ext.requestFireflyExpansion(cfg, M, "");
+        const saved = Object.assign({}, ext.CONFIG.firefly);
+        workflow.status = async () => ({ status: "running", assets: { total: 1, processing: 1 } });
+        ext.CONFIG.firefly.timeoutMs = 400; ext.CONFIG.firefly.pollIntervalMs = 50;
+        const t0 = Date.now();
+        msg = await stops(() => ext.pollFireflyJob(cfg, job2));
+        const waited = Date.now() - t0;
+        Object.assign(ext.CONFIG.firefly, saved);
+        workflow.status = async () => ({ status: "completed", assets: { total: 1, completed: 1 } });
+        ok(/timed out/.test(msg) && waited >= 400 && waited < 3000 && ext.CONFIG.firefly.timeoutMs === 180000,
+            `pollFireflyJob honours a runtime CONFIG.firefly.timeoutMs (waited ${waited} ms for a 400 ms limit; restored to ${ext.CONFIG.firefly.timeoutMs} ms) — imageextension.js unchanged`);
+        const src = fs.readFileSync(REPO + "/plugin/js/render.js", "utf8");
+        ok(/ext\.CONFIG\.firefly\.timeoutMs = Math\.max\(savedTimeoutMs, \(backendCheck\.maxJobMinutes \+ 2\) \* 60000\)/.test(src) && /finally \{\s*ext\.CONFIG\.firefly\.timeoutMs = savedTimeoutMs;/.test(src),
+            "render.js: wait = backend run limit + 2 min for this Extend only, restored afterwards (backend 15 min → plugin 17 min)");
+    }
+
     // a second status call returns the same result; no second batch
     const again = await ext.pollFireflyJob(cfg, job);
-    ok(again.status === "succeeded" && batches.length === 1, "repeated status call: same result, no new workflow run");
+    ok(again.status === "succeeded" && batches.length === 2, "repeated status call of the first job: same result, no new workflow run (2 batches = the first job + the wait-time job)");
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);
 })().catch((e) => { console.log("FAIL " + (e && e.stack || e)); process.exit(1); });

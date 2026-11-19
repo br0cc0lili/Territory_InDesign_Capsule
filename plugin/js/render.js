@@ -352,6 +352,34 @@ async function loadExtensionCanvas() {
     return Object.assign({}, xc.DEFAULT_CANVAS);
 }
 
+// Preflight before any NEW generation (Extend / Re-extend / Extend All): the
+// Stage backend must confirm it generates through the Creative Workflow
+// (expand-status { probe: true } → engine "creative-workflow"), be configured,
+// and use the same canvas as the plugin. A backend that would generate any
+// other way — e.g. an older direct-Firefly deployment, which answers the probe
+// with an error — is never used: the Extend stops before anything is sent.
+// Returns { maxJobMinutes } (how long the backend lets one run take).
+const EXTENSION_ENGINE = "creative-workflow";
+async function checkExtensionBackend(ext, cfg, canvas) {
+    let p = null;
+    try {
+        p = await ext.callBackend(cfg, "expand-status", { probe: true });
+    } catch (e) {
+        throw new Error("Image Extension stopped — nothing was generated: the Stage backend did not confirm Creative Workflow generation (" +
+            String((e && e.message) || e).slice(0, 160) + "). Deploy the Creative Workflow version of expand-image / expand-status.");
+    }
+    if (!p || p.engine !== EXTENSION_ENGINE) {
+        throw new Error("Image Extension stopped — nothing was generated: the Stage backend does not generate through the Creative Workflow.");
+    }
+    if (!p.configured) throw new Error("Image Extension is disabled on the Stage backend — nothing was generated (" + String(p.reason || "not configured").slice(0, 160) + ").");
+    if (!p.canvas || p.canvas.width !== canvas.width || p.canvas.height !== canvas.height) {
+        throw new Error(`Image Extension stopped — nothing was generated: the backend's workflow canvas is ${p.canvas ? p.canvas.width + "×" + p.canvas.height : "unknown"}, ` +
+            `the plugin expects ${canvas.width}×${canvas.height} (plugin/workflow.config.json imageExtension.canvas).`);
+    }
+    const minutes = Number(p.maxJobMinutes);
+    return { maxJobMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.min(30, minutes) : 15 };
+}
+
 // Capsule JSON (capsule.js) — the alternative subject source: imported
 // Adobe Capsule detections instead of the backend API. Loaded the same way;
 // if it can't load, Capsule mode has no data (it never falls back to the API).
@@ -2777,29 +2805,49 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
         const pages = g.pages.map((x) => x.ref);
         return { plan: g.master, pages, usedFor: usedForPages(pages), blocked: g.blocked || "", canvasQuality: g.quality || null };
     });
+    // Before anything is generated: the backend must generate through the
+    // Creative Workflow (throws otherwise — nothing sent). Its run time limit
+    // sets how long the plugin waits for each run: the bundled planner's
+    // CONFIG.firefly.timeoutMs (180 s by default) is raised for this Extend
+    // only — at runtime, the file itself is unchanged — to the backend's limit
+    // + 2 minutes, so the plugin always sees the backend's final answer (done,
+    // failed or cancelled) instead of abandoning a run that is still going.
+    const needsGeneration = mode !== "use_existing" && units.some((u) => !u.blocked);
+    const backendCheck = needsGeneration ? await checkExtensionBackend(ext, cfg, canvas) : null;
+    const savedTimeoutMs = ext.CONFIG.firefly.timeoutMs;
+    if (backendCheck) ext.CONFIG.firefly.timeoutMs = Math.max(savedTimeoutMs, (backendCheck.maxJobMinutes + 2) * 60000);
     let newGenerations = 0;
     let done = 0;
-    for (const u of units) {
-        const label = u.pages.length > 1 ? `${u.pages.length} pages` : u.pages[0].record.layout;
-        if (onProgress) onProgress(done, units.length, `${headline} — ${label}`);
-        let meta = null, cacheHit = false, error = "";
-        try {
-            if (u.blocked) throw new Error(u.blocked);
-            if (cfg && cfg.maxPlansPerRun !== null && cfg.maxPlansPerRun !== undefined && newGenerations >= cfg.maxPlansPerRun) {
-                throw new Error(`skipped — test limit maxPlansPerRun = ${cfg.maxPlansPerRun}`);
+    try {
+        for (const u of units) {
+            const label = u.pages.length > 1 ? `${u.pages.length} pages` : u.pages[0].record.layout;
+            if (onProgress) onProgress(done, units.length, `${headline} — ${label}`);
+            let meta = null, cacheHit = false, error = "";
+            try {
+                if (u.blocked) throw new Error(u.blocked);
+                if (cfg && cfg.maxPlansPerRun !== null && cfg.maxPlansPerRun !== undefined && newGenerations >= cfg.maxPlansPerRun) {
+                    throw new Error(`skipped — test limit maxPlansPerRun = ${cfg.maxPlansPerRun}`);
+                }
+                if (mode !== "use_existing") newGenerations++;
+                const snapshots = {};
+                for (const p of u.pages) snapshots[p.record.layout] = p.record.snapshot;
+                const got = await ext.obtainExtension(cfg, root, u.plan, snapshots, mode, u.usedFor, { prompt });
+                // A new generation is applied only if the backend reports it was made by the
+                // Creative Workflow (kept as a version either way, never applied otherwise).
+                if (!got.cacheHit && !(got.meta && got.meta.fireflyRequest && got.meta.fireflyRequest.engine === EXTENSION_ENGINE)) {
+                    throw new Error(`not applied: the new generation (v${got.meta && got.meta.generationVersion}) was not reported as made by the Creative Workflow`);
+                }
+                meta = got.meta;
+                cacheHit = got.cacheHit;
+            } catch (e) {
+                error = String((e && e.message) || e);
             }
-            if (mode !== "use_existing") newGenerations++;
-            const snapshots = {};
-            for (const p of u.pages) snapshots[p.record.layout] = p.record.snapshot;
-            const got = await ext.obtainExtension(cfg, root, u.plan, snapshots, mode, u.usedFor, { prompt });
-            meta = got.meta;
-            cacheHit = got.cacheHit;
-        } catch (e) {
-            error = String((e && e.message) || e);
+            for (const p of u.pages) { p.unitPlan = u.plan; p.meta = meta; p.cacheHit = cacheHit; p.error = error; }
+            done++;
+            if (onProgress) onProgress(done, units.length, `${headline} — ${label}`);
         }
-        for (const p of u.pages) { p.unitPlan = u.plan; p.meta = meta; p.cacheHit = cacheHit; p.error = error; }
-        done++;
-        if (onProgress) onProgress(done, units.length, `${headline} — ${label}`);
+    } finally {
+        ext.CONFIG.firefly.timeoutMs = savedTimeoutMs;
     }
 
     // Use existing: a page whose unit has no stored version of exactly that
@@ -3533,4 +3581,5 @@ module.exports = {
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
+    checkExtensionBackend, EXTENSION_ENGINE,
 };
