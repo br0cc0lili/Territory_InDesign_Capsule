@@ -25,7 +25,12 @@ application:
             annotations:
               require-adobe-auth: true
               final: true
-          # ---- Image Extension (InDesign plugin → Firefly Generative Expand) ----
+          # ---- Image Extension (InDesign plugin → Creative Workflow Expand Image) ----
+          # expand-image / expand-status run the published Image Extension workflow
+          # (base image + mask + prompt; fixed canvas EXTENSION_CANVAS_WIDTH x HEIGHT).
+          # ALL generation happens inside the workflow — no Firefly / Photoshop API call.
+          # The EXTENSION_* ids stay empty until the workflow is published and approved:
+          # the actions then answer "Image Extension workflow not configured".
           # STAGE PROTOTYPE: require-adobe-auth is false because the UXP plugin has
           # no Adobe user token; each action checks the x-plugin-key header against
           # PLUGIN_SHARED_KEY instead. That key is client-side config — a request
@@ -50,6 +55,14 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              EXTENSION_WORKFLOW_ID: ''
+              EXTENSION_BASE_NODE_ID: ''
+              EXTENSION_MASK_NODE_ID: ''
+              EXTENSION_PROMPT_NODE_ID: ''
+              EXTENSION_OUTPUT_NODE_ID: ''
+              EXTENSION_CANVAS_WIDTH: 2048
+              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_EMPTY_PROMPT: ''
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
@@ -64,10 +77,21 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              EXTENSION_WORKFLOW_ID: ''
+              EXTENSION_BASE_NODE_ID: ''
+              EXTENSION_MASK_NODE_ID: ''
+              EXTENSION_PROMPT_NODE_ID: ''
+              EXTENSION_OUTPUT_NODE_ID: ''
+              EXTENSION_CANVAS_WIDTH: 2048
+              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_EMPTY_PROMPT: ''
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
               final: true
+            limits:
+              timeout: 120000
+              memory: 1024
           firefly-auth-check:
             function: actions/firefly-auth-check/index.js
             web: 'yes'

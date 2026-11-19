@@ -1,0 +1,354 @@
+/*
+* Image Extension through the Creative Workflow — mocked tests (no network, no
+* real credentials, synthetic images only). expand-image / expand-status keep the
+* plugin contract; all generation is simulated as the workflow's canvas output.
+*/
+
+jest.mock('@adobe/aio-sdk', () => ({
+  Core: {
+    Logger: jest.fn(),
+    AuthClient: { resolveCredentials: jest.fn(), generateAccessToken: jest.fn() }
+  },
+  Files: { init: jest.fn() }
+}))
+
+const fs = require('fs')
+const path = require('path')
+const Jimp = require('jimp')
+const { Core } = require('@adobe/aio-sdk')
+const logger = { info: jest.fn(), debug: jest.fn(), error: jest.fn(), warn: jest.fn() }
+Core.Logger.mockReturnValue(logger)
+
+const xw = require('../actions/image-extension/workflow-extension')
+const canvasMath = require('../actions/image-extension/canvas')
+const expandImage = require('../actions/expand-image/index.js')
+const expandStatus = require('../actions/expand-status/index.js')
+
+const KEY = 'stage-prototype-key'
+const WF = '11111111-2222-4333-8444-555555555555'
+const NODES = { EXTENSION_BASE_NODE_ID: 'node-base-1', EXTENSION_MASK_NODE_ID: 'node-mask-2', EXTENSION_PROMPT_NODE_ID: 'node-prompt-3', EXTENSION_OUTPUT_NODE_ID: 'node-expand-4' }
+const CFG = { EXTENSION_WORKFLOW_ID: WF, ...NODES, EXTENSION_CANVAS_WIDTH: 256, EXTENSION_CANVAS_HEIGHT: 256 }
+const base = { PLUGIN_SHARED_KEY: KEY, __ow_headers: { 'x-plugin-key': KEY }, ...CFG }
+const working = { source: { width: 120, height: 80 }, size: { width: 120, height: 120 }, inset: { top: 0, right: 0, bottom: 40, left: 0 } }
+const UPLOAD = 'image-extension/uploads/EXT_0123abcd-1.jpg'
+const req = { ...base, planId: 'EXT_0123abcd', storagePath: UPLOAD, contentType: 'image/jpeg', working }
+const BATCH = 'batch-abcdef1234567890'
+const RESULT_HREF = `https://run-workflow.adobe.io/batches/${BATCH}?format=preview`
+const OUT_URL = 'https://ffestorageprod.blob.core.windows.net/out/expanded.png?sig=OUTSIG'
+const ims = { client_id: 'cid', client_secret: 'SECRET-VALUE', org_id: 'org@AdobeOrg', scopes: ['openid', 'firefly_api', 'ff_apis'] }
+const jwt = (payload) => ['e30', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'sig'].join('.')
+const TOKEN = jwt({ user_id: 'tech@techacct.adobe.com', marker: 'TOKEN-VALUE' })
+
+// App Builder Files fake (in memory)
+function fakeFiles () {
+  const store = new Map()
+  const times = new Map()
+  return {
+    store,
+    times,
+    read: jest.fn(async (p) => { if (!store.has(p)) throw new Error('not found'); return store.get(p) }),
+    write: jest.fn(async (p, data) => { store.set(p, Buffer.isBuffer(data) ? data : Buffer.from(String(data))); times.set(p, new Date().toISOString()) }),
+    delete: jest.fn(async (p) => { store.delete(p); times.delete(p) }),
+    list: jest.fn(async (prefix) => [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name, lastModified: times.get(name) || new Date().toISOString() }))),
+    generatePresignURL: jest.fn(async (p, o) => `https://acct.blob.core.windows.net/c/${p}?sig=SIGNED&perm=${o.permissions}`)
+  }
+}
+
+function fakeWorkflow (over) {
+  return Object.assign({
+    submitBody: jest.fn(async () => ({ batchId: BATCH, resultHref: RESULT_HREF, status: 'pending' })),
+    status: jest.fn(async () => ({ status: 'running', assets: { total: 1, processing: 1 } })),
+    result: jest.fn(),
+    cancel: jest.fn(async () => ({}))
+  }, over || {})
+}
+
+// synthetic source: a horizontal red→yellow gradient (no real assets)
+async function syntheticSource (w, h, mime) {
+  const img = new Jimp(w, h)
+  img.scan(0, 0, w, h, function (x, y, i) { this.bitmap.data[i] = 220; this.bitmap.data[i + 1] = Math.round(200 * x / w); this.bitmap.data[i + 2] = 30; this.bitmap.data[i + 3] = 255 })
+  return img.getBufferAsync(mime || Jimp.MIME_PNG)
+}
+
+// what the workflow's Expand Image node would return: the base image with every
+// grey (mask-white) pixel replaced by generated "green"; optional uniform rescale
+async function simulatedOutput (files, jobId, outW, outH) {
+  const b = await Jimp.read(files.store.get(xw.workPath(jobId, 'base.jpg')))
+  const m = await Jimp.read(files.store.get(xw.workPath(jobId, 'mask.png')))
+  b.scan(0, 0, b.bitmap.width, b.bitmap.height, function (x, y, i) {
+    if (m.bitmap.data[i] > 127) { this.bitmap.data[i] = 40; this.bitmap.data[i + 1] = 170; this.bitmap.data[i + 2] = 60 }
+  })
+  if (outW) b.resize(outW, outH, Jimp.RESIZE_BICUBIC)
+  return b.getBufferAsync(Jimp.MIME_PNG)
+}
+
+const view = (content) => ({ outputs: [{ asset_index: 0, status: 'completed', outputs: [{ node_id: 'node-mask-2', status: 'completed', content: [] }, { node_id: 'node-expand-4', status: 'completed', content }] }] })
+
+async function startJob (over, deps) {
+  const files = (deps && deps.files) || fakeFiles()
+  files.store.set(UPLOAD, await syntheticSource(120, 80, Jimp.MIME_JPEG))
+  const workflow = (deps && deps.workflow) || fakeWorkflow()
+  const r = await expandImage.main({ ...req, ...(over || {}) }, Object.assign({ files, workflow }, deps || {}))
+  return { r, files, workflow }
+}
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  Core.Logger.mockReturnValue(logger)
+  Core.AuthClient.resolveCredentials.mockReturnValue({ credentials: { clientId: 'cid', clientSecret: 'SECRET-VALUE', orgId: 'org@AdobeOrg', scopes: ims.scopes }, env: 'prod' })
+  Core.AuthClient.generateAccessToken.mockResolvedValue({ access_token: TOKEN, expires_in: 86399 })
+})
+
+describe('configuration', () => {
+  test('no workflow configured → 500 "not configured", nothing submitted, temp upload removed (no AI fallback)', async () => {
+    const files = fakeFiles()
+    files.store.set(UPLOAD, Buffer.from('x'))
+    const workflow = fakeWorkflow()
+    const r = await expandImage.main({ ...req, EXTENSION_WORKFLOW_ID: '' }, { files, workflow })
+    expect(r.error.statusCode).toBe(500)
+    expect(r.error.body.error).toMatch(/Image Extension workflow not configured/)
+    expect(workflow.submitBody).not.toHaveBeenCalled()
+    expect(files.store.has(UPLOAD)).toBe(false)
+    const s = await expandStatus.main({ ...base, EXTENSION_CANVAS_WIDTH: '', jobId: 'EXJ_0123456789abcdef' }, { files, workflow })
+    expect(s.error.statusCode).toBe(500)
+  })
+  test('config parsing: canvas, node ids, output hosts', () => {
+    const c = xw.extensionConfig(base)
+    expect(c).toMatchObject({ workflowId: WF, baseNodeId: 'node-base-1', maskNodeId: 'node-mask-2', promptNodeId: 'node-prompt-3', outputNodeId: 'node-expand-4', canvas: { width: 256, height: 256 } })
+    expect(c.outputHosts).toEqual(xw.DEFAULT_OUTPUT_HOSTS)
+    expect(() => xw.extensionConfig({ ...base, EXTENSION_MASK_NODE_ID: 'bad id!' })).toThrow(/not configured/)
+    expect(() => xw.extensionConfig({ ...base, EXTENSION_CANVAS_WIDTH: 5000 })).toThrow(/CANVAS/)
+    expect(xw.extensionConfig({ ...base, EXTENSION_OUTPUT_HOSTS: '.example.net, cdn.example.org' }).outputHosts).toEqual(['.example.net', 'cdn.example.org'])
+  })
+  test('the actions never reach a direct AI API (no Firefly / Photoshop client in the extension path)', () => {
+    for (const f of ['actions/expand-image/index.js', 'actions/expand-status/index.js', 'actions/image-extension/workflow-extension.js', 'actions/image-extension/canvas.js']) {
+      const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+      expect(src).not.toMatch(/require\(['"][^'"]*(firefly|photoshop)[^'"]*['"]\)|firefly-api\.adobe\.io|image\.adobe\.io|expand-async|\/v3\/images/i)
+    }
+  })
+})
+
+describe('expand-image', () => {
+  test('400 on an invalid request, nothing touched', async () => {
+    const files = fakeFiles()
+    const r = await expandImage.main({ ...req, planId: 'bad' }, { files })
+    expect(r.error.statusCode).toBe(400)
+    expect(files.read).not.toHaveBeenCalled()
+  })
+  test('base + mask on the fixed canvas, ONE batch run, job record; plugin contract kept; no signed URL / token in the response', async () => {
+    const { r, files, workflow } = await startJob({ prompt: '  wet asphalt, dusk  ' })
+    expect(r.statusCode).toBe(200)
+    expect(r.body).toMatchObject({ planId: 'EXT_0123abcd', statusUrl: null, uploadId: null, batchId: BATCH, workingSource: { width: 120, height: 80, contentType: 'image/jpeg' } })
+    expect(r.body.jobId).toMatch(xw.JOB_ID)
+    const fit = canvasMath.fitCanvas(working, { width: 256, height: 256 })
+    expect(r.body.fireflyRequest).toMatchObject({ engine: 'creative-workflow', workflowId: WF, batchId: BATCH, canvas: { width: 256, height: 256 }, sourceRect: fit.sourceRect, prompt: 'wet asphalt, dusk', promptSent: true })
+
+    // the batch: exactly one run, base / mask URLs + the trimmed prompt
+    expect(workflow.submitBody).toHaveBeenCalledTimes(1)
+    const body = workflow.submitBody.mock.calls[0][0]
+    expect(body.workflow.workflowId).toBe(WF)
+    expect(body.workflow.inputs).toHaveLength(1)
+    const run = body.workflow.inputs[0]
+    expect(run.map((n) => n.node_id)).toEqual(['node-base-1', 'node-mask-2', 'node-prompt-3'])
+    expect(run[0].content[0]).toEqual({ presignedUrl: expect.stringContaining(xw.workPath(r.body.jobId, 'base.jpg')), storageType: 'external' })
+    expect(run[1].content[0].presignedUrl).toContain(xw.workPath(r.body.jobId, 'mask.png'))
+    expect(run[2].content).toBe('wet asphalt, dusk')
+    expect(files.generatePresignURL).toHaveBeenCalledWith(xw.workPath(r.body.jobId, 'base.jpg'), { expiryInSeconds: xw.READ_URL_SECONDS, permissions: 'r' })
+
+    // base / mask images
+    const b = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'base.jpg')))
+    const m = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'mask.png')))
+    expect([b.bitmap.width, b.bitmap.height, m.bitmap.width, m.bitmap.height]).toEqual([256, 256, 256, 256])
+    const s = fit.sourceRect
+    let maskWrong = 0; let greyWrong = 0
+    m.scan(0, 0, 256, 256, function (x, y, i) {
+      const inside = x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height
+      const v = this.bitmap.data[i]
+      if (!((inside && v === 0) || (!inside && v === 255)) || this.bitmap.data[i + 1] !== v || this.bitmap.data[i + 2] !== v) maskWrong++
+      const bx = (y * 256 + x) * 4
+      if (!inside && (y < s.y - 2 || y > s.y + s.height + 2) && Math.abs(b.bitmap.data[bx] - 128) > 3) greyWrong++
+    })
+    expect(maskWrong).toBe(0) // binary: black exactly over the source rectangle, white elsewhere
+    expect(greyWrong).toBe(0) // neutral grey outside the source
+    // the working-size source kept for the result step; temp upload removed
+    const src = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'source.jpg')))
+    expect([src.bitmap.width, src.bitmap.height]).toEqual([120, 80])
+    expect(files.store.has(UPLOAD)).toBe(false)
+    // job record: our id ↔ batch, no signed URL
+    const rec = JSON.parse(String(files.store.get(xw.jobPath(r.body.jobId))))
+    expect(rec).toMatchObject({ jobId: r.body.jobId, planId: 'EXT_0123abcd', batchId: BATCH, resultUrl: RESULT_HREF, state: 'submitted', canvas: { width: 256, height: 256 } })
+    const out = JSON.stringify(r) + JSON.stringify(rec)
+    expect(out).not.toContain('SIGNED')
+    expect(out).not.toContain('TOKEN-VALUE')
+  })
+  test('empty prompt: the prompt input is left out — or EXTENSION_EMPTY_PROMPT is sent when configured', async () => {
+    let j = await startJob({ prompt: '   ' })
+    let run = j.workflow.submitBody.mock.calls[0][0].workflow.inputs[0]
+    expect(run.map((n) => n.node_id)).toEqual(['node-base-1', 'node-mask-2'])
+    expect(j.r.body.fireflyRequest.promptSent).toBe(false)
+    j = await startJob({ EXTENSION_EMPTY_PROMPT: 'continue the scene naturally' })
+    run = j.workflow.submitBody.mock.calls[0][0].workflow.inputs[0]
+    expect(run[2]).toEqual({ node_id: 'node-prompt-3', content: 'continue the scene naturally' })
+  })
+  test('an unexpected result link cancels the batch and removes every work file', async () => {
+    const workflow = fakeWorkflow({ submitBody: jest.fn(async () => ({ batchId: BATCH, resultHref: 'https://evil.example/batches/x' })) })
+    const { r, files } = await startJob({}, { workflow })
+    expect(r.error.statusCode).toBe(502)
+    expect(workflow.cancel).toHaveBeenCalledWith(BATCH)
+    expect([...files.store.keys()].filter((k) => k.startsWith(xw.WORK_PREFIX) || k.startsWith(xw.JOB_PREFIX))).toEqual([])
+  })
+  test('a rejected batch → 502, work files and upload removed', async () => {
+    const workflow = fakeWorkflow({ submitBody: jest.fn(async () => { throw new Error('Workflow API rejected the batch (HTTP 400)') }) })
+    const { r, files } = await startJob({}, { workflow })
+    expect(r.error.statusCode).toBe(502)
+    expect(r.error.body.error).toMatch(/rejected/)
+    expect([...files.store.keys()]).toEqual([])
+  })
+  test('real Workflow client against mocked fetch: only run-workflow.adobe.io is called (token from the S2S credential, never returned)', async () => {
+    const hosts = []
+    global.fetch = jest.fn(async (url) => {
+      hosts.push(new URL(url).hostname)
+      return { status: 202, ok: true, json: async () => ({ batchId: BATCH, status: 'pending', links: { result: { href: RESULT_HREF } } }) }
+    })
+    const files = fakeFiles()
+    files.store.set(UPLOAD, await syntheticSource(120, 80, Jimp.MIME_JPEG))
+    const r = await expandImage.main({ ...req, __ims_oauth_s2s: ims }, { files })
+    expect(r.statusCode).toBe(200)
+    expect([...new Set(hosts)]).toEqual(['run-workflow.adobe.io'])
+    expect(JSON.stringify(r)).not.toContain('TOKEN-VALUE')
+    expect(JSON.stringify(r)).not.toContain('SECRET-VALUE')
+  })
+  test('old jobs / results are cleaned up (best effort)', async () => {
+    const files = fakeFiles()
+    await files.write(xw.resultPath('EXJ_aaaaaaaaaaaaaaaa'), Buffer.from('old'))
+    await files.write(xw.jobPath('EXJ_aaaaaaaaaaaaaaaa'), '{}')
+    files.times.clear()
+    files.times.set(xw.resultPath('EXJ_aaaaaaaaaaaaaaaa'), '2026-11-17T00:00:00Z')
+    files.times.set(xw.jobPath('EXJ_aaaaaaaaaaaaaaaa'), '2026-11-17T00:00:00Z')
+    const { r } = await startJob({}, { files, now: Date.parse('2026-11-19T12:00:00Z') })
+    expect(r.statusCode).toBe(200)
+    expect(files.store.has(xw.resultPath('EXJ_aaaaaaaaaaaaaaaa'))).toBe(false)
+    expect(files.store.has(xw.jobPath(r.body.jobId))).toBe(true)
+  })
+})
+
+describe('expand-status', () => {
+  test('rejects anything but our own job ids (Firefly ids, batch ids, URLs) — no Workflow call', async () => {
+    const workflow = fakeWorkflow()
+    for (const jobId of [undefined, '', 'urn:ff:jobs:epo1:x', BATCH, RESULT_HREF, 'EXJ_123', 'EXJ_0123456789abcdeg', '../EXJ_0123456789abcdef']) {
+      const r = await expandStatus.main({ ...base, jobId }, { files: fakeFiles(), workflow })
+      expect(r.error.statusCode).toBe(400)
+    }
+    const r = await expandStatus.main({ ...base, jobId: 'EXJ_0123456789abcdef' }, { files: fakeFiles(), workflow })
+    expect(r.error.statusCode).toBe(404)
+    expect(workflow.status).not.toHaveBeenCalled()
+  })
+  test('running → { status: running }', async () => {
+    const { r, files, workflow } = await startJob()
+    const s = await expandStatus.main({ ...base, jobId: r.body.jobId, statusUrl: 'https://evil.example/x' }, { files, workflow })
+    expect(s.body).toMatchObject({ status: 'running', jobId: r.body.jobId })
+    expect(workflow.status).toHaveBeenCalledWith(BATCH)
+  })
+  test('completed → the canvas is mapped back to exactly working.size: source in place, generated area below; work files removed; repeated calls return the same result', async () => {
+    const { r, files, workflow } = await startJob()
+    const jobId = r.body.jobId
+    const output = await simulatedOutput(files, jobId)
+    workflow.status.mockResolvedValue({ status: 'completed', assets: { total: 1, completed: 1 } })
+    workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL, storageType: 'external' }]))
+    const download = jest.fn(async () => output)
+    const s = await expandStatus.main({ ...base, jobId }, { files, workflow, download })
+    expect(s.body).toMatchObject({ status: 'succeeded', jobId, size: { width: 120, height: 120 }, outputSize: { width: 256, height: 256 }, outputScale: 1 })
+    expect(s.body.outputUrl).toContain(xw.resultPath(jobId))
+    expect(workflow.result).toHaveBeenCalledWith(RESULT_HREF)
+    expect(download.mock.calls[0][1]).toBe(OUT_URL)
+    expect(download.mock.calls[0][2]).toEqual(xw.DEFAULT_OUTPUT_HOSTS)
+    const img = await Jimp.read(files.store.get(xw.resultPath(jobId)))
+    expect([img.bitmap.width, img.bitmap.height]).toEqual([120, 120])
+    const px = (x, y) => Jimp.intToRGBA(img.getPixelColor(x, y))
+    // source region = the source (red→yellow), generated region = green
+    const srcPx = px(60, 40); const genPx = px(60, 100); const firstGen = px(60, 81)
+    expect(srcPx.r).toBeGreaterThan(190); expect(srcPx.b).toBeLessThan(70)
+    expect(genPx.g).toBeGreaterThan(150); expect(genPx.r).toBeLessThan(80)
+    expect(firstGen.g).toBeGreaterThan(firstGen.r) // alignment: no source bleeding into the generated rows
+    expect(Object.keys(rec(files, jobId).work).every((k) => !files.store.has(rec(files, jobId).work[k]))).toBe(true)
+    expect(rec(files, jobId).state).toBe('done')
+    workflow.status.mockClear()
+    const again = await expandStatus.main({ ...base, jobId }, { files, workflow, download })
+    expect(again.body).toMatchObject({ status: 'succeeded', size: { width: 120, height: 120 } })
+    expect(workflow.status).not.toHaveBeenCalled()
+    expect(JSON.stringify(s) + JSON.stringify(rec(files, jobId))).not.toContain('OUTSIG')
+  })
+  test('a uniformly rescaled canvas output is accepted; a different aspect is refused', async () => {
+    let j = await startJob()
+    j.workflow.status.mockResolvedValue({ status: 'completed' })
+    j.workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL }]))
+    const big = await simulatedOutput(j.files, j.r.body.jobId, 512, 512)
+    let s = await expandStatus.main({ ...base, jobId: j.r.body.jobId }, { files: j.files, workflow: j.workflow, download: async () => big })
+    expect(s.body).toMatchObject({ status: 'succeeded', size: { width: 120, height: 120 }, outputScale: 2 })
+    j = await startJob()
+    j.workflow.status.mockResolvedValue({ status: 'completed' })
+    j.workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL }]))
+    const wrong = await simulatedOutput(j.files, j.r.body.jobId, 300, 256)
+    s = await expandStatus.main({ ...base, jobId: j.r.body.jobId }, { files: j.files, workflow: j.workflow, download: async () => wrong })
+    expect(s.body.status).toBe('failed')
+    expect(s.body.error).toMatch(/can't be aligned/)
+  })
+  test('output URLs: only allowed storage hosts; the configured output node; failed runs reported', async () => {
+    const cfg = xw.extensionConfig(base)
+    expect(xw.outputUrlFromView(view([{ presignedUrl: 'https://evil.example/x.png' }]), cfg).error).toMatch(/unexpected host/)
+    expect(xw.outputUrlFromView(view([{ presignedUrl: 'http://ffestorageprod.blob.core.windows.net/x.png' }]), cfg).error).toBeTruthy()
+    expect(xw.outputUrlFromView(view({ outputs: [{ image: { url: OUT_URL } }] }), cfg).url).toBe(OUT_URL)
+    expect(xw.outputUrlFromView(view(OUT_URL), cfg).url).toBe(OUT_URL)
+    expect(xw.outputUrlFromView({ outputs: [{ asset_index: 0, status: 'completed', outputs: [{ node_id: 'other', content: [{ presignedUrl: OUT_URL }] }] }] }, cfg).error).toMatch(/node-expand-4 missing/)
+    expect(xw.outputUrlFromView({ outputs: [{ asset_index: 0, status: 'failed', error: 'quota' }] }, cfg).error).toMatch(/failed: quota/)
+    const noNode = { ...cfg, outputNodeId: '' }
+    const two = { outputs: [{ asset_index: 0, status: 'completed', outputs: [{ node_id: 'a', content: [{ presignedUrl: OUT_URL }] }, { node_id: 'b', content: [{ presignedUrl: OUT_URL }] }] }] }
+    expect(xw.outputUrlFromView(two, noNode).error).toMatch(/EXTENSION_OUTPUT_NODE_ID/)
+    expect(xw.outputUrlFromView({ outputs: [{ asset_index: 0, outputs: [{ node_id: 'a', content: [{ presignedUrl: OUT_URL }] }] }] }, noNode).url).toBe(OUT_URL)
+  })
+  test('failed batch → failed with the reason, work files removed', async () => {
+    const { r, files, workflow } = await startJob()
+    workflow.status.mockResolvedValue({ status: 'failed' })
+    workflow.result.mockResolvedValue({ outputs: [{ asset_index: 0, status: 'failed', error: 'content policy' }] })
+    const s = await expandStatus.main({ ...base, jobId: r.body.jobId }, { files, workflow })
+    expect(s.body).toMatchObject({ status: 'failed' })
+    expect(s.body.error).toMatch(/content policy/)
+    expect([...files.store.keys()].filter((k) => k.startsWith(xw.WORK_PREFIX))).toEqual([])
+  })
+  test('transient download errors are retried on the next poll, then reported failed', async () => {
+    const { r, files, workflow } = await startJob()
+    workflow.status.mockResolvedValue({ status: 'completed' })
+    workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL }]))
+    const download = jest.fn(async () => { throw new Error('download of the generated image failed (HTTP 503)') })
+    const states = []
+    for (let i = 0; i < xw.MAX_FINISH_ATTEMPTS; i++) states.push((await expandStatus.main({ ...base, jobId: r.body.jobId }, { files, workflow, download })).body.status)
+    expect(states).toEqual(['running', 'running', 'failed'])
+  })
+  test('still running after MAX_JOB_MINUTES → cancelled, failed', async () => {
+    const { r, files, workflow } = await startJob({}, { now: Date.parse('2026-11-19T10:00:00Z') })
+    const s = await expandStatus.main({ ...base, jobId: r.body.jobId }, { files, workflow, now: Date.parse('2026-11-19T10:16:00Z') })
+    expect(s.body.status).toBe('failed')
+    expect(s.body.error).toMatch(/timed out/)
+    expect(workflow.cancel).toHaveBeenCalledWith(BATCH)
+  })
+})
+
+function rec (files, jobId) { return JSON.parse(String(files.store.get(xw.jobPath(jobId)))) }
+
+describe('canvas mapping at production size', () => {
+  test('2688×1792 working target on a 2048² canvas: exact size, source rectangle on the inset, in reasonable time', async () => {
+    const w = { source: { width: 2688, height: 1344 }, size: { width: 2688, height: 1792 }, inset: { top: 0, right: 0, bottom: 448, left: 0 } }
+    const fit = canvasMath.fitCanvas(w, { width: 2048, height: 2048 })
+    expect(fit.sourceRect).toEqual({ x: 0, y: 341, width: 2048, height: 1024 })
+    const canvas = new Jimp(2048, 2048, 0x28aa3cff)
+    const out = await canvas.getBufferAsync(Jimp.MIME_PNG)
+    const src = await new Jimp(2688, 1344, 0xdc6e1eff).quality(90).getBufferAsync(Jimp.MIME_JPEG)
+    const t = Date.now()
+    const m = await xw.mapOutputToWorking(out, src, w, fit)
+    const ms = Date.now() - t
+    const img = await Jimp.read(m.bytes)
+    expect([img.bitmap.width, img.bitmap.height]).toEqual([2688, 1792])
+    console.log(`mapOutputToWorking 2048² → 2688×1792: ${ms} ms`)
+    expect(ms).toBeLessThan(60000)
+  }, 120000)
+})
