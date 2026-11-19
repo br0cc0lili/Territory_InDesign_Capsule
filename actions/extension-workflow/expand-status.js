@@ -174,7 +174,7 @@ async function main (params, deps) {
       const run = await xw.startTile(ctx, await files.read(record.composite), index)
       record = Object.assign({}, record, { tileIndex: index, batchId: run.batchId, resultUrl: run.resultUrl, batches: (record.batches || []).concat([run.batchId]), finishAttempts: 0 })
       await save(record)
-      logger.info(`expand-status: job ${jobId} tile ${index + 1}/${tiles.length} = batch ${run.batchId}`)
+      logger.info(`expand-status: job ${jobId} tile ${index + 1}/${tiles.length} = batch ${run.batchId}, base JPEG q${run.baseQuality}`)
       return running()
     } catch (e) {
       return retry(`next workflow run could not start: ${clean(e && e.message)}`)

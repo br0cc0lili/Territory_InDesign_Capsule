@@ -545,3 +545,47 @@ describe('isolation: the Creative Workflow version is a separate Runtime package
     }
   })
 })
+
+describe('3999 × 3999 canvas (Stage configuration) and the upload-size guard', () => {
+  const yaml = require('js-yaml')
+  const app = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'app.config.yaml'), 'utf8'))
+  const ext = app.application.runtimeManifest.packages['territory-app-extension'].actions
+  test('canvas 3999 × 3999 (Firefly maximum) and 2048 MB memory on both Workflow actions; territory-app unchanged', () => {
+    for (const a of ['expand-image', 'expand-status']) {
+      expect([ext[a].inputs.EXTENSION_CANVAS_WIDTH, ext[a].inputs.EXTENSION_CANVAS_HEIGHT]).toEqual([3999, 3999])
+      expect(ext[a].limits).toEqual({ timeout: 120000, memory: 2048 })
+    }
+    expect(canvasMath.validCanvas({ width: 3999, height: 3999 })).toEqual({ width: 3999, height: 3999 })
+    expect(canvasMath.validCanvas({ width: 4000, height: 3999 })).toBeNull()
+    expect(app.application.runtimeManifest.packages['territory-app'].actions['expand-image'].limits.memory).toBe(1024)
+  })
+  test('every working target the planner can produce (≤ 2688 px per side) is ONE run on 3999² — no tiling, fit scale ≥ 1', () => {
+    const C = { width: 3999, height: 3999 }
+    let multi = 0; let minScale = Infinity
+    for (let W = 64; W <= 2688; W += 52) {
+      for (let H = 64; H <= 2688; H += 61) {
+        const w = { source: { width: W, height: H - Math.min(H - 1, 40) }, size: { width: W, height: H }, inset: { top: 0, right: 0, bottom: Math.min(H - 1, 40), left: 0 } }
+        const tiles = canvasMath.planTiles(w, C)
+        if (tiles.length !== 1) multi++
+        minScale = Math.min(minScale, canvasMath.fitRegion(tiles[0].width, tiles[0].height, C).scale)
+      }
+    }
+    expect(multi).toBe(0)
+    expect(minScale).toBeGreaterThanOrEqual(1.48)
+    // the page refused on 2048 and the shared Aerowischer master: one run each
+    expect(canvasMath.planTiles({ source: { width: 2688, height: 1793 }, size: { width: 2688, height: 2001 }, inset: { top: 0, right: 0, bottom: 208, left: 0 } }, C)).toHaveLength(1)
+    expect(canvasMath.planTiles({ source: { width: 2687, height: 1957 }, size: { width: 2687, height: 2688 }, inset: { top: 0, right: 0, bottom: 731, left: 0 } }, C)).toHaveLength(1)
+  })
+  test('upload-size guard: the base JPEG steps down in quality only when needed, and is refused (not sent) if it cannot fit', async () => {
+    const noise = new Jimp(500, 500)
+    noise.scan(0, 0, 500, 500, function (x, y, i) { this.bitmap.data[i] = (x * 7919 + y * 104729) % 256; this.bitmap.data[i + 1] = (x * 31 + y * 17) % 256; this.bitmap.data[i + 2] = (x ^ y) % 256; this.bitmap.data[i + 3] = 255 })
+    const q95 = (await noise.clone().quality(95).getBufferAsync(Jimp.MIME_JPEG)).length
+    const q85 = (await noise.clone().quality(85).getBufferAsync(Jimp.MIME_JPEG)).length
+    expect(await xw.encodeInputJpeg(noise.clone(), q95 + 1)).toMatchObject({ quality: 95 })
+    const stepped = await xw.encodeInputJpeg(noise.clone(), q85 + 1)
+    expect(stepped.quality).toBeLessThanOrEqual(85)
+    expect(stepped.bytes.length).toBeLessThanOrEqual(q85 + 1)
+    await expect(xw.encodeInputJpeg(noise.clone(), 1000)).rejects.toThrow(/not sent/)
+    expect(xw.MAX_INPUT_BYTES).toBeLessThan(15 * 1024 * 1024)
+  })
+})

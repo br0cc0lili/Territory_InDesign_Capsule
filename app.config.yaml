@@ -202,7 +202,7 @@ application:
       # The territory-app package above is NOT changed: plugin builds using it keep their current
       # expand-image / expand-status. ALL generation here happens inside the published workflow
       # "Image Extension" 6a7d8472-… (base → Expand image input-images, mask → masks (PNG),
-      # Input text → prompt; Expand image 2048 x 2048) — no Firefly / Photoshop API call.
+      # Input text → prompt; Expand image 3999 x 3999 = Firefly's maximum) — no Firefly / Photoshop API call.
       # Deploy ONLY with package-qualified names:
       #   aio app deploy --action territory-app-extension/get-upload-url --action territory-app-extension/expand-image --action territory-app-extension/expand-status
       # DISABLE / ROLL BACK = EXTENSION_WORKFLOW_ID: '' and the same command (the actions then answer
@@ -233,8 +233,8 @@ application:
               EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
               EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
               EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
-              EXTENSION_CANVAS_WIDTH: 2048
-              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_CANVAS_WIDTH: 3999
+              EXTENSION_CANVAS_HEIGHT: 3999
               EXTENSION_EMPTY_PROMPT: ''
               EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
@@ -243,7 +243,7 @@ application:
               final: true
             limits:
               timeout: 120000
-              memory: 1024
+              memory: 2048
           expand-status:
             function: actions/extension-workflow/expand-status.js
             web: 'yes'
@@ -256,8 +256,8 @@ application:
               EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
               EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
               EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
-              EXTENSION_CANVAS_WIDTH: 2048
-              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_CANVAS_WIDTH: 3999
+              EXTENSION_CANVAS_HEIGHT: 3999
               EXTENSION_EMPTY_PROMPT: ''
               EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
@@ -266,4 +266,4 @@ application:
               final: true
             limits:
               timeout: 120000
-              memory: 1024
+              memory: 2048

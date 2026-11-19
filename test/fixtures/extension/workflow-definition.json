@@ -1,8 +1,8 @@
 {
-  "_comment": "Published workflow \"Image Extension\" (republished without Write files) read with GET /workflows?workflowId=…&scope=org on 2026-11-19 (read-only). Redacted: default sample URLs / storage paths (none present in this version).",
+  "_comment": "Published workflow \"Image Extension\" (Expand image 3999 x 3999, no Write files) read with GET /workflows?workflowId=…&scope=org on 2026-11-19 (read-only). Redacted: default sample URLs (none present in this version).",
   "workflowId": "6a7d8472-211f-4134-a5d0-e97033fe7c84",
   "version": "2.0.1",
-  "publishedDate": "2026-11-19T16:27:41.012Z",
+  "publishedDate": "2026-11-19T17:30:18.748Z",
   "workflowSource": "published",
   "batchZipEndpoints": [
     {
@@ -36,8 +36,8 @@
       "actionType": "gen-expand",
       "name": "Expand image",
       "parameters": {
-        "width": 2048,
-        "height": 2048
+        "width": 3999,
+        "height": 3999
       },
       "inputs": [
         {

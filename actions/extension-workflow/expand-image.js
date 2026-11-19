@@ -91,7 +91,8 @@ async function main (params, deps) {
       runs: tiles.length,
       working: { source: w.source, size: w.size, inset: w.inset },
       prompt,
-      promptSent: run.promptSent
+      promptSent: run.promptSent,
+      baseQuality: run.baseQuality
     }
     const record = {
       jobId,
@@ -113,7 +114,7 @@ async function main (params, deps) {
     }
     await files.write(xw.jobPath(jobId), JSON.stringify(record))
     // Logged so the job can be traced from Runtime logs (ids only, never URLs).
-    logger.info(`expand-image: ${params.planId} job ${jobId} = batch ${run.batchId} (tile 1/${tiles.length}), canvas ${cfg.canvas.width}x${cfg.canvas.height}, prompt ${run.promptSent ? 'yes' : 'no'}`)
+    logger.info(`expand-image: ${params.planId} job ${jobId} = batch ${run.batchId} (tile 1/${tiles.length}), canvas ${cfg.canvas.width}x${cfg.canvas.height}, base JPEG q${run.baseQuality} ${(run.baseBytes / 1048576).toFixed(1)} MB, prompt ${run.promptSent ? "yes" : "no"}`)
     try { await xw.cleanupOld(files, now, logger) } catch (e) { /* best effort: ignored */ }
     return {
       statusCode: 200,

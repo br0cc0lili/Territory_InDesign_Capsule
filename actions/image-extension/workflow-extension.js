@@ -49,6 +49,10 @@ const ASPECT_TOLERANCE = 0.005 // = the plugin's CONFIG.extension.aspectToleranc
 const GREY = 0x808080ff
 const WHITE = 0xffffffff
 const JPEG_QUALITY = 95
+// Workflow inputs must stay well below Firefly's 15 MB image upload limit: the base JPEG
+// steps down in quality until it fits; the mask (binary PNG) is always tiny.
+const MAX_INPUT_BYTES = Math.round(9.5 * 1024 * 1024)
+const BASE_QUALITIES = [95, 90, 85, 80, 75]
 const NODE_ID = /^[A-Za-z0-9_.-]{1,120}$/
 // Where the workflow's generated images may be downloaded from (Adobe / Firefly
 // storage). Overridable with EXTENSION_OUTPUT_HOSTS (comma-separated; ".suffix" or an exact host).
@@ -189,11 +193,29 @@ async function initialComposite (sourceBytes, working) {
 }
 
 /**
+ * Encodes a workflow input JPEG under maxBytes (default MAX_INPUT_BYTES = 9.5 MB, well
+ * below Firefly's 15 MB upload limit): quality 95, then 90 / 85 / 80 / 75 only if needed.
+ * Throws (clearly) if even quality 75 is too large — nothing is sent then.
+ * Returns { bytes, quality }.
+ */
+async function encodeInputJpeg (img, maxBytes) {
+  const Jimp = jimp()
+  const limit = maxBytes || MAX_INPUT_BYTES
+  let bytes = null
+  for (const q of BASE_QUALITIES) {
+    bytes = await img.quality(q).getBufferAsync(Jimp.MIME_JPEG)
+    if (bytes.length <= limit) return { bytes, quality: q }
+  }
+  throw new Error(`workflow base image is ${(bytes.length / 1048576).toFixed(1)} MB even at JPEG quality ${BASE_QUALITIES[BASE_QUALITIES.length - 1]} (limit ${(limit / 1048576).toFixed(1)} MB) — not sent`)
+}
+
+/**
  * Base image + mask for tile `index` on the fixed canvas.
  *   base: the tile's region of the composite (source + tiles generated so far), fitted
  *         into the canvas (scale >= 1), neutral grey around it
  *   mask: black where the region is already known (protected), white elsewhere (generate)
- * Returns { base (JPEG), mask (PNG), fit }.
+ * The base JPEG is kept under the upload-size limit (encodeInputJpeg).
+ * Returns { base (JPEG), baseQuality, mask (PNG), fit }.
  */
 async function composeTile (compositeBytes, working, tiles, index, canvas) {
   const Jimp = jimp()
@@ -216,8 +238,10 @@ async function composeTile (compositeBytes, working, tiles, index, canvas) {
       d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 255
     }
   }
+  const enc = await encodeInputJpeg(base)
   return {
-    base: await base.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG),
+    base: enc.bytes,
+    baseQuality: enc.quality,
     mask: await mask.getBufferAsync(Jimp.MIME_PNG),
     fit
   }
@@ -288,7 +312,7 @@ async function finalImage (compositeBytes, working) {
  * result link is unexpected).
  */
 async function startTile (ctx, compositeBytes, index) {
-  const { base, mask, fit } = await composeTile(compositeBytes, ctx.working, ctx.tiles, index, ctx.canvas)
+  const { base, baseQuality, mask, fit } = await composeTile(compositeBytes, ctx.working, ctx.tiles, index, ctx.canvas)
   const paths = { base: workPath(ctx.jobId, `tile${index + 1}-base.jpg`), mask: workPath(ctx.jobId, `tile${index + 1}-mask.png`) }
   await ctx.files.write(paths.base, base)
   await ctx.files.write(paths.mask, mask)
@@ -304,7 +328,7 @@ async function startTile (ctx, compositeBytes, index) {
     throw new Error('the Workflow API returned an unexpected result link — extension cancelled')
   }
   const promptSent = !!ctx.cfg.promptNodeId && body.workflow.inputs[0].some((x) => x.node_id === ctx.cfg.promptNodeId)
-  return { batchId: batch.batchId, resultUrl, paths, fit, promptSent }
+  return { batchId: batch.batchId, resultUrl, paths, fit, promptSent, baseQuality, baseBytes: base.length }
 }
 
 /** Downloads the generated image (allowed host only, size-limited). Never logs the URL. */
@@ -341,6 +365,6 @@ module.exports = {
   JOB_ID, JOB_PREFIX, WORK_PREFIX, RESULT_PREFIX, READ_URL_SECONDS, RESULT_URL_SECONDS, KEEP_HOURS, MAX_JOB_MINUTES, MAX_FINISH_ATTEMPTS, ENGINE,
   DEFAULT_OUTPUT_HOSTS, canvasMath,
   newJobId, jobPath, workPath, resultPath, extensionConfig, buildExtensionBatch, allowedOutputUrl, outputUrlFromView,
-  MAX_TILES, knownRects, initialComposite, composeTile, applyTileOutput, finalImage, startTile,
+  MAX_TILES, MAX_INPUT_BYTES, knownRects, initialComposite, encodeInputJpeg, composeTile, applyTileOutput, finalImage, startTile,
   downloadOutput, cleanupOld
 }
