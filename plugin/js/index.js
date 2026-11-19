@@ -344,6 +344,20 @@ function showPlacementSource() {
         : "";
 }
 
+// Controls drawn as <div role="button"> (step 3 Subject Detection): UXP adds its own chrome
+// to native <button>s. .disabled is kept as a property (as on a button) + an is-disabled class.
+function setControlDisabled(node, off) {
+    if (!node) return;
+    node.disabled = !!off;
+    setClass(node, "is-disabled", !!off);
+    try { node.setAttribute("aria-disabled", off ? "true" : "false"); } catch (e) {}
+}
+// Enter / Space on a focused div role="button" acts like a click.
+function keyActivates(node) {
+    if (!node) return;
+    node.addEventListener("keydown", (e) => { if (e && (e.key === "Enter" || e.key === " ")) { if (e.preventDefault) e.preventDefault(); node.click(); } });
+}
+
 // classList.toggle(name, force) isn't reliable in every UXP version.
 function setClass(node, name, on) {
     if (on) node.classList.add(name); else node.classList.remove(name);
@@ -493,7 +507,7 @@ function updateButtons() {
     el.btnDmPrepare.disabled = busy || !excelEntry;
     if (el.btnCapsuleImport) el.btnCapsuleImport.disabled = busy || !outputEntry;
     if (el.btnCapsulePaste) el.btnCapsulePaste.disabled = busy;
-    if (el.btnCapsuleWorkflow) el.btnCapsuleWorkflow.disabled = busy || !outputEntry;
+    if (el.btnCapsuleWorkflow) setControlDisabled(el.btnCapsuleWorkflow, busy || !outputEntry);
     if (el.btnCapsulePasteImport) updatePasteState(true);
 }
 
@@ -929,8 +943,7 @@ async function refreshCapsuleSummary() {
         fillPastePhotos(null);
         detectLabel(false);
         details([]);
-        summary(stored ? `Subject data for ${stored} photo${stored === 1 ? "" : "s"} in this output folder — Match (step 4) to see which products still need it.`
-            : "Automatically detect subjects in your images.");
+        summary(stored ? `${stored} subject${stored === 1 ? "" : "s"} saved — Match (step 4) to check them` : "Automatically detect subjects in your images.");
         return;
     }
     const st = await capsuleStatuses(manifestRows);
@@ -941,7 +954,7 @@ async function refreshCapsuleSummary() {
     // compact: details (which photo, why) are in "View detection details"
     if (!ok && !n.stale) summary("No subjects detected yet.");
     else if (attention) summary(`${attention} image${attention === 1 ? "" : "s"} may need review`, true);
-    else summary("Subjects are saved. No need to detect again.");
+    else summary(`${ok} subject${ok === 1 ? "" : "s"} detected successfully`);
     detectLabel(st.size > 0 && ok === st.size);
     // details: one line per photo (warnings first), with the products using it
     const byKey = new Map();
@@ -981,7 +994,7 @@ async function loadWorkflowLinks() {
         detectionWorkflowLink = { reason: "plugin/workflow.config.json is missing or not valid JSON." };
     }
     if (el.btnOpenWorkflow) {
-        el.btnOpenWorkflow.disabled = !detectionWorkflowLink.url;
+        setControlDisabled(el.btnOpenWorkflow, !detectionWorkflowLink.url);
         el.btnOpenWorkflow.setAttribute("title", detectionWorkflowLink.url
             ? `Open Workflow ↗ — ${detectionWorkflowLink.name || "the published Creative Workflow"} in Workflow Builder, in your browser. Runs nothing — no detection, no credits.`
             : detectionWorkflowLink.reason);
@@ -999,13 +1012,13 @@ async function openDetectionWorkflow() {
     }
 }
 
-if (el.btnOpenWorkflow) { el.btnOpenWorkflow.addEventListener("click", () => openDetectionWorkflow()); loadWorkflowLinks(); }
+if (el.btnOpenWorkflow) { el.btnOpenWorkflow.addEventListener("click", () => openDetectionWorkflow()); keyActivates(el.btnOpenWorkflow); loadWorkflowLinks(); }
 if (el.detailsToggle) el.detailsToggle.addEventListener("click", () => setDetails(!detailsOpen));
 
 if (el.btnCapsuleImport) {
     el.btnCapsuleImport.addEventListener("click", () => importCapsuleFiles());
     if (el.btnCapsulePaste) el.btnCapsulePaste.addEventListener("click", () => pasteFromClipboard());
-    if (el.btnCapsuleWorkflow) el.btnCapsuleWorkflow.addEventListener("click", () => detectWithWorkflow(null));
+    if (el.btnCapsuleWorkflow) { el.btnCapsuleWorkflow.addEventListener("click", () => detectWithWorkflow(null)); /* it checks busy / output folder itself */ keyActivates(el.btnCapsuleWorkflow); }
     if (el.capsulePasteText) {
         el.capsulePasteText.addEventListener("input", () => updatePasteState());
         el.capsulePasteText.addEventListener("change", () => updatePasteState());

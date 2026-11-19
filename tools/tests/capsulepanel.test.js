@@ -500,7 +500,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         "A6 stored via capsule.js with source 'Creative Workflow · <date> · <batch>', current photo fingerprint, pixel size");
     ok(/^Creative Workflow: ✓ 1 detected — /.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg/.test(text("capsule-message")) && !/SECRET|files\.example|sig=/.test(text("capsule-message")),
         "per-photo result shown; no upload URL in the message: " + text("capsule-message").split("\n")[0]);
-    ok(text("capsule-summary") === "Subjects are saved. No need to detect again." && !nodes["capsule-summary"].classList.contains("sp-warn"), "summary: no longer stale: " + text("capsule-summary"));
+    ok(text("capsule-summary") === "3 subjects detected successfully" && !nodes["capsule-summary"].classList.contains("sp-warn"), "summary: no longer stale: " + text("capsule-summary"));
+    ok(nodes["btn-open-workflow"].classList.contains("is-disabled") === nodes["btn-open-workflow"].disabled, "Open Workflow ↗ greyed out exactly when disabled (is-disabled class)");
     ok(text("btn-capsule-workflow") === "Re-detect Subjects", "every photo has data → main button 'Re-detect Subjects'");
     ok(text("detect-status") === "3/3 detected" && nodes["detect-status"].classList.contains("pill-green"), "status pill when every photo has data: " + text("detect-status") + " (green)");
 
