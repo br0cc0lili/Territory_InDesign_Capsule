@@ -2565,7 +2565,7 @@ el.btnGenerate.addEventListener("click", async () => {
             (review ? ` · ⚠ ${review} need review` : "") +
             (result.failed.length ? ` · ✗ ${result.failed.length} failed` : "") +
             (toExtend ? ` · ↗ ${toExtend} product(s) can be extended — use Extend Image` : "") +
-            (extendPages ? ` (${extendPages} page(s); one shared Firefly generation per product on Extend)` : "") +
+            (extendPages ? ` (${extendPages} page(s); one shared Creative Workflow generation per product on Extend)` : "") +
             workflowPlacementText(result.workflowPlacement) +
             " — logs: generation_log.csv, image_extension_log.txt / .json", result, channels.generate,
             (result.templates || []).map((t) => t.detected).join("\n"));
@@ -2719,7 +2719,7 @@ async function extendRow(rec, mode, prompt) {
         const pct = previous.maxRatio ? Math.round(previous.maxRatio * 100) : null;
         const go = await showDialog("Large extension",
             (pct ? `This photo needs about ${pct}% new image` : "This photo needs a lot of new image") +
-            " — more than the 50% automatic limit. Firefly can still try, but the generated part may look less natural. " +
+            " — more than the 50% automatic limit. The Creative Workflow can still try, but the generated part may look less natural. " +
             "Check it before Commit.",
             [{ label: "Extend Anyway", value: "go" }]);
         if (go !== "go") return;
@@ -2759,7 +2759,7 @@ function recordExtendResult(rec, previous, result, choice) {
     const applied = result.pages.filter((x) => x.applied).length;
     const head = applied
         ? `✓ ${choice === "regenerate" ? "Re-extended" : "Extended"} ${rec.headline} — ${applied} page(s)` +
-          (result.newGenerations ? ` · ${result.newGenerations} new Firefly generation(s)` : " · existing extension, no Firefly call") +
+          (result.newGenerations ? ` · ${result.newGenerations} new Creative Workflow generation(s)` : " · existing extension, no Creative Workflow run") +
           (result.batchMode === "consistent" && result.units.length ? ` · ${result.units.length === 1 ? "1 shared master" : result.units.length + " masters"}` : "") +
           (result.newGenerations && result.prompt ? ` · prompt "${result.prompt}"` : "") +
           (result.warnings.length ? ` · ⚠ ${result.warnings.length} warning(s) — Review` : " · Ready")

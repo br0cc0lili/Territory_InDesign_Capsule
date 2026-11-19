@@ -1,0 +1,122 @@
+// Offline regression test (Node, no InDesign). Run: node tools/tests/run.js
+// IMAGE EXTENSION ON THE CREATIVE WORKFLOW CANVAS (plugin/js/extensioncanvas.js):
+// the fixed-canvas fit, the output-quality gate and its effect on the planner's
+// master groups — with the real planner (imageextension.js, unchanged).
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const crypto = require("crypto");
+const Module = require("module");
+const o = Module._load; Module._load = function (r) { return r === "uxp" ? { storage: {} } : o.apply(this, arguments); };
+const REPO = path.resolve(__dirname, "../..");
+const xc = require(REPO + "/plugin/js/extensioncanvas.js");
+const ext = require(REPO + "/plugin/js/imageextension.js");
+let f = 0;
+const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
+const C2048 = { width: 2048, height: 2048 };
+
+// 1. fit geometry over many working requests (as the planner makes them)
+let bad = 0, worstK = 0, n = 0;
+let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+for (let i = 0; i < 3000; i++) {
+    const sw = 200 + Math.floor(rnd() * 3800), sh = 200 + Math.floor(rnd() * 3800);
+    const e = { top: Math.floor(rnd() * sh * 0.4), bottom: Math.floor(rnd() * sh * 0.4), left: Math.floor(rnd() * sw * 0.4), right: Math.floor(rnd() * sw * 0.4) };
+    const w = ext.fitWorkingGeometry(sw, sh, e);
+    for (const canvas of [C2048, { width: 2688, height: 2688 }, { width: 2048, height: 1536 }]) {
+        const fit = xc.fitCanvas(w, canvas);
+        const s = fit.sourceRect, cw = fit.canvasWorking;
+        n++;
+        const inside = s.x >= 0 && s.y >= 0 && s.x + s.width <= canvas.width && s.y + s.height <= canvas.height &&
+            fit.target.x >= 0 && fit.target.y >= 0 && fit.target.x + fit.target.width <= canvas.width && fit.target.y + fit.target.height <= canvas.height;
+        const adds = cw.source.width + cw.inset.left + cw.inset.right === canvas.width && cw.source.height + cw.inset.top + cw.inset.bottom === canvas.height;
+        // the source rectangle is the uniformly scaled working source (± rounding); k ≈ fit scale on both axes
+        const kDev = Math.max(Math.abs(fit.k.x - fit.scale), Math.abs(fit.k.y - fit.scale)) * Math.min(w.source.width, w.source.height);
+        worstK = Math.max(worstK, kDev);
+        // the source sits where the inset puts it inside the target area (± 1 canvas px)
+        const pos = Math.abs(s.x - (fit.target.x + w.inset.left * fit.scale)) <= 1 && Math.abs(s.y - (fit.target.y + w.inset.top * fit.scale)) <= 1;
+        // the working target fills the canvas on its limiting axis
+        const fills = fit.target.width === canvas.width || fit.target.height === canvas.height || Math.abs(fit.target.width - canvas.width) <= 1 || Math.abs(fit.target.height - canvas.height) <= 1;
+        if (!(inside && adds && pos && fills && kDev <= 1.0001)) bad++;
+    }
+}
+ok(bad === 0, `fitCanvas: ${n} random working requests on 3 canvases — source rect / target inside the canvas, canvasWorking adds up, source on its inset (±1 px), uniform scale (rounding ≤ ${worstK.toFixed(3)} px)`);
+ok((() => { try { xc.fitCanvas({ source: { width: 10, height: 10 }, size: { width: 10, height: 12 }, inset: { top: 0, right: 0, bottom: 1, left: 0 } }, C2048); return false; } catch (e) { return /doesn't match/.test(e.message); } })(), "fitCanvas refuses a working request whose source + inset ≠ size");
+ok(xc.validCanvas({ width: 2048, height: 2048 }) && !xc.validCanvas({ width: 5000, height: 2048 }) && !xc.validCanvas({ width: 2048.5, height: 2048 }) && !xc.validCanvas(null), "validCanvas: integer sides 64–4096 only");
+
+// workingToCanvas: the source rectangle maps exactly onto working.inset
+{
+    const w = { source: { width: 2688, height: 1344 }, size: { width: 2688, height: 1792 }, inset: { top: 0, right: 0, bottom: 448, left: 0 } };
+    const fit = xc.fitCanvas(w, C2048);
+    const a = xc.workingToCanvas(fit, w, w.inset.left, w.inset.top), b = xc.workingToCanvas(fit, w, w.inset.left + w.source.width, w.inset.top + w.source.height);
+    ok(a.x === fit.sourceRect.x && a.y === fit.sourceRect.y && Math.abs(b.x - (fit.sourceRect.x + fit.sourceRect.width)) < 1e-9 && Math.abs(b.y - (fit.sourceRect.y + fit.sourceRect.height)) < 1e-9,
+        `workingToCanvas: the working source corners land exactly on the source rectangle ${JSON.stringify(fit.sourceRect)}`);
+}
+
+// 2. quality: effective px/pt of the generated area on the canvas
+{
+    const plan = { working: { source: { width: 1920, height: 1280 }, size: { width: 1920, height: 1920 }, inset: { top: 0, right: 0, bottom: 640, left: 0 }, pxPerPt: 1.71 } };
+    const q = xc.canvasQuality(plan, C2048, 1);
+    ok(q.ok && q.generatedScale === 1 && q.effectivePxPerPt === 1.71, `working 1920² on 2048²: canvas larger → no loss (${q.effectivePxPerPt} px/pt)`);
+    const big = { working: { source: { width: 2688, height: 1344 }, size: { width: 2688, height: 1792 }, inset: { top: 0, right: 0, bottom: 448, left: 0 }, pxPerPt: 1.2 } };
+    const q2 = xc.canvasQuality(big, C2048, 1);
+    ok(!q2.ok && q2.generatedScale === 0.76 && q2.effectivePxPerPt === 0.91 && /not generated/.test(q2.reason) && /2048×2048/.test(q2.reason),
+        `working 2688×1792 at 1.2 px/pt on 2048²: ${q2.effectivePxPerPt} px/pt < 1 → refused with a reason`);
+    ok(xc.canvasQuality(big, { width: 2688, height: 2688 }, 1).ok, "the same plan on a 2688² canvas: no loss → generated");
+    const sharp = { working: Object.assign({}, big.working, { pxPerPt: 2.0 }) };
+    ok(xc.canvasQuality(sharp, C2048, 1).ok, "working 2688×1792 at 2.0 px/pt on 2048²: 1.52 px/pt ≥ 1 → generated (smaller canvas, still enough resolution)");
+}
+
+// 3. the gate on the planner's master groups (real planner, Aerowischer geometry from master.test.js)
+function page(frame, graphic, srcPath, w, h) {
+    const d = ext.calculateRequiredExpansion(frame, graphic);
+    const px = ext.convertExpansionToSourcePixels(d.missing, graphic, w, h);
+    const plan = ext.createExtensionPlan({ sourcePath: srcPath, sourceWidth: w, sourceHeight: h, format: "jpeg", missingLayout: d.missing, graphicBounds: graphic, expansionPixels: px.expansionPixels });
+    return { plan, graphicBounds: graphic };
+}
+const SRC = "/Pictures/aero.jpeg";
+const pages = [
+    page([0, 0, 1200, 1200], [0, 0, 874.199, 1200], SRC, 2965, 2160),
+    page([0.5, 0.5, 604.5, 799.5], [0.5, 0.5, 582.571, 799.5], SRC, 2965, 2160),
+    page([0, 0, 250, 250], [0, 0, 182.125, 250], SRC, 2965, 2160)];
+const groups = ext.groupIntoMasterPlans(pages.map((p, i) => Object.assign({ ref: i }, p)));
+const deps = { createMasterExtensionPlan: ext.createMasterExtensionPlan, requiredPxPerPt: ext.CONFIG.outputPxPerPt, allowLarge: false };
+{
+    const out = xc.splitGroupsForCanvas(groups, C2048, deps);
+    const m = groups[0].master;
+    ok(groups.length === 1 && out.length === 1 && out[0].master === m && !out[0].blocked && out[0].pages.length === 3,
+        `Aerowischer (3 layouts, 1 master ${m.id}, working ${m.working.size.width}×${m.working.size.height}, ${m.working.pxPerPt} px/pt) on 2048²: the SAME master, shared by all layouts (${out[0].quality.effectivePxPerPt} px/pt)`);
+}
+{
+    // a master that loses too much on a small canvas is split (each smaller master needs a smaller target)
+    const small = { width: 1024, height: 1024 };
+    const out = xc.splitGroupsForCanvas(groups, small, deps);
+    const okUnits = out.filter((u) => !u.blocked);
+    ok(out.length > 1 && out.every((u) => u.blocked || u.quality.ok) && out.reduce((s, u) => s + u.pages.length, 0) === 3,
+        `the same group on a 1024² canvas: split into ${out.length} unit(s) (${okUnits.length} generated, ${out.length - okUnits.length} refused with a reason) — every page accounted for, none generated below the required resolution`);
+    const tiny = xc.splitGroupsForCanvas(groups, { width: 256, height: 256 }, deps);
+    const refused = tiny.filter((u) => u.blocked);
+    const refusedRefs = refused.map((u) => u.pages[0].ref).sort();
+    ok(refused.every((u) => u.pages.length === 1 && /not generated/.test(u.blocked)) && tiny.filter((u) => !u.blocked).every((u) => u.quality.ok) && JSON.stringify(refusedRefs) === JSON.stringify([0, 1]),
+        `a 256² canvas: the 1200 pt and 800 pt layouts are refused individually with the reason; only the 250 pt layout (${tiny.filter((u) => !u.blocked).map((u) => u.quality.effectivePxPerPt + " px/pt").join(", ")}) still gets enough resolution`);
+}
+
+// 4. the plugin and backend copies are byte-identical (both sides compute the same canvas)
+{
+    const backend = path.join(process.env.TERRITORY_APP_DIR || path.join(os.homedir(), "territory-app"), "actions/image-extension/canvas.js");
+    if (fs.existsSync(backend)) {
+        const h = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+        ok(h(backend) === h(REPO + "/plugin/js/extensioncanvas.js"), `backend actions/image-extension/canvas.js is byte-identical to plugin/js/extensioncanvas.js (${h(backend).slice(0, 12)})`);
+    } else console.log("SKIP backend checkout not found — byte-identity of canvas.js not checked");
+}
+
+// 5. render.js wires the gate for new generations only
+{
+    const src = fs.readFileSync(REPO + "/plugin/js/render.js", "utf8");
+    ok(/mode === "use_existing" \? null : \(options && options\.canvas\) \|\| await loadExtensionCanvas\(\)/.test(src) && /splitGroupsForCanvas\(grouped, canvas/.test(src) && /if \(u\.blocked\) throw new Error\(u\.blocked\)/.test(src),
+        "render.js extendOpenProduct: canvas gate for Extend / Re-extend (Use existing keeps the normal grouping); a refused unit is not generated, its reason is the page's error");
+    const cfg = JSON.parse(fs.readFileSync(REPO + "/plugin/workflow.config.json", "utf8"));
+    ok(xc.validCanvas(cfg.imageExtension && cfg.imageExtension.canvas) && cfg.imageExtension.canvas.width === 2048, "workflow.config.json: imageExtension.canvas = 2048×2048 (no keys / tokens in the file)");
+}
+
+console.log(f ? `${f} FAILED` : "all passed");
+process.exit(f ? 1 : 0);

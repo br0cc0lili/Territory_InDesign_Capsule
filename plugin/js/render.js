@@ -321,6 +321,37 @@ function imageExt() {
     throw new Error("Could not load imageextension.js (" + errors.join("; ") + ")");
 }
 
+// The Creative Workflow canvas for Image Extension (extensioncanvas.js): the
+// fixed Width / Height of the workflow's Expand Image node, from
+// plugin/workflow.config.json → imageExtension.canvas (default 2048 x 2048).
+// Must match the backend's EXTENSION_CANVAS_WIDTH / HEIGHT.
+function extensionCanvasModule() {
+    for (const path of ["./extensioncanvas.js", "./js/extensioncanvas.js"]) {
+        try {
+            const mod = require(path);
+            if (mod && typeof mod.splitGroupsForCanvas === "function") return mod;
+        } catch (e) {}
+    }
+    throw new Error("Could not load extensioncanvas.js");
+}
+
+async function loadExtensionCanvas() {
+    const xc = extensionCanvasModule();
+    try {
+        const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
+        const cfg = JSON.parse(await (await folder.getEntry("workflow.config.json")).read());
+        const c = cfg && cfg.imageExtension && cfg.imageExtension.canvas;
+        if (c) {
+            const v = xc.validCanvas(c);
+            if (!v) throw new Error("workflow.config.json: imageExtension.canvas needs integer width / height (64–4096 px)");
+            return v;
+        }
+    } catch (e) {
+        if (/imageExtension\.canvas/.test(String(e && e.message))) throw e;
+    }
+    return Object.assign({}, xc.DEFAULT_CANVAS);
+}
+
 // Capsule JSON (capsule.js) — the alternative subject source: imported
 // Adobe Capsule detections instead of the backend API. Loaded the same way;
 // if it can't load, Capsule mode has no data (it never falls back to the API).
@@ -2729,16 +2760,23 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
             baseName: unique(buildInddFileName(rec, item.subType).replace(/\.indd$/i, "") + "_extension_master"),
         });
     };
-    let units;
-    if (batchMode === "independent") {
-        units = eligible.map((p) => ({ plan: p.plan, pages: [p], usedFor: usedForPages([p]) }));
-    } else {
-        units = ext.groupIntoMasterPlans(eligible.map((p) => ({ plan: p.plan, graphicBounds: p.record.graphicBounds, ref: p })), { allowLarge })
-            .map((g) => {
-                const pages = g.pages.map((x) => x.ref);
-                return { plan: g.master, pages, usedFor: usedForPages(pages) };
-            });
-    }
+    // New generations run on the Creative Workflow's FIXED canvas: a unit that
+    // would get less output resolution there than the layouts need is split
+    // into smaller masters, or — if even one page alone can't make it — not
+    // generated, with the reason (never a silent quality loss). Stored versions
+    // (Use existing) are not generated, so they keep the normal grouping.
+    const canvas = mode === "use_existing" ? null : (options && options.canvas) || await loadExtensionCanvas();
+    const gate = canvas ? extensionCanvasModule() : null;
+    const grouped = batchMode === "independent"
+        ? eligible.map((p) => ({ master: p.plan, pages: [{ plan: p.plan, graphicBounds: p.record.graphicBounds, ref: p }] }))
+        : ext.groupIntoMasterPlans(eligible.map((p) => ({ plan: p.plan, graphicBounds: p.record.graphicBounds, ref: p })), { allowLarge });
+    const checked = gate
+        ? gate.splitGroupsForCanvas(grouped, canvas, { createMasterExtensionPlan: ext.createMasterExtensionPlan, requiredPxPerPt: ext.CONFIG.outputPxPerPt, allowLarge })
+        : grouped.map((g) => Object.assign({ blocked: "" }, g));
+    const units = checked.map((g) => {
+        const pages = g.pages.map((x) => x.ref);
+        return { plan: g.master, pages, usedFor: usedForPages(pages), blocked: g.blocked || "", canvasQuality: g.quality || null };
+    });
     let newGenerations = 0;
     let done = 0;
     for (const u of units) {
@@ -2746,6 +2784,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
         if (onProgress) onProgress(done, units.length, `${headline} — ${label}`);
         let meta = null, cacheHit = false, error = "";
         try {
+            if (u.blocked) throw new Error(u.blocked);
             if (cfg && cfg.maxPlansPerRun !== null && cfg.maxPlansPerRun !== undefined && newGenerations >= cfg.maxPlansPerRun) {
                 throw new Error(`skipped — test limit maxPlansPerRun = ${cfg.maxPlansPerRun}`);
             }
@@ -2835,7 +2874,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
         units: units.map((u) => ({ planId: u.plan.id, kind: u.plan.kind || "page", pages: u.pages.map((p) => p.record.layout), name: u.usedFor.baseName,
             asset: u.pages[0].meta ? u.pages[0].meta.generatedAssetPath : null,
             expansionPixels: u.plan.expansionPixels, working: u.plan.working, version: u.pages[0].meta ? u.pages[0].meta.generationVersion : null,
-            jobId: u.pages[0].meta ? u.pages[0].meta.fireflyJobId : null, error: u.pages[0].error })),
+            jobId: u.pages[0].meta ? u.pages[0].meta.fireflyJobId : null, error: u.pages[0].error, blocked: u.blocked, canvasQuality: u.canvasQuality })),
         batchMode, warnings: check.warnings, image, newGenerations, prompt, saved: appliedAny, logLines, textColor,
     };
 }

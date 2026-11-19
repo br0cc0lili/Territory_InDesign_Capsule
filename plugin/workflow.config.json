@@ -1,8 +1,14 @@
 {
-    "_comment": "Non-secret Creative Workflow settings (no keys or tokens here; the backend connection is backend.config.json). openWorkflow: the workflow step 3 → Open Workflow ↗ opens in Workflow Builder (the browser; runs nothing, no credits). builderUrl is the address copied from Workflow Builder; its workflowId parameter must match workflowId.",
+    "_comment": "Non-secret Creative Workflow settings (no keys or tokens here; the backend connection is backend.config.json). openWorkflow: the workflow step 3 → Open Workflow ↗ opens in Workflow Builder (the browser; runs nothing, no credits). builderUrl is the address copied from Workflow Builder; its workflowId parameter must match workflowId. imageExtension.canvas: the FIXED Width / Height of the Image Extension workflow's Expand Image node (must match the backend EXTENSION_CANVAS_WIDTH / HEIGHT); the plugin uses it only to refuse generations that would lose output quality on that canvas.",
     "openWorkflow": {
         "workflowId": "2d69b6ea-70a5-4119-b930-3d5e15ceff4e",
         "name": "Subject Detection (Territory-Adobe-SubjectPlacement)",
         "builderUrl": "https://firefly.adobe.com/production/generate?activeTool=tool-agentic-workflow&workflowId=2d69b6ea-70a5-4119-b930-3d5e15ceff4e"
+    },
+    "imageExtension": {
+        "canvas": {
+            "width": 2048,
+            "height": 2048
+        }
     }
 }
