@@ -71,13 +71,15 @@ async function syntheticSource (w, h, mime) {
   return img.getBufferAsync(mime || Jimp.MIME_PNG)
 }
 
-// what the workflow's Expand Image node would return: the base image with every
-// grey (mask-white) pixel replaced by generated "green"; optional uniform rescale
-async function simulatedOutput (files, jobId, outW, outH) {
-  const b = await Jimp.read(files.store.get(xw.workPath(jobId, 'base.jpg')))
-  const m = await Jimp.read(files.store.get(xw.workPath(jobId, 'mask.png')))
+// what the workflow's Expand Image node would return for the CURRENT tile: its base image
+// with every mask-white pixel replaced by a generated colour (default green); optional rescale
+const tilePath = (files, jobId, kind) => { const r = JSON.parse(String(files.store.get(xw.jobPath(jobId)))); return xw.workPath(jobId, `tile${r.tileIndex + 1}-${kind}`) }
+async function simulatedOutput (files, jobId, outW, outH, colour) {
+  const c = colour || [40, 170, 60]
+  const b = await Jimp.read(files.store.get(tilePath(files, jobId, 'base.jpg')))
+  const m = await Jimp.read(files.store.get(tilePath(files, jobId, 'mask.png')))
   b.scan(0, 0, b.bitmap.width, b.bitmap.height, function (x, y, i) {
-    if (m.bitmap.data[i] > 127) { this.bitmap.data[i] = 40; this.bitmap.data[i + 1] = 170; this.bitmap.data[i + 2] = 60 }
+    if (m.bitmap.data[i] > 127) { this.bitmap.data[i] = c[0]; this.bitmap.data[i + 1] = c[1]; this.bitmap.data[i + 2] = c[2] }
   })
   if (outW) b.resize(outW, outH, Jimp.RESIZE_BICUBIC)
   return b.getBufferAsync(Jimp.MIME_PNG)
@@ -141,8 +143,8 @@ describe('expand-image', () => {
     expect(r.statusCode).toBe(200)
     expect(r.body).toMatchObject({ planId: 'EXT_0123abcd', statusUrl: null, uploadId: null, batchId: BATCH, workingSource: { width: 120, height: 80, contentType: 'image/jpeg' } })
     expect(r.body.jobId).toMatch(xw.JOB_ID)
-    const fit = canvasMath.fitCanvas(working, { width: 256, height: 256 })
-    expect(r.body.fireflyRequest).toMatchObject({ engine: 'creative-workflow', workflowId: WF, batchId: BATCH, canvas: { width: 256, height: 256 }, sourceRect: fit.sourceRect, prompt: 'wet asphalt, dusk', promptSent: true })
+    const fit = canvasMath.fitRegion(120, 120, { width: 256, height: 256 })
+    expect(r.body.fireflyRequest).toMatchObject({ engine: 'creative-workflow', workflowId: WF, batchId: BATCH, canvas: { width: 256, height: 256 }, tiles: [{ x: 0, y: 0, width: 120, height: 120 }], runs: 1, prompt: 'wet asphalt, dusk', promptSent: true })
 
     // the batch: exactly one run, base / mask URLs + the trimmed prompt
     expect(workflow.submitBody).toHaveBeenCalledTimes(1)
@@ -151,29 +153,30 @@ describe('expand-image', () => {
     expect(body.workflow.inputs).toHaveLength(1)
     const run = body.workflow.inputs[0]
     expect(run.map((n) => n.node_id)).toEqual(['node-base-1', 'node-mask-2', 'node-prompt-3'])
-    expect(run[0].content[0]).toEqual({ presignedUrl: expect.stringContaining(xw.workPath(r.body.jobId, 'base.jpg')), storageType: 'external' })
-    expect(run[1].content[0].presignedUrl).toContain(xw.workPath(r.body.jobId, 'mask.png'))
+    expect(run[0].content[0]).toEqual({ presignedUrl: expect.stringContaining(xw.workPath(r.body.jobId, 'tile1-base.jpg')), storageType: 'external' })
+    expect(run[1].content[0].presignedUrl).toContain(xw.workPath(r.body.jobId, 'tile1-mask.png'))
     expect(run[2].content).toBe('wet asphalt, dusk')
-    expect(files.generatePresignURL).toHaveBeenCalledWith(xw.workPath(r.body.jobId, 'base.jpg'), { expiryInSeconds: xw.READ_URL_SECONDS, permissions: 'r' })
+    expect(files.generatePresignURL).toHaveBeenCalledWith(xw.workPath(r.body.jobId, 'tile1-base.jpg'), { expiryInSeconds: xw.READ_URL_SECONDS, permissions: 'r' })
 
     // base / mask images
-    const b = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'base.jpg')))
-    const m = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'mask.png')))
+    const b = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'tile1-base.jpg')))
+    const m = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'tile1-mask.png')))
     expect([b.bitmap.width, b.bitmap.height, m.bitmap.width, m.bitmap.height]).toEqual([256, 256, 256, 256])
-    const s = fit.sourceRect
+    // known = the source rows 0..79 of the 120×120 region, mapped onto the canvas (nearest)
     let maskWrong = 0; let greyWrong = 0
+    const s = { x: 0, y: 0, width: 256, height: Math.ceil(80 * fit.k.y - 0.5) }
     m.scan(0, 0, 256, 256, function (x, y, i) {
-      const inside = x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height
+      const inside = Math.floor((y - fit.target.y + 0.5) / fit.k.y) < 80
       const v = this.bitmap.data[i]
       if (!((inside && v === 0) || (!inside && v === 255)) || this.bitmap.data[i + 1] !== v || this.bitmap.data[i + 2] !== v) maskWrong++
       const bx = (y * 256 + x) * 4
-      if (!inside && (y < s.y - 2 || y > s.y + s.height + 2) && Math.abs(b.bitmap.data[bx] - 128) > 3) greyWrong++
+      if (!inside && (y < s.y - 6 || y > s.y + s.height + 6) && Math.abs(b.bitmap.data[bx] - 128) > 3) greyWrong++ // ±6: bicubic upscaling (×2.13) blends the edge rows
     })
     expect(maskWrong).toBe(0) // binary: black exactly over the source rectangle, white elsewhere
     expect(greyWrong).toBe(0) // neutral grey outside the source
     // the working-size source kept for the result step; temp upload removed
-    const src = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'source.jpg')))
-    expect([src.bitmap.width, src.bitmap.height]).toEqual([120, 80])
+    const comp = await Jimp.read(files.store.get(xw.workPath(r.body.jobId, 'composite.png')))
+    expect([comp.bitmap.width, comp.bitmap.height]).toEqual([120, 120])
     expect(files.store.has(UPLOAD)).toBe(false)
     // job record: our id ↔ batch, no signed URL
     const rec = JSON.parse(String(files.store.get(xw.jobPath(r.body.jobId))))
@@ -271,7 +274,7 @@ describe('expand-status', () => {
     expect(srcPx.r).toBeGreaterThan(190); expect(srcPx.b).toBeLessThan(70)
     expect(genPx.g).toBeGreaterThan(150); expect(genPx.r).toBeLessThan(80)
     expect(firstGen.g).toBeGreaterThan(firstGen.r) // alignment: no source bleeding into the generated rows
-    expect(Object.keys(rec(files, jobId).work).every((k) => !files.store.has(rec(files, jobId).work[k]))).toBe(true)
+    expect(rec(files, jobId).workFiles.every((k) => !files.store.has(k))).toBe(true)
     expect(rec(files, jobId).state).toBe('done')
     workflow.status.mockClear()
     const again = await expandStatus.main({ ...base, jobId }, { files, workflow, download })
@@ -336,22 +339,60 @@ describe('expand-status', () => {
 
 function rec (files, jobId) { return JSON.parse(String(files.store.get(xw.jobPath(jobId)))) }
 
-describe('canvas mapping at production size', () => {
-  test('2688×1792 working target on a 2048² canvas: exact size, source rectangle on the inset, in reasonable time', async () => {
-    const w = { source: { width: 2688, height: 1344 }, size: { width: 2688, height: 1792 }, inset: { top: 0, right: 0, bottom: 448, left: 0 } }
-    const fit = canvasMath.fitCanvas(w, { width: 2048, height: 2048 })
-    expect(fit.sourceRect).toEqual({ x: 0, y: 341, width: 2048, height: 1024 })
-    const canvas = new Jimp(2048, 2048, 0x28aa3cff)
-    const out = await canvas.getBufferAsync(Jimp.MIME_PNG)
-    const src = await new Jimp(2688, 1344, 0xdc6e1eff).quality(90).getBufferAsync(Jimp.MIME_JPEG)
-    const t = Date.now()
-    const m = await xw.mapOutputToWorking(out, src, w, fit)
-    const ms = Date.now() - t
-    const img = await Jimp.read(m.bytes)
-    expect([img.bitmap.width, img.bitmap.height]).toEqual([2688, 1792])
-    console.log(`mapOutputToWorking 2048² → 2688×1792: ${ms} ms`)
-    expect(ms).toBeLessThan(60000)
-  }, 120000)
+describe('tiles: working targets larger than the canvas, generated at full resolution', () => {
+  // a small canvas (256) and a 336×250 target = the 2688×2001 case scaled down by 8
+  const tw = { source: { width: 336, height: 200 }, size: { width: 336, height: 250 }, inset: { top: 0, right: 0, bottom: 50, left: 0 } }
+  const TB = { ...base, EXTENSION_CANVAS_WIDTH: 256, EXTENSION_CANVAS_HEIGHT: 256 }
+  test('2 tiles = 2 sequential workflow runs; tile 2 protects what tile 1 generated; known pixels never change; result exactly working.size', async () => {
+    const files = fakeFiles()
+    files.store.set(UPLOAD, await syntheticSource(336, 200, Jimp.MIME_PNG))
+    let n = 0
+    const workflow = fakeWorkflow({ submitBody: jest.fn(async () => { n++; return { batchId: BATCH + n, resultHref: `https://run-workflow.adobe.io/batches/${BATCH + n}?format=preview`, status: 'pending' } }) })
+    const r = await expandImage.main({ ...TB, planId: 'EXT_0123abcd', storagePath: UPLOAD, contentType: 'image/png', working: tw }, { files, workflow })
+    expect(r.statusCode).toBe(200)
+    expect(r.body.fireflyRequest).toMatchObject({ runs: 2, tiles: [{ x: 0, y: 0, width: 256, height: 250 }, { x: 80, y: 0, width: 256, height: 250 }] })
+    const jobId = r.body.jobId
+    workflow.status.mockResolvedValue({ status: 'completed' })
+    workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL }]))
+    // tile 1 generates GREEN
+    const out1 = await simulatedOutput(files, jobId, 0, 0, [40, 170, 60])
+    let s = await expandStatus.main({ ...TB, jobId }, { files, workflow, download: async () => out1 })
+    expect(s.body).toMatchObject({ status: 'running', tile: 2, tiles: 2 })
+    expect(workflow.submitBody).toHaveBeenCalledTimes(2)
+    expect(rec(files, jobId)).toMatchObject({ tileIndex: 1, appliedTiles: 1, batches: [BATCH + 1, BATCH + 2] })
+    // tile 2's mask: black over the source AND over tile 1's generated area (region x 0..175), white only for x ≥ 176 in the bottom strip
+    const m2 = await Jimp.read(files.store.get(xw.workPath(jobId, 'tile2-mask.png')))
+    const fit = canvasMath.fitRegion(256, 250, { width: 256, height: 256 })
+    const at = (rx, ry) => Jimp.intToRGBA(m2.getPixelColor(Math.round(fit.target.x + (rx + 0.5) * fit.k.x - 0.5), Math.round(fit.target.y + (ry + 0.5) * fit.k.y - 0.5))).r
+    expect([at(10, 100), at(100, 225), at(170, 240), at(200, 225), at(250, 245)]).toEqual([0, 0, 0, 255, 255])
+    // tile 2 generates BLUE
+    const out2 = await simulatedOutput(files, jobId, 0, 0, [40, 60, 200])
+    s = await expandStatus.main({ ...TB, jobId }, { files, workflow, download: async () => out2 })
+    expect(s.body).toMatchObject({ status: 'succeeded', size: { width: 336, height: 250 }, runs: 2 })
+    const img = await Jimp.read(files.store.get(xw.resultPath(jobId)))
+    expect([img.bitmap.width, img.bitmap.height]).toEqual([336, 250])
+    const px = (x, y) => Jimp.intToRGBA(img.getPixelColor(x, y))
+    expect(px(168, 100).r).toBeGreaterThan(190) // source untouched
+    expect(px(120, 230).g).toBeGreaterThan(150) // tile 1 (green), also inside tile 2's region: not overwritten
+    expect(px(300, 230).b).toBeGreaterThan(150) // tile 2 (blue): only where nothing was known
+    expect(rec(files, jobId).workFiles.every((k) => !files.store.has(k))).toBe(true)
+  })
+  test('production size: 2688×2001 on 2048² = 2 full-resolution tiles; one tile applied in reasonable time', async () => {
+    const w = { source: { width: 2688, height: 1793 }, size: { width: 2688, height: 2001 }, inset: { top: 0, right: 0, bottom: 208, left: 0 } }
+    const C = { width: 2048, height: 2048 }
+    const tiles = canvasMath.planTiles(w, C)
+    expect(tiles).toEqual([{ x: 0, y: 0, width: 2048, height: 2001 }, { x: 640, y: 0, width: 2048, height: 2001 }])
+    expect(tiles.every((r) => canvasMath.fitRegion(r.width, r.height, C).scale >= 1)).toBe(true)
+    const comp = await new Jimp(2688, 2001, 0x808080ff).getBufferAsync(Jimp.MIME_PNG)
+    const out = await new Jimp(2048, 2048, 0x28aa3cff).getBufferAsync(Jimp.MIME_PNG)
+    const t0 = Date.now()
+    const a = await xw.applyTileOutput(comp, out, w, tiles, 0, C)
+    const ms = Date.now() - t0
+    const img = await Jimp.read(a.composite)
+    expect([img.bitmap.width, img.bitmap.height]).toEqual([2688, 2001])
+    console.log(`applyTileOutput 2048×2001 tile into 2688×2001 (under jest coverage): ${ms} ms`)
+    expect(ms).toBeLessThan(90000)
+  }, 180000)
 })
 
 describe('published workflow "Image Extension" ↔ Stage configuration', () => {
@@ -450,7 +491,7 @@ describe('engine probe (plugin preflight) and job time limit', () => {
   test('probe: engine creative-workflow + canvas + time limit; no Workflow call, no files', async () => {
     const files = fakeFiles(); const workflow = fakeWorkflow()
     const r = await expandStatus.main({ ...base, probe: true }, { files, workflow })
-    expect(r.body).toEqual({ engine: 'creative-workflow', configured: true, canvas: { width: 256, height: 256 }, maxJobMinutes: 15 })
+    expect(r.body).toEqual({ engine: 'creative-workflow', configured: true, canvas: { width: 256, height: 256 }, maxJobMinutes: 15, tiling: true })
     expect(workflow.status).not.toHaveBeenCalled()
     expect(files.list).not.toHaveBeenCalled()
   })

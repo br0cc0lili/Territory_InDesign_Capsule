@@ -1,32 +1,29 @@
 /*
-* Image Extension — step 2: start the Creative Workflow extension for ONE plan.
+* Image Extension — step 2: start the Creative Workflow extension for ONE plan
+* (Runtime package territory-app-extension).
 *
 * ALL AI generation happens inside the published Creative Production workflow
 * (its Expand Image node). This action never calls a Firefly / Photoshop API:
-* it prepares the workflow inputs, starts ONE batch run and records the job.
+* it prepares the workflow inputs, starts the FIRST workflow run and records the job.
 *
 * Request (JSON) — unchanged plugin contract:
 *   { planId, storagePath, contentType, prompt?,
 *     working: { source: {width, height}, size: {width, height}, inset: {top, right, bottom, left} } }
-* prompt: optional text the designer typed to guide the generated area.
-* (`working` is the plan's working request, computed in the plugin from the
-* final InDesign geometry — source + inset add up to size exactly.)
 *
 * 1. read the uploaded source from App Builder Files
-* 2. fit the working target into the workflow's fixed canvas (canvas.js) and
-*    compose the base image (source + neutral grey) and the binary mask
-*    (black = keep, white = generate); keep the working-size source for
-*    expand-status
-* 3. write base / mask to Files, read-only presigned URLs (20 min, used here only)
-* 4. POST /batch/execute: base node <- base URL, mask node <- mask URL, prompt node <- prompt
-* 5. Adobe's result link kept only if it is this batch's own result view; else cancelled
-* 6. job record image-extension/jobs/<EXJ_…>.json ties our random jobId to the batch
+* 2. tiles (canvas.js planTiles): one run when the working target fits the workflow's
+*    fixed canvas; else canvas-sized overlapping tiles, each generated at full
+*    resolution (fit scale >= 1) with everything already known protected in its mask
+* 3. composite at working size: the source on its inset, neutral grey elsewhere
+* 4. tile 1: base (its region of the composite) + mask (black = known, white = generate)
+*    → Files → read-only presigned URLs (20 min) → ONE batch run (base, mask, prompt)
+* 5. job record image-extension/jobs/<EXJ_…>.json ties our random jobId to the runs;
+*    expand-status starts the next tiles and assembles the result
 * The temporary source upload is always deleted; on failure the work files too.
 *
 * Response: { planId, jobId, statusUrl: null, batchId, uploadId: null, fireflyRequest, workingSource }
-*   fireflyRequest = what was requested (engine creative-workflow, workflowId, batchId,
-*   canvas, sourceRect, fit scale, prompt) — no URLs, no credentials. The plugin
-*   stores it in the generation metadata and polls expand-status with jobId.
+*   fireflyRequest = what was requested (engine creative-workflow, workflowId, first batchId,
+*   canvas, tiles / runs, prompt) — no URLs, no credentials.
 */
 
 const { Core, Files } = require('@adobe/aio-sdk')
@@ -57,9 +54,8 @@ async function main (params, deps) {
   if (invalid) return errorResponse(400, invalid, logger)
 
   let files = d.files
+  const jobId = d.jobId || xw.newJobId()
   const work = []
-  let client = d.workflow
-  let batch = null
   try {
     if (!files) files = await Files.init()
     let cfg
@@ -70,63 +66,54 @@ async function main (params, deps) {
     if (original.length > MAX_SOURCE_BYTES) return errorResponse(400, 'uploaded source too large', logger)
 
     const w = params.working
-    const fit = xw.canvasMath.fitCanvas(w, cfg.canvas)
-    const inputs = await (d.compose || xw.composeInputs)(original, w, fit)
-    const jobId = d.jobId || xw.newJobId()
-    const paths = { base: xw.workPath(jobId, 'base.jpg'), mask: xw.workPath(jobId, 'mask.png'), source: xw.workPath(jobId, 'source.jpg') }
-    for (const k of ['base', 'mask', 'source']) {
-      work.push(paths[k])
-      await files.write(paths[k], k === 'source' ? inputs.workingSource : inputs[k])
-    }
-    const urls = {
-      base: await files.generatePresignURL(paths.base, { expiryInSeconds: xw.READ_URL_SECONDS, permissions: 'r' }),
-      mask: await files.generatePresignURL(paths.mask, { expiryInSeconds: xw.READ_URL_SECONDS, permissions: 'r' })
-    }
+    const tiles = xw.canvasMath.planTiles(w, cfg.canvas)
+    if (!tiles.length || tiles.length > xw.MAX_TILES) return errorResponse(400, `working target needs ${tiles.length} workflow runs (max ${xw.MAX_TILES})`, logger)
+    const { composite } = await xw.initialComposite(original, w)
+    const compositePath = xw.workPath(jobId, 'composite.png')
+    work.push(compositePath, xw.workPath(jobId, 'tile1-base.jpg'), xw.workPath(jobId, 'tile1-mask.png'))
+    await files.write(compositePath, composite)
+
+    let client = d.workflow
     if (!client) {
       const auth = getFireflyAuth(params)
       const orgId = describeCredential(params).resolved.credentials.orgId
       client = wf.createWorkflowClient({ fetch, getAccessToken: auth.getAccessToken, clientId: auth.clientId, orgId })
     }
     const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : ''
-    const body = xw.buildExtensionBatch(cfg, urls, prompt)
-    batch = await client.submitBody(body)
-    const resultUrl = wf.trustedResultUrl(batch.resultHref, batch.batchId)
-    if (!resultUrl) {
-      logger.error(`expand-image: unexpected result link for batch ${batch.batchId} — cancelling`)
-      try { await client.cancel(batch.batchId) } catch (e) { /* best effort: ignored */ }
-      batch = null
-      await removeAll(files, work, logger)
-      return errorResponse(502, 'the Workflow API returned an unexpected result link — extension cancelled', logger)
-    }
-    const promptSent = !!cfg.promptNodeId && body.workflow.inputs[0].some((n) => n.node_id === cfg.promptNodeId)
+    const ctx = { files, client, cfg, jobId, working: w, tiles, canvas: cfg.canvas, prompt, trustedResultUrl: wf.trustedResultUrl }
+    const run = await xw.startTile(ctx, composite, 0)
     const request = {
-      engine: 'creative-workflow',
+      engine: xw.ENGINE,
       workflowId: cfg.workflowId,
-      batchId: batch.batchId,
-      canvas: fit.canvas,
-      targetArea: fit.target,
-      sourceRect: fit.sourceRect,
-      fitScale: Math.round(fit.scale * 10000) / 10000,
+      batchId: run.batchId,
+      canvas: cfg.canvas,
+      tiles,
+      runs: tiles.length,
       working: { source: w.source, size: w.size, inset: w.inset },
       prompt,
-      promptSent
+      promptSent: run.promptSent
     }
     const record = {
       jobId,
       planId: params.planId,
-      batchId: batch.batchId,
-      resultUrl,
+      batchId: run.batchId,
+      resultUrl: run.resultUrl,
+      batches: [run.batchId],
       working: request.working,
-      canvas: fit.canvas,
-      fit: { scale: fit.scale, target: fit.target, sourceRect: fit.sourceRect, k: fit.k },
-      work: paths,
+      canvas: cfg.canvas,
+      tiles,
+      tileIndex: 0,
+      appliedTiles: 0,
+      prompt,
+      composite: compositePath,
+      workFiles: work.slice(),
       createdAt: new Date(now).toISOString(),
       state: 'submitted',
       finishAttempts: 0
     }
     await files.write(xw.jobPath(jobId), JSON.stringify(record))
     // Logged so the job can be traced from Runtime logs (ids only, never URLs).
-    logger.info(`expand-image: ${params.planId} job ${jobId} = batch ${batch.batchId}, canvas ${fit.canvas.width}x${fit.canvas.height}, fit ${request.fitScale}, prompt ${promptSent ? 'yes' : 'no'}`)
+    logger.info(`expand-image: ${params.planId} job ${jobId} = batch ${run.batchId} (tile 1/${tiles.length}), canvas ${cfg.canvas.width}x${cfg.canvas.height}, prompt ${run.promptSent ? 'yes' : 'no'}`)
     try { await xw.cleanupOld(files, now, logger) } catch (e) { /* best effort: ignored */ }
     return {
       statusCode: 200,
@@ -134,7 +121,7 @@ async function main (params, deps) {
         planId: params.planId,
         jobId,
         statusUrl: null,
-        batchId: batch.batchId,
+        batchId: run.batchId,
         uploadId: null,
         fireflyRequest: request,
         workingSource: { width: w.source.width, height: w.source.height, contentType: 'image/jpeg' }
@@ -142,11 +129,10 @@ async function main (params, deps) {
     }
   } catch (error) {
     logger.error(`expand-image failed: ${clean(error && error.message)}`)
-    if (batch && client) { try { await client.cancel(batch.batchId) } catch (x) { /* best effort: ignored */ } }
     if (files) await removeAll(files, work, logger)
     return errorResponse(502, clean(error && error.message) || 'extension could not be started', logger)
   } finally {
-    // The temporary upload is only needed until the workflow inputs exist.
+    // The temporary upload is only needed until the composite exists.
     try { if (files) await files.delete(params.storagePath) } catch (e) { /* best effort */ }
   }
 }

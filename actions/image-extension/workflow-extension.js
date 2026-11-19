@@ -7,18 +7,20 @@
 *
 * The Expand Image node has FIXED Width / Height (the canvas, e.g. 2048 x 2048)
 * and takes a Base Image, a Mask and a Prompt. For one plan:
-*   1. fit the plan's working target (source + inset = size, computed by the
-*      plugin's planner) uniformly into the canvas, centred (canvas.js, the SAME
-*      file as the plugin's extensioncanvas.js)
-*   2. base image: the source scaled into the source rectangle, neutral grey
-*      #808080 elsewhere; mask: black over the source rectangle (keep), white
-*      elsewhere (generate) — binary, same size as the canvas
-*   3. one batch run: base node <- base URL, mask node <- mask URL, prompt node <- prompt
-*   4. result: the canvas output is resampled to exactly working.size, the
-*      source rectangle landing exactly on working.inset, and the working-size
-*      source is put back into its rectangle — the plugin receives the same
-*      kind of image the previous Firefly path returned (same size, source in
-*      place), so its size check and apply math stay unchanged.
+*   1. composite at working size (plan.working, computed by the plugin's planner):
+*      the source on its inset, neutral grey #808080 elsewhere
+*   2. tiles (canvas.js planTiles — the SAME file as the plugin's extensioncanvas.js):
+*      the whole target when it fits the canvas; else canvas-sized overlapping tiles,
+*      so every pixel is generated at fit scale >= 1 (no quality loss, any template size)
+*   3. per tile, in order — ONE batch run each: base = the tile's region of the
+*      composite fitted into the canvas (grey around it); mask = black where already
+*      known (the source and earlier tiles: protected), white elsewhere (generate)
+*   4. the run's output is resampled back into the composite — only pixels that were
+*      unknown; known pixels are never changed, so the source stays exact and each
+*      tile continues the ones before it
+*   5. result: the composite, exactly working.size, source in place — the same kind
+*      of image the previous Firefly path returned, so the plugin's size check and
+*      apply math stay unchanged.
 *
 * Job records (App Builder Files, image-extension/jobs/<EXJ_…>.json) tie our
 * own random job id to the Adobe batch: expand-status never accepts an Adobe
@@ -87,37 +89,6 @@ function extensionConfig (params) {
 }
 
 function jimp () { return require('jimp') }
-
-/**
- * Base image, mask and the working-size source for one plan.
- *   sourceBytes: the original upload; working: plan.working; fit: canvas.fitCanvas()
- * Returns { base, mask, workingSource } (Buffers: base JPEG, mask PNG, source JPEG)
- * and the decoded source size.
- */
-async function composeInputs (sourceBytes, working, fit) {
-  const Jimp = jimp()
-  const original = await Jimp.read(Buffer.from(sourceBytes))
-  const r = fit.sourceRect
-  const scaled = original.clone().resize(r.width, r.height, Jimp.RESIZE_BICUBIC)
-  const base = new Jimp(fit.canvas.width, fit.canvas.height, GREY).composite(scaled, r.x, r.y)
-  const mask = new Jimp(fit.canvas.width, fit.canvas.height, WHITE)
-  const black = mask.bitmap.data
-  for (let y = r.y; y < r.y + r.height; y++) {
-    for (let x = r.x; x < r.x + r.width; x++) {
-      const i = (y * fit.canvas.width + x) * 4
-      black[i] = 0; black[i + 1] = 0; black[i + 2] = 0; black[i + 3] = 255
-    }
-  }
-  const src = original.bitmap.width === working.source.width && original.bitmap.height === working.source.height
-    ? original.clone()
-    : original.clone().resize(working.source.width, working.source.height, Jimp.RESIZE_BICUBIC)
-  return {
-    base: await base.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG),
-    mask: await mask.getBufferAsync(Jimp.MIME_PNG),
-    workingSource: await src.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG),
-    sourceSize: { width: original.bitmap.width, height: original.bitmap.height }
-  }
-}
 
 /** The batch body: ONE run with the base, mask and (optional) prompt inputs. */
 function buildExtensionBatch (cfg, urls, prompt) {
@@ -194,64 +165,146 @@ function outputUrlFromView (view, cfg) {
   return { url: candidates[0] }
 }
 
+const MAX_TILES = 6 // a working target never needs more than 4 tiles on a 2048 canvas (2688 px max)
+
+/** Rects (working px) already known before tile `index`: the source and the tiles before it. */
+function knownRects (working, tiles, index) {
+  return [canvasMath.sourceRectOf(working)].concat(tiles.slice(0, index))
+}
+
+const inRects = (rects, x, y) => rects.some((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+
 /**
- * The canvas output mapped back to the plan's working size.
- *   outputBytes: the generated canvas (any uniform rescale of the canvas size is accepted)
- *   workingSourceBytes: the source at working.source size (put back into its rectangle)
- * Every working px is sampled from the canvas position workingToCanvas() gives
- * (bilinear, supersampled when the canvas is larger), so the source rectangle
- * lands exactly on working.inset. Returns { bytes (JPEG), size, outputSize, outputScale }.
+ * The starting composite at working size: the source at working.source size on its inset,
+ * neutral grey everywhere else. Returns { composite (PNG), sourceSize }.
  */
-async function mapOutputToWorking (outputBytes, workingSourceBytes, working, fit) {
+async function initialComposite (sourceBytes, working) {
+  const Jimp = jimp()
+  const original = await Jimp.read(Buffer.from(sourceBytes))
+  const src = original.bitmap.width === working.source.width && original.bitmap.height === working.source.height
+    ? original
+    : original.clone().resize(working.source.width, working.source.height, Jimp.RESIZE_BICUBIC)
+  const comp = new Jimp(working.size.width, working.size.height, GREY).composite(src, working.inset.left, working.inset.top)
+  return { composite: await comp.deflateLevel(1).getBufferAsync(Jimp.MIME_PNG), sourceSize: { width: original.bitmap.width, height: original.bitmap.height } }
+}
+
+/**
+ * Base image + mask for tile `index` on the fixed canvas.
+ *   base: the tile's region of the composite (source + tiles generated so far), fitted
+ *         into the canvas (scale >= 1), neutral grey around it
+ *   mask: black where the region is already known (protected), white elsewhere (generate)
+ * Returns { base (JPEG), mask (PNG), fit }.
+ */
+async function composeTile (compositeBytes, working, tiles, index, canvas) {
+  const Jimp = jimp()
+  const comp = await Jimp.read(Buffer.from(compositeBytes))
+  const r = tiles[index]
+  const fit = canvasMath.fitRegion(r.width, r.height, canvas)
+  const t = fit.target
+  const region = comp.clone().crop(r.x, r.y, r.width, r.height)
+  if (t.width !== r.width || t.height !== r.height) region.resize(t.width, t.height, Jimp.RESIZE_BICUBIC)
+  const base = new Jimp(fit.canvas.width, fit.canvas.height, GREY).composite(region, t.x, t.y)
+  const known = knownRects(working, tiles, index)
+  const mask = new Jimp(fit.canvas.width, fit.canvas.height, WHITE)
+  const d = mask.bitmap.data
+  for (let cy = t.y; cy < t.y + t.height; cy++) {
+    const ry = r.y + Math.min(r.height - 1, Math.floor((cy - t.y + 0.5) / fit.k.y))
+    for (let cx = t.x; cx < t.x + t.width; cx++) {
+      const rx = r.x + Math.min(r.width - 1, Math.floor((cx - t.x + 0.5) / fit.k.x))
+      if (!inRects(known, rx, ry)) continue
+      const i = (cy * fit.canvas.width + cx) * 4
+      d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 255
+    }
+  }
+  return {
+    base: await base.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG),
+    mask: await mask.getBufferAsync(Jimp.MIME_PNG),
+    fit
+  }
+}
+
+/**
+ * The workflow output of tile `index` written into the composite: every pixel of the
+ * tile's region that was NOT known before is sampled from the canvas (bilinear,
+ * supersampled when the canvas is larger); known pixels (the source, earlier tiles)
+ * are never touched. Any uniform rescale of the canvas is accepted.
+ * Returns { composite (PNG), outputSize, outputScale }.
+ */
+async function applyTileOutput (compositeBytes, outputBytes, working, tiles, index, canvas) {
   const Jimp = jimp()
   const out = await Jimp.read(Buffer.from(outputBytes))
+  const comp = await Jimp.read(Buffer.from(compositeBytes))
+  const r = tiles[index]
+  const fit = canvasMath.fitRegion(r.width, r.height, canvas)
   const W = out.bitmap.width; const H = out.bitmap.height
   const sx = W / fit.canvas.width; const sy = H / fit.canvas.height
   if (Math.abs(sx - sy) / Math.max(sx, sy) > ASPECT_TOLERANCE) {
     throw new Error(`the workflow returned ${W}×${H}, the canvas is ${fit.canvas.width}×${fit.canvas.height} — can't be aligned`)
   }
   const kx = fit.k.x * sx; const ky = fit.k.y * sy // output px per working px
-  const ox = fit.sourceRect.x * sx - working.inset.left * kx // output x of working x = 0
-  const oy = fit.sourceRect.y * sy - working.inset.top * ky
-  const nx = Math.max(1, Math.ceil(kx)); const ny = Math.max(1, Math.ceil(ky))
-  const src = out.bitmap.data
-  const w = working.size.width; const h = working.size.height
-  const dst = new Jimp(w, h, 0x000000ff)
-  const d = dst.bitmap.data
-  const n = nx * ny
+  const ox = fit.target.x * sx; const oy = fit.target.y * sy // output position of the region's corner
+  const nx = Math.max(1, Math.ceil(kx)); const ny = Math.max(1, Math.ceil(ky)); const n = nx * ny
+  const src = out.bitmap.data; const d = comp.bitmap.data; const CW = comp.bitmap.width
+  const known = knownRects(working, tiles, index)
   const clampX = (v) => (v < 0 ? 0 : v > W - 1 ? W - 1 : v)
   const clampY = (v) => (v < 0 ? 0 : v > H - 1 ? H - 1 : v)
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let r = 0; let g = 0; let b = 0
+  for (let y = 0; y < r.height; y++) {
+    for (let x = 0; x < r.width; x++) {
+      if (inRects(known, r.x + x, r.y + y)) continue
+      let R = 0; let G = 0; let B = 0
       for (let j = 0; j < ny; j++) {
         const cy = clampY(oy + (y + (j + 0.5) / ny) * ky - 0.5)
         const y0 = Math.floor(cy); const y1 = Math.min(H - 1, y0 + 1); const fy = cy - y0
         for (let i = 0; i < nx; i++) {
           const cx = clampX(ox + (x + (i + 0.5) / nx) * kx - 0.5)
           const x0 = Math.floor(cx); const x1 = Math.min(W - 1, x0 + 1); const fx = cx - x0
-          const a = (y0 * W + x0) * 4; const bb = (y0 * W + x1) * 4; const c = (y1 * W + x0) * 4; const e = (y1 * W + x1) * 4
+          const a = (y0 * W + x0) * 4; const b = (y0 * W + x1) * 4; const c = (y1 * W + x0) * 4; const e = (y1 * W + x1) * 4
           const w00 = (1 - fx) * (1 - fy); const w10 = fx * (1 - fy); const w01 = (1 - fx) * fy; const w11 = fx * fy
-          r += src[a] * w00 + src[bb] * w10 + src[c] * w01 + src[e] * w11
-          g += src[a + 1] * w00 + src[bb + 1] * w10 + src[c + 1] * w01 + src[e + 1] * w11
-          b += src[a + 2] * w00 + src[bb + 2] * w10 + src[c + 2] * w01 + src[e + 2] * w11
+          R += src[a] * w00 + src[b] * w10 + src[c] * w01 + src[e] * w11
+          G += src[a + 1] * w00 + src[b + 1] * w10 + src[c + 1] * w01 + src[e + 1] * w11
+          B += src[a + 2] * w00 + src[b + 2] * w10 + src[c + 2] * w01 + src[e + 2] * w11
         }
       }
-      const o = (y * w + x) * 4
-      d[o] = Math.round(r / n); d[o + 1] = Math.round(g / n); d[o + 2] = Math.round(b / n); d[o + 3] = 255
+      const o = ((r.y + y) * CW + r.x + x) * 4
+      d[o] = Math.round(R / n); d[o + 1] = Math.round(G / n); d[o + 2] = Math.round(B / n); d[o + 3] = 255
     }
   }
-  const source = await Jimp.read(Buffer.from(workingSourceBytes))
-  if (source.bitmap.width !== working.source.width || source.bitmap.height !== working.source.height) {
-    throw new Error('stored working source has the wrong size')
+  return { composite: await comp.deflateLevel(1).getBufferAsync(Jimp.MIME_PNG), outputSize: { width: W, height: H }, outputScale: Math.round(sx * 10000) / 10000 }
+}
+
+/** The finished composite as the result JPEG (exactly working.size). */
+async function finalImage (compositeBytes, working) {
+  const Jimp = jimp()
+  const comp = await Jimp.read(Buffer.from(compositeBytes))
+  if (comp.bitmap.width !== working.size.width || comp.bitmap.height !== working.size.height) throw new Error('composite has the wrong size')
+  return comp.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG)
+}
+
+/**
+ * Starts the workflow run of tile `index`: base / mask from the current composite,
+ * written to Files, read-only presigned URLs, ONE batch. Never logs a URL.
+ *   ctx: { files, client, cfg, jobId, working, tiles, canvas, prompt }
+ * Returns { batchId, resultUrl, paths, fit } — or throws (the batch is cancelled if its
+ * result link is unexpected).
+ */
+async function startTile (ctx, compositeBytes, index) {
+  const { base, mask, fit } = await composeTile(compositeBytes, ctx.working, ctx.tiles, index, ctx.canvas)
+  const paths = { base: workPath(ctx.jobId, `tile${index + 1}-base.jpg`), mask: workPath(ctx.jobId, `tile${index + 1}-mask.png`) }
+  await ctx.files.write(paths.base, base)
+  await ctx.files.write(paths.mask, mask)
+  const urls = {
+    base: await ctx.files.generatePresignURL(paths.base, { expiryInSeconds: READ_URL_SECONDS, permissions: 'r' }),
+    mask: await ctx.files.generatePresignURL(paths.mask, { expiryInSeconds: READ_URL_SECONDS, permissions: 'r' })
   }
-  dst.composite(source, working.inset.left, working.inset.top)
-  return {
-    bytes: await dst.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG),
-    size: { width: w, height: h },
-    outputSize: { width: W, height: H },
-    outputScale: Math.round(sx * 10000) / 10000
+  const body = buildExtensionBatch(ctx.cfg, urls, ctx.prompt)
+  const batch = await ctx.client.submitBody(body)
+  const resultUrl = ctx.trustedResultUrl(batch.resultHref, batch.batchId)
+  if (!resultUrl) {
+    try { await ctx.client.cancel(batch.batchId) } catch (e) { /* best effort: ignored */ }
+    throw new Error('the Workflow API returned an unexpected result link — extension cancelled')
   }
+  const promptSent = !!ctx.cfg.promptNodeId && body.workflow.inputs[0].some((x) => x.node_id === ctx.cfg.promptNodeId)
+  return { batchId: batch.batchId, resultUrl, paths, fit, promptSent }
 }
 
 /** Downloads the generated image (allowed host only, size-limited). Never logs the URL. */
@@ -287,6 +340,7 @@ async function cleanupOld (files, now, logger) {
 module.exports = {
   JOB_ID, JOB_PREFIX, WORK_PREFIX, RESULT_PREFIX, READ_URL_SECONDS, RESULT_URL_SECONDS, KEEP_HOURS, MAX_JOB_MINUTES, MAX_FINISH_ATTEMPTS, ENGINE,
   DEFAULT_OUTPUT_HOSTS, canvasMath,
-  newJobId, jobPath, workPath, resultPath, extensionConfig, composeInputs, buildExtensionBatch, allowedOutputUrl, outputUrlFromView,
-  mapOutputToWorking, downloadOutput, cleanupOld
+  newJobId, jobPath, workPath, resultPath, extensionConfig, buildExtensionBatch, allowedOutputUrl, outputUrlFromView,
+  MAX_TILES, knownRects, initialComposite, composeTile, applyTileOutput, finalImage, startTile,
+  downloadOutput, cleanupOld
 }
