@@ -186,7 +186,7 @@ Workflow and its checks.
 ## Verification of the published workflow (read-only, 2026-11-19)
 
 `GET /workflows?workflowId=6a7d8472-211f-4134-a5d0-e97033fe7c84&scope=org` → HTTP 200. **"Image Extension"**,
-published 2026-11-19 15:02 UTC, version 2.0.1, 0 executions. The redacted definition is in
+republished 2026-11-19 16:27 UTC **without Write files** (first published 15:02 UTC), version 2.0.1, 0 executions. Node IDs unchanged; default sample images removed. The redacted definition is in
 `territory-app/test/fixtures/extension/workflow-definition.json`.
 
 | Node | Type | Connection | Backend input |
@@ -194,8 +194,7 @@ published 2026-11-19 15:02 UTC, version 2.0.1, 0 executions. The redacted defini
 | `node-1795094621784-xd8xwyo8f` | input-images (default sample `base.png`) | `outputs` → Expand `input-images` (jpeg / png / webp, required) | `EXTENSION_BASE_NODE_ID`, sent as JPEG |
 | `node_1795099822217_dwmovjjxz_5_qnq49o` | input-images (default sample `mask.png`) | `outputs` → Expand `masks` (**png only**) | `EXTENSION_MASK_NODE_ID`, sent as PNG |
 | `node-1795094905420-qr8lb2ct8` | input-text, default text **empty** | `outputs` → Expand `prompt` (text/plain) | `EXTENSION_PROMPT_NODE_ID`, left out when no prompt |
-| `node_1795094626796_sb6863sgc_1_imrgug` | gen-expand **width 2048, height 2048** | `output` → write-files | `EXTENSION_OUTPUT_NODE_ID` |
-| `node_1795094640168_z6bs4ybi8_2_nn674i` | write-files → "yourFiles" | — | not used |
+| `node_1795094626796_sb6863sgc_1_imrgug` | gen-expand **width 2048, height 2048**, the **last executed step**, named the batch deliverable (`batchZipEndpoints`) | `output` → Preview (UI only, not executed) | `EXTENSION_OUTPUT_NODE_ID` |
 
 ## 5 · Output contract without Write files
 
@@ -282,8 +281,6 @@ To remove the package completely: `aio runtime package delete territory-app-exte
 three actions). `territory-app` is unaffected either way.
 
 ## Decisions for you
-* **Write files:** with the contract above, you can remove it and republish whenever you like. I re-verify the
-  definition afterwards. The live test can also run with it in place: the backend still uses the Expand output
-  when only Write files fails.
+* **Write files:** removed and republished (16:27 UTC); verified, no configuration change needed.
 * **Canvas:** 2048 × 2048 for the initial test, as agreed.
 * **Legacy `subject-mask` / `subject-status`:** unchanged, as agreed.
