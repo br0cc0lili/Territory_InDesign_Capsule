@@ -36,7 +36,11 @@ const RESULT_PREFIX = 'image-extension/results/'
 const READ_URL_SECONDS = 20 * 60 // the workflow fetches base + mask when its run starts
 const RESULT_URL_SECONDS = 30 * 60 // the plugin downloads the result right after succeeded
 const KEEP_HOURS = 24 // jobs / results older than this are removed (best effort)
-const MAX_JOB_MINUTES = 15 // a run still going after this is cancelled
+// A run still going after this is cancelled (EXTENSION_MAX_JOB_MINUTES, 3–30). The plugin
+// learns it from the probe and waits this long + a margin, so it never gives up on a run
+// the backend is still waiting for.
+const MAX_JOB_MINUTES = 15
+const ENGINE = 'creative-workflow'
 const MAX_FINISH_ATTEMPTS = 3 // result view / download / mapping failures before giving up
 const MAX_OUTPUT_BYTES = 60 * 1024 * 1024
 const ASPECT_TOLERANCE = 0.005 // = the plugin's CONFIG.extension.aspectTolerance
@@ -45,8 +49,10 @@ const WHITE = 0xffffffff
 const JPEG_QUALITY = 95
 const NODE_ID = /^[A-Za-z0-9_.-]{1,120}$/
 // Where the workflow's generated images may be downloaded from (Adobe / Firefly
-// storage). Overridable with EXTENSION_OUTPUT_HOSTS (comma-separated suffixes).
-const DEFAULT_OUTPUT_HOSTS = ['.blob.core.windows.net', '.amazonaws.com', '.adobe.io', '.adobe.com', '.adobe.net']
+// storage). Overridable with EXTENSION_OUTPUT_HOSTS (comma-separated; ".suffix" or an exact host).
+// firefly.azureedge.net: the host the Workflow API uses for image assets in result views
+// (seen in the placement workflow's result view) — exact host only, not *.azureedge.net.
+const DEFAULT_OUTPUT_HOSTS = ['.blob.core.windows.net', '.amazonaws.com', '.adobe.io', '.adobe.com', '.adobe.net', 'firefly.azureedge.net']
 
 const newJobId = () => 'EXJ_' + crypto.randomBytes(8).toString('hex')
 const jobPath = (jobId) => `${JOB_PREFIX}${jobId}.json`
@@ -67,7 +73,8 @@ function extensionConfig (params) {
     canvas: canvasMath.validCanvas({ width: Number(params.EXTENSION_CANVAS_WIDTH), height: Number(params.EXTENSION_CANVAS_HEIGHT) }),
     // sent to the prompt node when the designer gave no prompt; empty = the prompt input is left out
     emptyPrompt: String(params.EXTENSION_EMPTY_PROMPT || '').trim().slice(0, 1024),
-    outputHosts: String(params.EXTENSION_OUTPUT_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+    outputHosts: String(params.EXTENSION_OUTPUT_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    maxJobMinutes: Math.min(30, Math.max(3, Math.round(Number(params.EXTENSION_MAX_JOB_MINUTES) || MAX_JOB_MINUTES)))
   }
   if (!cfg.outputHosts.length) cfg.outputHosts = DEFAULT_OUTPUT_HOSTS.slice()
   if (!/^[0-9a-f-]{36}$/.test(cfg.workflowId) || !NODE_ID.test(cfg.baseNodeId) || !NODE_ID.test(cfg.maskNodeId)) {
@@ -151,7 +158,10 @@ function urlsIn (content, depth) {
  * The generated image's URL from the batch result view (format=preview):
  *   { outputs: [ { asset_index, status, outputs: [ { node_id, status, content } ] } ] }
  * Prefers the configured output node; otherwise the only node with an image URL.
- * Returns { url } | { error }.
+ * A run reported failed only because of a step AFTER the configured output node
+ * (e.g. a Write files step that needs end-user authorization) still delivers the
+ * Expand Image output when that node itself completed — returned with a warning.
+ * Returns { url, warning? } | { error }.
  */
 function outputUrlFromView (view, cfg) {
   const runs = view && Array.isArray(view.outputs) ? view.outputs.filter(isObj) : null
@@ -159,9 +169,16 @@ function outputUrlFromView (view, cfg) {
   const run = runs.find((r) => Number(r.asset_index) === 0) || (runs.length === 1 ? runs[0] : null)
   if (!run) return { error: 'no result for this extension' }
   const status = String(run.status || '')
-  if (status && !['completed', 'success'].includes(status)) return { error: `workflow run ${status}${run.error ? ': ' + String(run.error).slice(0, 200) : ''}` }
   const nodes = Array.isArray(run.outputs) ? run.outputs.filter(isObj) : []
   const allowed = (n) => urlsIn(n.content, 0).map((u) => allowedOutputUrl(u, cfg.outputHosts)).filter(Boolean)
+  const done = (s) => ['completed', 'success'].includes(String(s || ''))
+  if (status && !done(status)) {
+    const out = cfg.outputNodeId && nodes.find((n) => n.node_id === cfg.outputNodeId)
+    const urls = out && done(out.status) ? allowed(out) : []
+    if (!urls.length) return { error: `workflow run ${status}${run.error ? ': ' + String(run.error).slice(0, 200) : ''}` }
+    const failedSteps = nodes.filter((n) => n.status && !done(n.status)).map((n) => n.node_id).join(', ')
+    return { url: urls[0], warning: `run ${status} after the Expand Image step completed (${failedSteps || 'no step named'})` }
+  }
   let candidates
   if (cfg.outputNodeId) {
     const node = nodes.find((n) => n.node_id === cfg.outputNodeId)
@@ -268,7 +285,7 @@ async function cleanupOld (files, now, logger) {
 }
 
 module.exports = {
-  JOB_ID, JOB_PREFIX, WORK_PREFIX, RESULT_PREFIX, READ_URL_SECONDS, RESULT_URL_SECONDS, KEEP_HOURS, MAX_JOB_MINUTES, MAX_FINISH_ATTEMPTS,
+  JOB_ID, JOB_PREFIX, WORK_PREFIX, RESULT_PREFIX, READ_URL_SECONDS, RESULT_URL_SECONDS, KEEP_HOURS, MAX_JOB_MINUTES, MAX_FINISH_ATTEMPTS, ENGINE,
   DEFAULT_OUTPUT_HOSTS, canvasMath,
   newJobId, jobPath, workPath, resultPath, extensionConfig, composeInputs, buildExtensionBatch, allowedOutputUrl, outputUrlFromView,
   mapOutputToWorking, downloadOutput, cleanupOld

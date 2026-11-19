@@ -352,3 +352,113 @@ describe('canvas mapping at production size', () => {
     expect(ms).toBeLessThan(60000)
   }, 120000)
 })
+
+describe('published workflow "Image Extension" ↔ Stage configuration', () => {
+  const yaml = require('js-yaml')
+  const def = require('./fixtures/extension/workflow-definition.json')
+  const app = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'app.config.yaml'), 'utf8'))
+  const actions = app.application.runtimeManifest.packages['territory-app'].actions
+  const ext = (a) => Object.fromEntries(Object.entries(actions[a].inputs).filter(([k]) => k.startsWith('EXTENSION_')))
+  const node = (id) => def.actions.find((a) => a.actionId === id)
+  const into = (id) => def.connections.filter((c) => c.connectionSource === id).map(({ connectionSource, sourcePort, connectionTarget, targetPort }) => ({ connectionSource, sourcePort, connectionTarget, targetPort }))
+
+  test('expand-image and expand-status use the same EXTENSION_* settings', () => {
+    expect(ext('expand-image')).toEqual(ext('expand-status'))
+    expect(ext('expand-image').EXTENSION_WORKFLOW_ID).toBe(def.workflowId)
+    expect(def.workflowSource).toBe('published')
+  })
+  test('node ids and connections: base → Expand input-images, mask → masks (PNG), text → prompt; output = Expand image 2048 × 2048', () => {
+    const c = xw.extensionConfig({ ...ext('expand-image') })
+    const expand = node(c.outputNodeId)
+    expect(expand.actionType).toBe('gen-expand')
+    expect(expand.parameters).toEqual({ width: c.canvas.width, height: c.canvas.height })
+    expect(node(c.baseNodeId).actionType).toBe('input-images')
+    expect(into(c.baseNodeId)).toEqual([{ connectionSource: c.baseNodeId, sourcePort: 'outputs', connectionTarget: c.outputNodeId, targetPort: 'input-images' }])
+    expect(node(c.maskNodeId).actionType).toBe('input-images')
+    expect(into(c.maskNodeId)).toEqual([{ connectionSource: c.maskNodeId, sourcePort: 'outputs', connectionTarget: c.outputNodeId, targetPort: 'masks' }])
+    expect(node(c.promptNodeId).actionType).toBe('input-text')
+    expect(into(c.promptNodeId)).toEqual([{ connectionSource: c.promptNodeId, sourcePort: 'outputs', connectionTarget: c.outputNodeId, targetPort: 'prompt' }])
+    // port formats: the base is sent as JPEG, the mask as PNG
+    const port = (n) => expand.inputs.find((i) => i.name === n)
+    expect(port('input-images').mimeTypes).toContain('image/jpeg')
+    expect(port('masks').mimeTypes).toEqual(['image/png'])
+    expect(port('prompt').mimeTypes).toContain('text/plain')
+  })
+  test('every image input of the workflow is filled by the batch (its default sample images are never used); the prompt default is empty', () => {
+    const c = xw.extensionConfig({ ...ext('expand-image') })
+    const body = xw.buildExtensionBatch(c, { base: 'https://x.example/b', mask: 'https://x.example/m' }, '')
+    const sent = new Set(body.workflow.inputs[0].map((n) => n.node_id))
+    for (const a of def.actions.filter((x) => x.actionType === 'input-images')) expect(sent.has(a.actionId)).toBe(true)
+    const text = node(c.promptNodeId)
+    expect(text.parameters.content).toBe('') // left out when the designer gives no prompt → empty default
+    expect(sent.has(c.promptNodeId)).toBe(false)
+    expect(body.workflow.inputs[0]).toHaveLength(2)
+  })
+  test('the workflow has a Write files step after Expand image (needs end-user auth) — the Expand output is still used if only that step fails', () => {
+    const c = xw.extensionConfig({ ...ext('expand-image') })
+    const write = def.actions.find((a) => a.actionType === 'write-files')
+    expect(def.connections.some((x) => x.connectionSource === c.outputNodeId && x.connectionTarget === write.actionId)).toBe(true)
+    const v = {
+      outputs: [{
+        asset_index: 0,
+        status: 'failed',
+        outputs: [
+          { node_id: c.baseNodeId, status: 'completed', content: { presignedUrl: 'https://firefly.azureedge.net/ns/image-extension/work/base.jpg?sig=1', mimeType: 'image/jpeg' } },
+          { node_id: c.outputNodeId, status: 'completed', content: { id: 'x', presignedUrl: 'https://firefly.azureedge.net/gen/expanded.png?sig=2', mimeType: 'image/png', metadata: { current: { url: 'firefly.azureedge.net/gen/expanded.png', width: 2048, height: 2048 } } } },
+          { node_id: write.actionId, status: 'failed', content: null }
+        ]
+      }]
+    }
+    const r = xw.outputUrlFromView(v, c)
+    expect(r.url).toBe('https://firefly.azureedge.net/gen/expanded.png?sig=2')
+    expect(r.warning).toMatch(new RegExp(write.actionId))
+    // but a failed Expand step is never accepted
+    v.outputs[0].outputs[1].status = 'failed'
+    expect(xw.outputUrlFromView(v, c).error).toMatch(/workflow run failed/)
+  })
+  test('result view in the Workflow API shape (content object + metadata, as in the placement workflow): the Expand output, not the input echoes', () => {
+    const c = xw.extensionConfig({ ...ext('expand-image') })
+    const v = {
+      outputs: [{
+        asset_index: 0,
+        status: 'completed',
+        outputs: [
+          { node_id: c.baseNodeId, status: 'completed', content: { presignedUrl: 'https://firefly.azureedge.net/ns/base.jpg?sig=1' } },
+          { node_id: c.maskNodeId, status: 'completed', content: { presignedUrl: 'https://firefly.azureedge.net/ns/mask.png?sig=1' } },
+          { node_id: c.outputNodeId, status: 'completed', content: { presignedUrl: 'https://firefly.azureedge.net/gen/out.jpg?sig=3', metadata: { current: { width: 2048, height: 2048 } } } }
+        ]
+      }]
+    }
+    expect(xw.outputUrlFromView(v, c)).toEqual({ url: 'https://firefly.azureedge.net/gen/out.jpg?sig=3' })
+    expect(xw.allowedOutputUrl('https://evil.azureedge.net/x.png', c.outputHosts)).toBeNull() // exact host only
+  })
+})
+
+describe('engine probe (plugin preflight) and job time limit', () => {
+  test('probe: engine creative-workflow + canvas + time limit; no Workflow call, no files', async () => {
+    const files = fakeFiles(); const workflow = fakeWorkflow()
+    const r = await expandStatus.main({ ...base, probe: true }, { files, workflow })
+    expect(r.body).toEqual({ engine: 'creative-workflow', configured: true, canvas: { width: 256, height: 256 }, maxJobMinutes: 15 })
+    expect(workflow.status).not.toHaveBeenCalled()
+    expect(files.list).not.toHaveBeenCalled()
+  })
+  test('probe on an unconfigured (disabled) backend: configured false with the reason; still needs the plugin key', async () => {
+    const r = await expandStatus.main({ ...base, EXTENSION_WORKFLOW_ID: '', probe: true }, { files: fakeFiles() })
+    expect(r.body).toMatchObject({ engine: 'creative-workflow', configured: false })
+    expect(r.body.reason).toMatch(/not configured/)
+    const k = await expandStatus.main({ ...base, __ow_headers: {}, probe: true }, { files: fakeFiles() })
+    expect(k.error.statusCode).toBe(401)
+  })
+  test('EXTENSION_MAX_JOB_MINUTES: the backend waits that long (clamped 3–30) before cancelling', async () => {
+    expect(xw.extensionConfig({ ...base, EXTENSION_MAX_JOB_MINUTES: 20 }).maxJobMinutes).toBe(20)
+    expect(xw.extensionConfig({ ...base, EXTENSION_MAX_JOB_MINUTES: 99 }).maxJobMinutes).toBe(30)
+    expect(xw.extensionConfig({ ...base, EXTENSION_MAX_JOB_MINUTES: 1 }).maxJobMinutes).toBe(3)
+    const { r, files, workflow } = await startJob({}, { now: Date.parse('2026-11-19T10:00:00Z') })
+    const p = { ...base, EXTENSION_MAX_JOB_MINUTES: 20, jobId: r.body.jobId }
+    let s = await expandStatus.main(p, { files, workflow, now: Date.parse('2026-11-19T10:19:00Z') })
+    expect(s.body.status).toBe('running')
+    s = await expandStatus.main(p, { files, workflow, now: Date.parse('2026-11-19T10:21:00Z') })
+    expect(s.body.status).toBe('failed')
+    expect(s.body.error).toMatch(/after 20 minutes/)
+  })
+})

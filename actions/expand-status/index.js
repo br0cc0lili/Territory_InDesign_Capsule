@@ -10,6 +10,12 @@
 *   succeeded: { status: "succeeded", jobId, outputUrl, size: working.size, outputSize, outputScale }
 *   failed:    { status: "failed", jobId, error }
 *
+* Probe (JSON): { probe: true } → { engine: "creative-workflow", configured, canvas, maxJobMinutes, reason? }
+*   No Workflow call, no generation. The plugin asks this before every new generation:
+*   it starts one only if the backend answers engine "creative-workflow", is configured
+*   and uses the same canvas — a backend that would generate any other way (e.g. an older
+*   direct-Firefly deployment) is never used. maxJobMinutes sets the plugin's wait time.
+*
 * When the batch completes: the result view (Adobe's link stored with the job,
 * re-checked) gives the generated canvas; it is downloaded (allowed storage
 * hosts only), mapped back to exactly working.size with the source rectangle on
@@ -44,6 +50,14 @@ async function main (params, deps) {
 
   const gate = checkPluginKey(params)
   if (gate) return errorResponse(401, gate, logger)
+  if (params.probe === true) {
+    try {
+      const c = xw.extensionConfig(params)
+      return { statusCode: 200, body: { engine: xw.ENGINE, configured: true, canvas: c.canvas, maxJobMinutes: c.maxJobMinutes } }
+    } catch (e) {
+      return { statusCode: 200, body: { engine: xw.ENGINE, configured: false, reason: e.message } }
+    }
+  }
   const jobId = String(params.jobId || '')
   if (!xw.JOB_ID.test(jobId)) return errorResponse(400, 'invalid jobId', logger)
   let cfg
@@ -97,15 +111,15 @@ async function main (params, deps) {
   let st
   try { st = await client.status(record.batchId) } catch (e) {
     logger.warn(`expand-status: status of ${record.batchId} unavailable: ${clean(e && e.message)}`)
-    if (ageMin <= xw.MAX_JOB_MINUTES) return { statusCode: 200, body: { status: 'running', jobId, note: 'Workflow status unavailable — retrying' } }
+    if (ageMin <= cfg.maxJobMinutes) return { statusCode: 200, body: { status: 'running', jobId, note: 'Workflow status unavailable — retrying' } }
     return fail('Workflow status unavailable')
   }
   const status = String(st.status || '').toLowerCase()
   const progress = wf.progressOf(st)
   if (wf.TERMINAL.indexOf(status) === -1) {
-    if (ageMin <= xw.MAX_JOB_MINUTES) return { statusCode: 200, body: { status: 'running', jobId, progress } }
+    if (ageMin <= cfg.maxJobMinutes) return { statusCode: 200, body: { status: 'running', jobId, progress } }
     try { await client.cancel(record.batchId) } catch (e) { /* best effort: ignored */ }
-    return fail(`extension timed out after ${xw.MAX_JOB_MINUTES} minutes`, 'cancelled')
+    return fail(`extension timed out after ${cfg.maxJobMinutes} minutes`, 'cancelled')
   }
 
   // completed / failed / cancelled: read the result view
@@ -122,6 +136,7 @@ async function main (params, deps) {
   try { found = xw.outputUrlFromView(await client.result(resultUrl), cfg) } catch (e) {
     return retry(`Workflow result unavailable: ${clean(e && e.message)}`)
   }
+  if (found.warning) logger.warn(`expand-status: job ${jobId}: ${found.warning}`)
   if (found.error) {
     if (status !== 'completed') return fail(`workflow batch ${status}: ${found.error}`, status)
     return fail(found.error)

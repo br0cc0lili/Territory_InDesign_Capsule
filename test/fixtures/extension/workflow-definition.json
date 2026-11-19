@@ -1,0 +1,179 @@
+{
+  "_comment": "Published workflow \"Image Extension\" read with GET /workflows?workflowId=…&scope=org on 2026-11-19 (read-only). Default sample URLs and the storage path are redacted.",
+  "workflowId": "6a7d8472-211f-4134-a5d0-e97033fe7c84",
+  "version": "2.0.1",
+  "publishedDate": "2026-11-19T15:02:57.511Z",
+  "workflowSource": "published",
+  "actions": [
+    {
+      "actionId": "node-1795094621784-xd8xwyo8f",
+      "actionType": "input-images",
+      "name": "Input images",
+      "parameters": {
+        "images": [
+          {
+            "name": "base.png",
+            "storageType": "external",
+            "mimeType": "image/png",
+            "sourceUrl": "<redacted default sample>"
+          }
+        ],
+        "assetNameHints": [
+          "base.png"
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "outputs",
+          "mimeTypes": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ]
+        }
+      ]
+    },
+    {
+      "actionId": "node_1795094626796_sb6863sgc_1_imrgug",
+      "actionType": "gen-expand",
+      "name": "Expand image",
+      "parameters": {
+        "width": 2048,
+        "height": 2048
+      },
+      "inputs": [
+        {
+          "name": "input-images",
+          "mimeTypes": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ],
+          "required": true
+        },
+        {
+          "name": "masks",
+          "mimeTypes": [
+            "image/png"
+          ],
+          "required": false
+        },
+        {
+          "name": "prompt",
+          "mimeTypes": [
+            "text/plain"
+          ],
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "mimeTypes": [
+            "image/jpeg",
+            "image/png"
+          ]
+        }
+      ]
+    },
+    {
+      "actionId": "node_1795094640168_z6bs4ybi8_2_nn674i",
+      "actionType": "write-files",
+      "name": "write-files",
+      "parameters": {
+        "storageDestination": "yourFiles",
+        "exportTarget": {
+          "path": "<redacted>"
+        }
+      },
+      "inputs": [
+        {
+          "name": "inputs",
+          "mimeTypes": [
+            "*/*"
+          ],
+          "required": true
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "actionId": "node-1795094905420-qr8lb2ct8",
+      "actionType": "input-text",
+      "name": "Input text",
+      "parameters": {
+        "content": "",
+        "text": ""
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "outputs",
+          "mimeTypes": [
+            "text/plain"
+          ]
+        }
+      ]
+    },
+    {
+      "actionId": "node_1795099822217_dwmovjjxz_5_qnq49o",
+      "actionType": "input-images",
+      "name": "Input images",
+      "parameters": {
+        "images": [
+          {
+            "name": "mask.png",
+            "storageType": "external",
+            "mimeType": "image/png",
+            "sourceUrl": "<redacted default sample>"
+          }
+        ],
+        "assetNameHints": [
+          "mask.png"
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "outputs",
+          "mimeTypes": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ]
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "connectionId": "e-node-1795094621784-xd8xwyo8f-outputs-node_1795094626796_sb6863sgc_1_imrgug-input-images",
+      "connectionSource": "node-1795094621784-xd8xwyo8f",
+      "sourcePort": "outputs",
+      "connectionTarget": "node_1795094626796_sb6863sgc_1_imrgug",
+      "targetPort": "input-images"
+    },
+    {
+      "connectionId": "e-node_1795094626796_sb6863sgc_1_imrgug-output-node_1795094640168_z6bs4ybi8_2_nn674i-inputs",
+      "connectionSource": "node_1795094626796_sb6863sgc_1_imrgug",
+      "sourcePort": "output",
+      "connectionTarget": "node_1795094640168_z6bs4ybi8_2_nn674i",
+      "targetPort": "inputs"
+    },
+    {
+      "connectionId": "xy-edge__node-1795094905420-qr8lb2ct8outputs-node_1795094626796_sb6863sgc_1_imrgugprompt",
+      "connectionSource": "node-1795094905420-qr8lb2ct8",
+      "sourcePort": "outputs",
+      "connectionTarget": "node_1795094626796_sb6863sgc_1_imrgug",
+      "targetPort": "prompt"
+    },
+    {
+      "connectionId": "xy-edge__node_1795099822217_dwmovjjxz_5_qnq49ooutputs-node_1795094626796_sb6863sgc_1_imrgugmasks",
+      "connectionSource": "node_1795099822217_dwmovjjxz_5_qnq49o",
+      "sourcePort": "outputs",
+      "connectionTarget": "node_1795094626796_sb6863sgc_1_imrgug",
+      "targetPort": "masks"
+    }
+  ]
+}
