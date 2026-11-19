@@ -439,3 +439,5 @@ The Stage actions (`subject-upload-url`, `subject-mask`, `subject-status`) are n
   - Review warnings, product status and Image Extension records identical;
   - 10 JPGs byte-identical.
 - **Restored:** the synthetic template (hash identical to before), the Capsule data (unchanged), the panel settings and network. The Stage actions and workflows are unchanged.
+
+**Open Workflow ↗ configured (2026-11-19).** `openWorkflow.builderUrl` = `https://firefly.adobe.com/production/generate?activeTool=tool-agentic-workflow&workflowId=2d69b6ea-70a5-4119-b930-3d5e15ceff4e`, the Subject Detection workflow, address supplied by the user. The button is disabled when the URL's `workflowId` differs from the configured `workflowId`. Verified in the panel: the exact address is passed to `shell.openExternal` and no network call is made.

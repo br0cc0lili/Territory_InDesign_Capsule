@@ -969,11 +969,13 @@ async function loadWorkflowLinks() {
     try {
         const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
         const cfg = JSON.parse(await (await folder.getEntry("workflow.config.json")).read());
-        const sd = (cfg && cfg.subjectDetection) || {};
+        const sd = (cfg && (cfg.openWorkflow || cfg.subjectDetection)) || {}; // (subjectDetection: earlier name)
         const url = String(sd.builderUrl || "").trim();
         const host = ((/^https:\/\/([^\/?#:@]+)(?::\d+)?(?:[\/?#]|$)/i.exec(url) || [])[1] || "").toLowerCase(); // (no URL class needed)
-        if (!url) detectionWorkflowLink = { reason: "Set subjectDetection.builderUrl in plugin/workflow.config.json (copy the address of the published Subject Detection workflow from Workflow Builder)." };
+        if (!url) detectionWorkflowLink = { reason: "Set openWorkflow.builderUrl in plugin/workflow.config.json (copy the workflow's address from Workflow Builder)." };
         else if (!/^https:\/\//i.test(url) || !/(^|\.)adobe\.com$/i.test(host)) detectionWorkflowLink = { reason: "workflow.config.json: builderUrl must be an https address on adobe.com." };
+        else if (sd.workflowId && /[?&]workflowId=/i.test(url) && !new RegExp("[?&]workflowId=" + String(sd.workflowId).replace(/[^0-9a-f-]/gi, "") + "(&|#|$)", "i").test(url))
+            detectionWorkflowLink = { reason: "workflow.config.json: builderUrl opens a different workflow than workflowId." };
         else detectionWorkflowLink = { url, workflowId: sd.workflowId || "", name: sd.name || "" };
     } catch (e) {
         detectionWorkflowLink = { reason: "plugin/workflow.config.json is missing or not valid JSON." };
@@ -981,7 +983,7 @@ async function loadWorkflowLinks() {
     if (el.btnOpenWorkflow) {
         el.btnOpenWorkflow.disabled = !detectionWorkflowLink.url;
         el.btnOpenWorkflow.setAttribute("title", detectionWorkflowLink.url
-            ? `Opens the published Subject Detection workflow${detectionWorkflowLink.name ? " (" + detectionWorkflowLink.name + ")" : ""} in Workflow Builder in your browser. Runs nothing — no detection, no credits.`
+            ? `Open Workflow ↗ — ${detectionWorkflowLink.name || "the published Creative Workflow"} in Workflow Builder, in your browser. Runs nothing — no detection, no credits.`
             : detectionWorkflowLink.reason);
     }
     return detectionWorkflowLink;
@@ -991,7 +993,7 @@ async function openDetectionWorkflow() {
     const link = detectionWorkflowLink || await loadWorkflowLinks();
     if (!link.url) { setCapsuleMessage(link.reason); return; }
     try {
-        await require("uxp").shell.openExternal(link.url, "Open the Subject Detection workflow in Workflow Builder");
+        await require("uxp").shell.openExternal(link.url, "Open the Creative Workflow in Workflow Builder");
     } catch (e) {
         setCapsuleMessage("Couldn't open the browser: " + errorText(e));
     }

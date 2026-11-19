@@ -240,10 +240,16 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     pluginFiles["workflow.config.json"] = cfgOf("");
     await P.loadWorkflowLinks();
     await nodes["btn-open-workflow"].fire("click");
-    ok(nodes["btn-open-workflow"].disabled === true && opened.length === 0 && /Set subjectDetection\.builderUrl in plugin\/workflow\.config\.json/.test(text("capsule-message")),
+    ok(nodes["btn-open-workflow"].disabled === true && opened.length === 0 && /Set openWorkflow\.builderUrl in plugin\/workflow\.config\.json/.test(text("capsule-message")),
         "no builderUrl → disabled, nothing opened, how to configure it is shown");
     for (const bad of ["http://firefly.adobe.com/x", "https://adobe.com.evil.example/x", "javascript:alert(1)"]) { pluginFiles["workflow.config.json"] = cfgOf(bad); await P.loadWorkflowLinks(); if (!nodes["btn-open-workflow"].disabled) ok(false, "accepted " + bad); }
     ok(true, "builderUrl must be https on adobe.com (http / look-alike host / javascript: refused)");
+    pluginFiles["workflow.config.json"] = JSON.stringify({ openWorkflow: { workflowId: "0af4149c-70c1-4f9c-8c6a-bfd5ab718c16", builderUrl: "https://firefly.adobe.com/x?workflowId=2d69b6ea-70a5-4119-b930-3d5e15ceff4e" } });
+    await P.loadWorkflowLinks();
+    ok(nodes["btn-open-workflow"].disabled === true, "builderUrl whose workflowId differs from the configured workflowId → refused");
+    pluginFiles["workflow.config.json"] = fs.readFileSync(PLUGIN + "/workflow.config.json", "utf8");
+    await P.loadWorkflowLinks();
+    ok(nodes["btn-open-workflow"].disabled === false, "the committed workflow.config.json (openWorkflow → Subject Detection 2d69b6ea…) is accepted");
     const URL_ = "https://example.adobe.com/test-workflow-builder-address";
     pluginFiles["workflow.config.json"] = cfgOf(URL_);
     await P.loadWorkflowLinks();
