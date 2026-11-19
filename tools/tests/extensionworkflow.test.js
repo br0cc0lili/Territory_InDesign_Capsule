@@ -13,7 +13,7 @@ const os = require("os");
 const Module = require("module");
 const REPO = path.resolve(__dirname, "../..");
 const APP = process.env.TERRITORY_APP_DIR || path.join(os.homedir(), "territory-app");
-if (!fs.existsSync(path.join(APP, "actions/expand-image/index.js")) || !fs.existsSync(path.join(APP, "node_modules/jimp"))) {
+if (!fs.existsSync(path.join(APP, "actions/extension-workflow/expand-image.js")) || !fs.existsSync(path.join(APP, "node_modules/jimp"))) {
     console.log("SKIP territory-app checkout (with node_modules) not found — end-to-end extension test not run");
     console.log("all passed");
     process.exit(0);
@@ -38,8 +38,9 @@ const ext = require(REPO + "/plugin/js/imageextension.js");
 const render = require(REPO + "/plugin/js/render.js");
 const Jimp = require(path.join(APP, "node_modules/jimp"));
 const getUploadUrl = require(path.join(APP, "actions/get-upload-url/index.js"));
-const expandImage = require(path.join(APP, "actions/expand-image/index.js"));
-const expandStatus = require(path.join(APP, "actions/expand-status/index.js"));
+// the Creative Workflow versions (Runtime package territory-app-extension)
+const expandImage = require(path.join(APP, "actions/extension-workflow/expand-image.js"));
+const expandStatus = require(path.join(APP, "actions/extension-workflow/expand-status.js"));
 const xw = require(path.join(APP, "actions/image-extension/workflow-extension.js"));
 
 const KEY = "offline-test-key";
@@ -88,8 +89,15 @@ global.fetch = async (url, opts) => {
     const u = new URL(url);
     hosts.push(u.hostname);
     if (u.hostname === "stage.example") {
-        const action = u.pathname.split("/").pop();
-        calls.push(action);
+        const [pkg, action] = u.pathname.split("/").slice(-2);
+        calls.push(pkg === "territory-app-extension" ? action : pkg + "/" + action);
+        // territory-app = the package the existing plugin builds use: its expand-* are the current direct-Firefly
+        // versions (not run here — only how their expand-status answers the probe); get-upload-url is shared code
+        if (pkg === "territory-app" && action !== "get-upload-url") {
+            const r = await OLD_FIREFLY_STATUS.main();
+            return { ok: false, status: r.error.statusCode, json: async () => r.error.body };
+        }
+        if (pkg !== "territory-app" && pkg !== "territory-app-extension") return { ok: false, status: 404, json: async () => ({ error: "no such package" }) };
         const params = Object.assign({}, JSON.parse(opts.body), ENV, envOverride, { __ow_headers: { "x-plugin-key": opts.headers["x-plugin-key"] } });
         const r = await ACTIONS[action].main(params, { files, workflow, download: simulatedWorkflowOutput });
         const status = r.statusCode || (r.error && r.error.statusCode) || 500;
@@ -122,7 +130,14 @@ global.fetch = async (url, opts) => {
     src.scan(0, 0, SW, SH, function (x, y, i) { this.bitmap.data[i] = 220; this.bitmap.data[i + 1] = Math.round(200 * x / SW); this.bitmap.data[i + 2] = 30; this.bitmap.data[i + 3] = 255; });
     sources.set(SRC, await src.quality(92).getBufferAsync(Jimp.MIME_JPEG));
 
-    const cfg = { baseUrl: "https://stage.example/api/v1/web/territory-app", pluginKey: KEY };
+    // the TEST plugin: baseUrl = the shared package, imageExtensionBaseUrl = the Creative Workflow package
+    const official = { baseUrl: "https://stage.example/api/v1/web/territory-app", pluginKey: KEY };
+    const cfg = render.extensionBackendConfig(official, { imageExtensionBaseUrl: "https://stage.example/api/v1/web/territory-app-extension" });
+    ok(cfg.baseUrl === "https://stage.example/api/v1/web/territory-app-extension" && cfg.pluginKey === KEY && render.extensionBackendConfig(official, {}) === official && render.extensionBackendConfig(official, { imageExtensionBaseUrl: null }) === official,
+        "imageExtensionBaseUrl: Image Extension calls go to territory-app-extension; not set → baseUrl (unchanged)");
+    const bad = (v) => { try { render.extensionBackendConfig(official, { imageExtensionBaseUrl: v }); return false; } catch (e) { return /same host as baseUrl/.test(e.message); } };
+    ok(bad("https://other.example/api/v1/web/territory-app-extension") && bad("http://stage.example/api/v1/web/territory-app-extension") && bad("https://stage.example/x?y=1") && bad("not a url"),
+        "imageExtensionBaseUrl refused unless https on the same host as baseUrl (the plugin key never goes elsewhere)");
     const job = await ext.requestFireflyExpansion(cfg, M, "evening light");
     ok(/^EXJ_[0-9a-f]{16}$/.test(job.jobId) && job.fireflyRequest.engine === "creative-workflow" && job.workingSource.width === M.working.source.width,
         `plugin requestFireflyExpansion → backend: job ${job.jobId}, engine ${job.fireflyRequest.engine}, canvas ${job.fireflyRequest.canvas.width}×${job.fireflyRequest.canvas.height}, fit ${job.fireflyRequest.fitScale}`);
@@ -134,7 +149,7 @@ global.fetch = async (url, opts) => {
     const dl = await ext.downloadGeneratedImage(done.outputUrl);
     const sc = ext.checkGeneratedSize(M.working.size, { width: dl.header.width, height: dl.header.height });
     ok(sc.ok && sc.scale === 1, `plugin downloadGeneratedImage + checkGeneratedSize: ${dl.header.format} ${dl.header.width}×${dl.header.height} → ok, scale 1 (applies like a Firefly result)`);
-    ok(JSON.stringify(calls) === JSON.stringify(["get-upload-url", "expand-image", "expand-status"]), `backend actions called: ${calls.join(" → ")}`);
+    ok(JSON.stringify(calls.filter((c) => c.indexOf("/") === -1)) === JSON.stringify(["get-upload-url", "expand-image", "expand-status"]) && !calls.some((c) => /^territory-app\//.test(c)), `backend actions called: ${calls.join(" → ")} (all in territory-app-extension)`);
     ok([...new Set(hosts)].every((h) => h === "stage.example" || h.endsWith(".blob.core.windows.net")) && !hosts.some((h) => /firefly|photoshop|image\.adobe\.io/.test(h)),
         `plugin network: only the Stage backend and storage URLs (${[...new Set(hosts)].join(", ")}) — no AI API`);
     ok(![...store.keys()].some((k) => k.startsWith("image-extension/uploads/") || k.startsWith(xw.WORK_PREFIX)) && store.has(xw.resultPath(job.jobId)),
@@ -181,9 +196,8 @@ global.fetch = async (url, opts) => {
     const before = { batches: batches.length, calls: calls.length };
     const pre = await render.checkExtensionBackend(ext, cfg, C);
     ok(pre.maxJobMinutes === 15, "preflight against the Creative Workflow backend: confirmed (engine creative-workflow, canvas 2048×2048, run limit 15 min)");
-    ACTIONS["expand-status"] = OLD_FIREFLY_STATUS;
-    let msg = await stops(() => render.checkExtensionBackend(ext, cfg, C));
-    ok(/stopped — nothing was generated/.test(msg) && /did not confirm Creative Workflow/.test(msg), "preflight against an OLDER direct-Firefly deployment: Extend stops before anything is sent — \"" + msg.slice(0, 90) + "…\"");
+    let msg = await stops(() => render.checkExtensionBackend(ext, official, C));
+    ok(/stopped — nothing was generated/.test(msg) && /did not confirm Creative Workflow/.test(msg), "preflight against the shared territory-app package (current direct-Firefly expand-*), i.e. a build WITHOUT imageExtensionBaseUrl: stops before anything is sent — \"" + msg.slice(0, 80) + "…\"");
     ACTIONS["expand-status"] = { main: async () => ({ statusCode: 200, body: { status: "running" } }) };
     msg = await stops(() => render.checkExtensionBackend(ext, cfg, C));
     ok(/does not generate through the Creative Workflow/.test(msg), "preflight against a backend without the engine marker: stopped");
@@ -194,7 +208,7 @@ global.fetch = async (url, opts) => {
     envOverride = {};
     msg = await stops(() => render.checkExtensionBackend(ext, cfg, { width: 2688, height: 2688 }));
     ok(/canvas is 2048×2048, the plugin expects 2688×2688/.test(msg), "preflight with a canvas mismatch (plugin 2688², backend 2048²): stopped, so the quality gate never uses the wrong canvas");
-    ok(batches.length === before.batches && calls.slice(before.calls).every((a) => a === "expand-status"), "failed preflights: no upload, no expand-image, no workflow run");
+    ok(batches.length === before.batches && calls.slice(before.calls).every((a) => /expand-status$/.test(a)), "failed preflights: no upload, no expand-image, no workflow run");
 
     // ---- wait time (point 3): the planner reads CONFIG.firefly at poll time, so render.js can raise it for one Extend ----
     {
@@ -212,6 +226,17 @@ global.fetch = async (url, opts) => {
         const src = fs.readFileSync(REPO + "/plugin/js/render.js", "utf8");
         ok(/ext\.CONFIG\.firefly\.timeoutMs = Math\.max\(savedTimeoutMs, \(backendCheck\.maxJobMinutes \+ 2\) \* 60000\)/.test(src) && /finally \{\s*ext\.CONFIG\.firefly\.timeoutMs = savedTimeoutMs;/.test(src),
             "render.js: wait = backend run limit + 2 min for this Extend only, restored afterwards (backend 15 min → plugin 17 min)");
+    }
+
+    // ---- reuse (point 4): Use existing extension never reaches the backend or the preflight ----
+    {
+        const src = fs.readFileSync(REPO + "/plugin/js/render.js", "utf8");
+        const ie = fs.readFileSync(REPO + "/plugin/js/imageextension.js", "utf8");
+        ok(/const needsGeneration = mode !== "use_existing" && units\.some/.test(src) && /const genCfg = needsGeneration \? await loadExtensionBackend\(cfg\) : cfg;/.test(src) &&
+            /const backendCheck = needsGeneration \? await checkExtensionBackend/.test(src) && /mode === "use_existing" \? null : \(options && options\.canvas\)/.test(src) &&
+            /if \(mode === "use_existing"\) \{\s*const existing = await existingGenerationFor\(outputRoot, plan\.id, usedFor\);/.test(ie) &&
+            /if \(!got\.cacheHit && !\(got\.meta && got\.meta\.fireflyRequest/.test(src),
+            "Use existing extension: no preflight, no canvas gate, no backend call — any stored version (also earlier ones) is reused without an AI call; the Creative Workflow check applies to new generations only");
     }
 
     // a second status call returns the same result; no second batch

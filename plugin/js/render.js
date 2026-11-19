@@ -380,6 +380,33 @@ async function checkExtensionBackend(ext, cfg, canvas) {
     return { maxJobMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.min(30, minutes) : 15 };
 }
 
+// Where NEW Image Extension generations go. backend.config.json may set
+// "imageExtensionBaseUrl" (e.g. .../api/v1/web/territory-app-extension, the
+// separate Creative Workflow package) — only get-upload-url / expand-image /
+// expand-status of Image Extension use it; everything else keeps baseUrl.
+// It must be https on the SAME host as baseUrl (the plugin key is only ever
+// sent to that backend). Not set → baseUrl. Either way the preflight decides
+// whether anything may be generated. PURE: raw = parsed backend.config.json.
+function extensionBackendConfig(cfg, raw) {
+    const v = raw && raw.imageExtensionBaseUrl;
+    if (v === undefined || v === null || v === "") return cfg;
+    let u, base;
+    try { u = new URL(String(v)); base = new URL(cfg.baseUrl); } catch (e) { u = null; }
+    if (!u || u.protocol !== "https:" || u.host !== base.host || u.username || u.password || u.search || u.hash) {
+        throw new Error("backend.config.json: imageExtensionBaseUrl must be an https address on the same host as baseUrl — nothing was generated.");
+    }
+    return Object.assign({}, cfg, { baseUrl: u.toString().replace(/\/+$/, "") });
+}
+
+async function loadExtensionBackend(cfg) {
+    let raw = null;
+    try {
+        const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
+        raw = JSON.parse(await (await folder.getEntry("backend.config.json")).read());
+    } catch (e) {}
+    return extensionBackendConfig(cfg, raw);
+}
+
 // Capsule JSON (capsule.js) — the alternative subject source: imported
 // Adobe Capsule detections instead of the backend API. Loaded the same way;
 // if it can't load, Capsule mode has no data (it never falls back to the API).
@@ -2813,7 +2840,10 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
     // + 2 minutes, so the plugin always sees the backend's final answer (done,
     // failed or cancelled) instead of abandoning a run that is still going.
     const needsGeneration = mode !== "use_existing" && units.some((u) => !u.blocked);
-    const backendCheck = needsGeneration ? await checkExtensionBackend(ext, cfg, canvas) : null;
+    // New generations go to imageExtensionBaseUrl when backend.config.json sets it (the separate
+    // Creative Workflow package while testing), else to baseUrl. Use existing makes no backend call.
+    const genCfg = needsGeneration ? await loadExtensionBackend(cfg) : cfg;
+    const backendCheck = needsGeneration ? await checkExtensionBackend(ext, genCfg, canvas) : null;
     const savedTimeoutMs = ext.CONFIG.firefly.timeoutMs;
     if (backendCheck) ext.CONFIG.firefly.timeoutMs = Math.max(savedTimeoutMs, (backendCheck.maxJobMinutes + 2) * 60000);
     let newGenerations = 0;
@@ -2831,7 +2861,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
                 if (mode !== "use_existing") newGenerations++;
                 const snapshots = {};
                 for (const p of u.pages) snapshots[p.record.layout] = p.record.snapshot;
-                const got = await ext.obtainExtension(cfg, root, u.plan, snapshots, mode, u.usedFor, { prompt });
+                const got = await ext.obtainExtension(genCfg, root, u.plan, snapshots, mode, u.usedFor, { prompt });
                 // A new generation is applied only if the backend reports it was made by the
                 // Creative Workflow (kept as a version either way, never applied otherwise).
                 if (!got.cacheHit && !(got.meta && got.meta.fireflyRequest && got.meta.fireflyRequest.engine === EXTENSION_ENGINE)) {
@@ -3581,5 +3611,5 @@ module.exports = {
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
-    checkExtensionBackend, EXTENSION_ENGINE,
+    checkExtensionBackend, EXTENSION_ENGINE, extensionBackendConfig,
 };

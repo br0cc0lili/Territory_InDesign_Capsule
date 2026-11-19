@@ -1,6 +1,6 @@
 # Image Extension through the Creative Workflow
 
-Status: **implemented, tested offline, workflow published and verified (read-only)**. Stage NOT deployed, no live generation.
+Status: **implemented, tested offline, workflow published and verified (read-only); isolated in its own Runtime package**. Stage NOT deployed, no live generation.
 Branches: plugin `dev/mask-extension-poc` · backend (territory-app) `dev/extension-workflow` (from `dev/capsule-place`).
 
 ## Hard requirement
@@ -68,70 +68,82 @@ applyExtensionToPage (extendImage layer, unchanged)
 | File | Change |
 |---|---|
 | `plugin/js/extensioncanvas.js` | **new**, pure: `fitCanvas`, `workingToCanvas`, `canvasQuality`, `splitGroupsForCanvas` |
-| `plugin/js/render.js` | `loadExtensionCanvas()` (from `workflow.config.json`); canvas gate in `extendOpenProduct`; units report `blocked` / `canvasQuality` |
+| `plugin/js/render.js` | `extendOpenProduct`: canvas gate; Creative Workflow preflight; wait time from the backend; `imageExtensionBaseUrl` routing; generations must report `engine: creative-workflow` |
 | `plugin/workflow.config.json` | `imageExtension.canvas: {width: 2048, height: 2048}`, no secrets |
+| `plugin/backend.config.example.json` | optional `imageExtensionBaseUrl` (null = use `baseUrl`) |
 | `plugin/js/index.js`, `plugin/index.html` | 4 strings: Firefly → Creative Workflow |
 | `tools/tests/extensioncanvas.test.js` | **new**: 9,000 random fits, quality, gate with the real planner, byte-identity with the backend copy, wiring |
-| `tools/tests/extensionworkflow.test.js` | **new**, offline end to end: plugin functions → real backend actions → simulated workflow → strips checked in the generated area |
+| `tools/tests/extensionworkflow.test.js` | **new**, offline end to end: two packages simulated on one host; plugin → real Workflow actions → simulated workflow; preflight, routing, wait time, reuse |
 
 ### Backend (`territory-app`, `dev/extension-workflow`)
 | File | Change |
 |---|---|
+| `actions/extension-workflow/expand-image.js` | **new**: base + mask on the canvas, ONE workflow run, job record `EXJ_…` |
+| `actions/extension-workflow/expand-status.js` | **new**: probe; batch status → result view → download → map → Files → presigned URL |
 | `actions/image-extension/canvas.js` | **new**: copy of the plugin's `extensioncanvas.js` |
-| `actions/image-extension/workflow-extension.js` | **new**: config, base / mask composition, batch body, output URL extraction (allowed hosts only), canvas → working mapping, download, cleanup |
-| `actions/expand-image/index.js` | runs the workflow instead of Firefly; job record `image-extension/jobs/EXJ_….json` |
-| `actions/expand-status/index.js` | polls the batch; on completion: result view → download → map → Files → presigned URL |
-| `app.config.yaml` | `EXTENSION_*` inputs on `expand-image` / `expand-status` (IDs **empty** until publish); `expand-status` limits: 120 s / 1024 MB |
-| `test/extension-workflow.test.js` | **new**: 19 tests |
-| `test/image-extension.test.js` | removed the obsolete Firefly `expand-*` tests (kept gate / auth / upload / prompt validation) |
+| `actions/image-extension/workflow-extension.js` | **new**: config, composition, batch body, output URL extraction (allowed hosts), mapping, cleanup |
+| `app.config.yaml` | **additive only**: new package `territory-app-extension` (`get-upload-url`, `expand-image`, `expand-status`). The `territory-app` package is unchanged |
+| `test/extension-workflow.test.js`, `test/fixtures/extension/workflow-definition.json` | **new**: 30 tests, including the redacted published definition |
+| `actions/expand-image/index.js`, `actions/expand-status/index.js`, `test/image-extension.test.js` | **unchanged**, byte-identical to `dev/capsule-place` (what Stage runs) |
 
-`actions/image-extension/firefly.js` is no longer used by Image Extension (a test enforces that). It stays because the
-legacy `subject-mask` action still uses it.
+`actions/image-extension/firefly.js` is not used by the Workflow actions (a test enforces that). It stays for the
+unchanged `territory-app` actions and the legacy `subject-mask`.
 
 ### Behaviour without configuration
-While `EXTENSION_WORKFLOW_ID` and the node IDs are empty, `expand-image` and `expand-status` answer
+While `EXTENSION_WORKFLOW_ID` / the node IDs are empty, the Workflow actions answer
 **500 "Image Extension workflow not configured"**. There is no fallback to any direct AI API.
 
 ## Tests (offline)
 * Plugin: `node tools/tests/run.js` → **33 / 33** suites pass. The six bundled sources are byte-identical to `d21b5e1`.
-* Backend: `npx jest` → **11 suites, 139 tests** pass. `eslint` is clean on the changed files.
-* End to end (`tools/tests/extensionworkflow.test.js`): the plugin's real request / poll / download → the real
-  backend actions → a simulated workflow. It also covers the preflight (an older direct-Firefly backend, a
-  disabled backend, a canvas mismatch) and the wait-time override.
+* Backend: `npx jest` → **11 suites, 150 tests** pass. `eslint` is clean on the changed files.
 * Mapping performance at the largest size (2048² → 2688 × 1792): about 0.8 s. Composing base and mask: about 1.7 s.
+
+## 0 · Isolation: a separate Runtime package for the TEST plugin
+
+* **New package, same app / workspace / namespace:** the Workflow version is deployed as its own Runtime package
+  `territory-app-extension`, at `…/api/v1/web/territory-app-extension/{get-upload-url, expand-image, expand-status}`.
+  * The action names are the same, so the plugin's request contract is unchanged.
+  * It shares App Builder Files with `territory-app`, so `get-upload-url` (the same code) and uploads work as
+    before.
+* **Existing package untouched:** `territory-app` and its `expand-image` / `expand-status` are not part of this
+  deployment. Their code and config in the branch are byte-identical to what Stage runs.
+* **Filtered deploy only:** the deploy uses package-qualified names. From the aio CLI source
+  (`aio-lib-runtime/src/deploy-actions.js`), a filtered deploy deploys only the named `<package>/<action>`
+  entries and sets `deleteOldEntities = false`, so it removes nothing.
+* **Plugin routing:**
+  * New generations go to `imageExtensionBaseUrl` when the plugin's `backend.config.json` sets it. It must be
+    https and on the **same host** as `baseUrl`.
+  * Everything else (Subject Detection, placement, uploads for those) keeps using `baseUrl`.
+  * Not set → `baseUrl`, and then the preflight decides. A build pointed at the unchanged `territory-app`
+    package stops with "nothing was generated".
+* **Migration into the official plugin**, either:
+  1. put the same plugin code in the official build and set `imageExtensionBaseUrl` to the new package; or
+  2. later, after approval, switch `territory-app`'s `expand-*` to the Workflow code and drop the setting.
+
+  After that the direct-Firefly `expand-*` can be retired.
 
 ## 1 · Rollback never brings back direct Firefly generation
 
-* **The plugin's preflight is the hard stop.** Before any new generation, `render.js` calls
-  `expand-status {probe: true}`. It starts a generation only if the backend answers
-  `engine: "creative-workflow"`, is configured, and uses the same canvas. Otherwise the Extend stops with
-  "Image Extension stopped — nothing was generated …". That happens before any upload, `expand-image` call or
-  workflow run.
-  * An older direct-Firefly `expand-status` answers the probe with an error, so it is never used.
-  * The same applies to any other backend without the marker.
-* **After the fact:** a new generation whose metadata doesn't say `engine: creative-workflow` is not applied.
-  It is kept as a version only.
-* **Rollback means *disable*, not *revert*:** set `EXTENSION_WORKFLOW_ID: ''` for both actions in
-  `app.config.yaml` and redeploy only those two actions from `dev/extension-workflow`. They then answer "not
-  configured", the plugin reports "Image Extension is disabled on the Stage backend — nothing was generated",
-  and no AI processing happens anywhere.
-* **Rolling forward to another workflow version:** change the `EXTENSION_*` IDs and redeploy the same two
-  actions.
-* **Never** redeploy `expand-image` / `expand-status` from `dev/capsule-place`, `main` or any branch older than
-  `dev/extension-workflow`: those contain the direct Firefly version. A test fails if the extension actions ever
-  load a Firefly or Photoshop client again.
-* **Today's state:** Stage still runs the **old direct-Firefly** `expand-image` / `expand-status`. Until the new
-  version is deployed, any Extend that reaches Stage generates through Firefly directly. That includes the
-  installed Poster Batch 1.0.1, which uses the same Stage backend.
-* **Not touched, for the record:** Stage also still hosts the legacy `subject-mask` / `subject-status` actions
-  (Photoshop background removal), which the plugin no longer calls. Disabling them is a separate step.
+* **The preflight is the hard stop.** Before any new generation, `render.js` calls
+  `expand-status {probe: true}` on the extension backend. It generates only if the answer is
+  `engine: "creative-workflow"`, configured, and the same canvas. Otherwise the Extend stops before any upload,
+  `expand-image` call or workflow run. The current direct-Firefly `expand-status` answers the probe with an
+  error.
+* **After the fact:** a new generation not reported as `engine: creative-workflow` is never applied.
+* **Rollback means *disable*:** set `EXTENSION_WORKFLOW_ID: ''` in the `territory-app-extension` package and
+  redeploy its three actions. The plugin then reports "Image Extension is disabled on the Stage backend —
+  nothing was generated".
+  * It never falls back to `territory-app`, because `imageExtensionBaseUrl` stays on the extension package.
+  * Removing the setting from the TEST plugin's `backend.config.json` routes back to `territory-app`, where the
+    preflight refuses to generate.
+* A test fails if the Workflow actions ever load a Firefly or Photoshop client, or the legacy `expand-*` code.
 
 ## 2 · Resolution quality gate and the fixed 2048 × 2048 canvas
 
 **The fixed 2048 × 2048 output does not support every arbitrary template at full quality.** The Expand Image
-node always produces a 2048 × 2048 canvas, whatever the template. When a master's working target is larger than
-2048 px on its longer side (the planner allows up to 2688 px), the generated area is made at 2048 and scaled up.
-It then has only `pxPerPt × 2048 / longest side` real pixels per point:
+node always produces a 2048 × 2048 canvas. When a master's working target is larger than 2048 px on its longer
+side (the planner allows up to 2688 px), the generated area is made at 2048 and scaled up. It then has only
+`pxPerPt × 2048 / longest side` real pixels per point:
 
 | Working target (longest side) | Fit scale | Generated px/pt at plan 1.3 px/pt | at 2.0 px/pt |
 |---|---|---|---|
@@ -144,36 +156,32 @@ The gate stays as built:
 * a master that fails is split into smaller masters;
 * a page that fails even on its own is **not generated**, and its line explains why.
 
-So the cost of the fixed canvas is visible: either more workflow runs (split masters) or pages that can't be
-auto-extended. You never get a silently softer image.
-
-Large or high-resolution layouts are the ones that can hit this. The ways out are a larger canvas or a second
-workflow (see the options at the end). The plugin only refuses; it never lowers quality.
+The fixed canvas therefore shows up as more workflow runs or as pages that can't be auto-extended, never as a
+silently softer image. The initial Stage test stays at 2048 × 2048; 2688 × 2688 is a separate investigation.
 
 ## 3 · Workflow runs longer than 180 seconds
 
-**Problem.** The bundled `imageextension.js` waits at most `CONFIG.firefly.timeoutMs` = 180 s per job and then
-reports "timed out". The run itself would continue on the backend and spend credits for a result nobody
-collects.
+**Problem.** The bundled `imageextension.js` waits at most `CONFIG.firefly.timeoutMs` = 180 s per job. A longer
+run would continue on the backend and spend credits for a result nobody collects.
 
 **Solution (implemented, no bundled file changed):**
-1. **The backend owns the limit.** `EXTENSION_MAX_JOB_MINUTES` (default **15**, allowed 3–30). After that the
-   backend cancels the batch and reports `failed` ("timed out after 15 minutes").
-2. **The plugin waits for the backend's answer.** The preflight returns `maxJobMinutes`. For that one Extend,
-   `render.js` raises the planner's `CONFIG.firefly.timeoutMs` at runtime to *backend limit + 2 min* (17 min) and
-   restores it afterwards. `pollFireflyJob` reads `CONFIG` at call time, so the file and its hash are unchanged.
-   The plugin therefore always gets the final status (succeeded, failed or cancelled) and never walks away from
-   a run the backend is still waiting for.
-3. **Polling stays at 3 s.** Each poll is a light `expand-status` call. Finishing (download + mapping, about
-   3 s) happens in the poll that sees completion, and transient errors are retried 3 times.
-4. **If the panel is closed or the network drops mid-run:** the backend job record and result stay for 24 h, and
-   a later Re-extend starts a new run.
-   * *Optional follow-up, not built:* let `expand-image` reuse a still-running or undelivered job for the same
-     plan, source and prompt within the run limit. A retry would then attach to the paid run instead of starting
-     another.
+1. **The backend owns the limit:** `EXTENSION_MAX_JOB_MINUTES` (default **15**, allowed 3–30). After that the
+   backend cancels the batch and reports `failed`.
+2. **The plugin waits for the backend's answer:** the preflight returns `maxJobMinutes`. For that one Extend,
+   `render.js` raises the planner's `CONFIG.firefly.timeoutMs` at runtime to *limit + 2 min* (17 min) and restores
+   it afterwards. `pollFireflyJob` reads `CONFIG` at call time, so the file and its hash are unchanged. The
+   plugin always gets the final status.
+3. **Polling stays at 3 s.** Finishing (about 3 s) happens in the poll that sees completion, and transient
+   errors are retried 3 times.
+4. **If the panel is closed mid-run:** the job and result stay for 24 h.
+   * *Optional follow-up, not built:* attach a retry to the still-running job instead of paying for a new run.
 
-While waiting, the panel shows the usual "Extending …" progress, for up to 17 minutes per product in the worst
-case.
+## 4 · Reusing existing extensions
+
+**"Use existing extension" reuses any stored version without an AI call**, including versions made earlier
+before the Creative Workflow. It never reaches the backend: no preflight, no canvas gate, no upload. Only
+**Extend**, **Re-extend** and **Extend All** make new generations, and only those go through the Creative
+Workflow and its checks.
 
 ## Verification of the published workflow (read-only, 2026-11-19)
 
@@ -186,79 +194,96 @@ published 2026-11-19 15:02 UTC, version 2.0.1, 0 executions. The redacted defini
 | `node-1795094621784-xd8xwyo8f` | input-images (default sample `base.png`) | `outputs` → Expand `input-images` (jpeg / png / webp, required) | `EXTENSION_BASE_NODE_ID`, sent as JPEG |
 | `node_1795099822217_dwmovjjxz_5_qnq49o` | input-images (default sample `mask.png`) | `outputs` → Expand `masks` (**png only**) | `EXTENSION_MASK_NODE_ID`, sent as PNG |
 | `node-1795094905420-qr8lb2ct8` | input-text, default text **empty** | `outputs` → Expand `prompt` (text/plain) | `EXTENSION_PROMPT_NODE_ID`, left out when no prompt |
-| `node_1795094626796_sb6863sgc_1_imrgug` | gen-expand **width 2048, height 2048** (no other settings) | `output` → write-files | `EXTENSION_OUTPUT_NODE_ID` |
-| `node_1795094640168_z6bs4ybi8_2_nn674i` | write-files → "yourFiles" (Adobe cloud storage) | — | not used |
+| `node_1795094626796_sb6863sgc_1_imrgug` | gen-expand **width 2048, height 2048** | `output` → write-files | `EXTENSION_OUTPUT_NODE_ID` |
+| `node_1795094640168_z6bs4ybi8_2_nn674i` | write-files → "yourFiles" | — | not used |
 
-What this confirms:
-* both image inputs are filled by every batch, so the default sample images are never used;
-* `input-images` accepts the same `[{presignedUrl, storageType: "external"}]` content the live-tested placement
-  workflow uses;
-* the empty prompt default means leaving the prompt out is safe.
+## 5 · Output contract without Write files
 
-**Finding: the Write files step.** Its own documentation says it *"Requires end-user authorization for upload
-targets (not service-token-only execution)"*. The backend runs batches with the Stage service token, like the
-detection and placement workflows, and neither of those has a Write files step. Two consequences:
-* that step may fail on every run;
-* if it succeeds, every generated image is also stored in the technical account's Adobe cloud storage
-  indefinitely.
+**The backend does not use Write files, and no Output Assets node is needed.** It reads the generated image
+from the batch **result view** (`links.result.href`, `format=preview`). That view lists the output of **every
+executed node**, not only terminal ones. The evidence:
 
-The backend tolerates it: if only a step after Expand image fails, the Expand output is still used and a warning
-is logged. A failed Expand step is never accepted. **Recommended:** remove the Write files step (and the
-preview) from the workflow and republish before the live test. The backend takes the result from the batch
-result view, so nothing else changes apart from the workflow ID (and node IDs, if they change) in step 3 below.
+* **Placement workflow result view (live, 2026-11-18).** It has no output or write node. The view still contains
+  every node's content:
+  * the input image as `{id, name, presignedUrl, mimeType, metadata}`;
+  * the Input text;
+  * Detect Focal Point (an intermediate step) as `{focalPoint, boundingBox}`;
+  * the Execute Script text.
 
-## Stage deployment (prepared, NOT deployed; each step needs your approval)
+  The fixture is `territory-app/test/fixtures/placement/result-view.json`.
+* **Subject Detection.** The version that ran 14 times has only `input-files → detect-focal-point →
+  code-expression`, with no output node. An earlier draft of it *had* Write files, which was removed before it
+  ran. All 14 runs were read from the result view.
+* **The Image Extension definition.** Its metadata names the Expand image `output` port as the batch's
+  deliverable (`batchZipEndpoints: [{actionId: <gen-expand>, sourcePort: "output"}]`). That entry depends on the
+  Expand node, not on Write files.
+* **Preview nodes don't run.** `preview-asset` (and `preview-text`) are Workflow Builder preview sinks. They
+  appear only in the UI graph, never in the executed `actions` list ("Read-only — no upload, no download, no
+  destination picker").
 
-**Exact configuration** (territory-app commit `e301dc0`, the same block for `expand-image` and `expand-status`):
-
-```yaml
-EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
-EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
-EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
-EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
-EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
-EXTENSION_CANVAS_WIDTH: 2048
-EXTENSION_CANVAS_HEIGHT: 2048
-EXTENSION_EMPTY_PROMPT: ''
-EXTENSION_MAX_JOB_MINUTES: 15
+**Proposed workflow connections (for the republish, when you decide):**
 ```
-plus `expand-status` limits: timeout 120 s, memory 1024 MB.
+Input images  (base)    .outputs ──► Expand image .input-images
+Input images  (mask)    .outputs ──► Expand image .masks
+Input text    (prompt)  .outputs ──► Expand image .prompt
+Expand image (2048×2048).output  ──► Preview (optional; UI only, not executed)
+        ✗ Write files — removed
+```
+The backend then takes the Expand image node's `presignedUrl` from the result view, exactly as configured
+(`EXTENSION_OUTPUT_NODE_ID` = the Expand image node).
 
-**Deployment diff against what Stage runs now** (`dev/capsule-place`), deployed code only:
-`actions/expand-image/index.js`, `actions/expand-status/index.js`, the new `actions/image-extension/canvas.js`
-and `workflow-extension.js`, and `app.config.yaml` (Image Extension block only). Detection, placement, upload
-and subject actions are unchanged.
+**What is still unproven:** a Workflow run of *this* workflow has never happened. The exact shape of the Expand
+node's content is inferred from the image input content in the placement result view; the extractor accepts
+`presignedUrl` / `url` / `href`, bare strings and nested objects. The first live synthetic run confirms it. If
+the Expand node were missing from the result view, the backend reports "workflow output node … missing from the
+result" for that one run; there is no retry and no fallback.
 
-**Steps**
-1. *(optional, recommended)* You remove Write files from the workflow and republish. I re-read it (read-only)
-   and update the IDs if they changed.
-2. Scoped Stage deploy from `dev/extension-workflow`:
-   ```bash
-   aio app deploy --action expand-image --action expand-status
-   ```
-   Then a read-only check: the `expand-status {probe:true}` answer (no workflow run, no credits).
-3. One live synthetic run, paid, 1 run: through the backend only. It verifies the output shape, size, alignment
-   and empty prompt, and whether Write files fails.
-4. One TEST-plugin Extend on the synthetic fixture (1 product = 1 run).
+**Republish note:** removing a node shouldn't change the other node IDs, and Subject Detection kept its
+workflow ID across updates. After a republish I re-read the definition (read-only) and the configuration test
+compares the IDs again.
 
-**Rollback** (keeps all AI processing in the Workflow, see section 1): set `EXTENSION_WORKFLOW_ID: ''` in both
-blocks, then:
+## Stage deployment scope (prepared, NOT deployed; each step needs your approval)
+
+**Deployed entities (new, additive):** `territory-app-extension/get-upload-url`,
+`territory-app-extension/expand-image`, `territory-app-extension/expand-status`.
+
+**Not touched:**
+* every `territory-app/*` action, including `expand-image`, `expand-status`, `get-upload-url`, `capsule-*`,
+  `subject-*` and `workflow-image-url`;
+* the published Subject Detection and Placement workflows;
+* Production.
+
+**Command (from `dev/extension-workflow`):**
 ```bash
-aio app deploy --action expand-image --action expand-status
+aio app deploy --action territory-app-extension/get-upload-url --action territory-app-extension/expand-image --action territory-app-extension/expand-status
 ```
-Image Extension is then disabled, and the plugin stops before generating. Never redeploy the actions from
-`dev/capsule-place`.
+Then a read-only check: `territory-app-extension/expand-status {probe: true}` (no workflow run, no credits).
+
+**TEST plugin setup (local, after the deploy):**
+* sync the TEST plugin from `dev/mask-extension-poc`;
+* add `"imageExtensionBaseUrl": "<same host>/api/v1/web/territory-app-extension"` to its own
+  `backend.config.json`, which is not in Git and never printed.
+
+**Plugins affected:**
+
+| Plugin | Where it comes from | Talks to Stage? | Effect of this deployment |
+|---|---|---|---|
+| **Poster Batch 1.0.1** (installed, `com.bertelsmann.posterbatch`) | `UXP/Plugins/External` | **no**: it has no Image Extension code and no `backend.config.json` | **none** |
+| Poster Batch 1.2.5 dev build (`com.bertelsmann.posterbatch`, `Territory_InDesign_Plugin` `main`, loaded with UDT) | original repo | yes, `territory-app` | **none**: keeps the current `expand-*` |
+| Poster Batch 1.2.5 from the phase-g worktree (same ID, if loaded) | `dev/mask-extension-poc` | yes | none unless `imageExtensionBaseUrl` is set; without it, Extend stops at the preflight |
+| **Poster Batch Capsule TEST** 1.2.5 (`…capsuletest`) | `Territory_Capsule_TEST_Plugin` | yes | after the sync + setting: **only its Image Extension** uses the Creative Workflow package. Detection and placement are unchanged |
+
+**Live steps after the deploy (each needs approval):**
+1. one synthetic backend run (1 workflow run);
+2. one TEST-plugin Extend on the synthetic fixture (1 run).
+
+**Rollback:** set `EXTENSION_WORKFLOW_ID: ''` in the `territory-app-extension` block and run the same command.
+To remove the package completely: `aio runtime package delete territory-app-extension` (after deleting its
+three actions). `territory-app` is unaffected either way.
 
 ## Decisions for you
-* **Installed Poster Batch 1.0.1 uses the same Stage backend.** After the deploy its Extend also goes through
-  the workflow (as the client requires), but 1.0.1 has neither the quality gate nor the 17-minute wait:
-  * it may apply a softer generated area for masters over 2048 px;
-  * it gives up on runs longer than 180 s.
-
-  The alternative is to keep 1.0.1 away from this backend until the new plugin build replaces it.
-* **Write files step:** remove it (recommended) or keep it.
-* **Canvas:** stay at 2048 (gate refuses or splits as above), or set the node to 2688 × 2688 if Expand image
-  accepts it, which means no loss for any plan the planner makes. A change needs a republish plus
-  `EXTENSION_CANVAS_*` and `imageExtension.canvas`; the preflight blocks any mismatch.
-* **Stored versions generated earlier by direct Firefly:** "Use existing extension" can still apply them.
-  Should it be limited to Creative Workflow versions?
+* **Write files:** with the contract above, you can remove it and republish whenever you like. I re-verify the
+  definition afterwards. The live test can also run with it in place: the backend still uses the Expand output
+  when only Write files fails.
+* **Canvas:** 2048 × 2048 for the initial test, as agreed.
+* **Legacy `subject-mask` / `subject-status`:** unchanged, as agreed.
