@@ -101,6 +101,7 @@ const el = {
     spBadge: document.getElementById("sp-badge"),
     detectStatus: document.getElementById("detect-status"),
     btnOpenWorkflow: document.getElementById("btn-open-workflow"),
+    btnOpenExtensionWorkflow: document.getElementById("btn-open-extension-workflow"),
     placementStatus: document.getElementById("placement-status"),
     placementStatusIcon: document.getElementById("placement-status-icon"),
     placementStatusTitle: document.getElementById("placement-status-title"),
@@ -977,29 +978,52 @@ async function refreshCapsuleSummary() {
 // in the default browser. The address comes from plugin/workflow.config.json
 // (subjectDetection.builderUrl — copied from Workflow Builder; no keys there). Opening
 // it runs nothing: no detection, no execution, no credits.
+// Step 4 → Open Workflow ↗ (under Extend All Images in Creative Workflow): the published
+// Image Extension workflow, from workflow.config.json imageExtension.openWorkflow — same
+// rules. Opening it runs nothing: no extension, no execution, no credits.
 let detectionWorkflowLink = null; // { url, workflowId } | { reason }
+let extensionWorkflowLink = null; // same shape
+// One workflow link from its config entry: https on adobe.com, its workflowId parameter
+// must match workflowId. → { url, workflowId, name } | { reason }
+function workflowLinkFrom(sd, key) {
+    const url = String((sd && sd.builderUrl) || "").trim();
+    const host = ((/^https:\/\/([^\/?#:@]+)(?::\d+)?(?:[\/?#]|$)/i.exec(url) || [])[1] || "").toLowerCase(); // (no URL class needed)
+    if (!url) return { reason: `Set ${key}.builderUrl in plugin/workflow.config.json (copy the workflow's address from Workflow Builder).` };
+    if (!/^https:\/\//i.test(url) || !/(^|\.)adobe\.com$/i.test(host)) return { reason: `workflow.config.json: ${key}.builderUrl must be an https address on adobe.com.` };
+    if (sd.workflowId && /[?&]workflowId=/i.test(url) && !new RegExp("[?&]workflowId=" + String(sd.workflowId).replace(/[^0-9a-f-]/gi, "") + "(&|#|$)", "i").test(url))
+        return { reason: `workflow.config.json: ${key}.builderUrl opens a different workflow than workflowId.` };
+    return { url, workflowId: sd.workflowId || "", name: sd.name || "" };
+}
+function showWorkflowLink(button, link, runsNothing) {
+    if (!button) return;
+    setControlDisabled(button, !link.url);
+    button.setAttribute("title", link.url
+        ? `Open Workflow ↗ — ${link.name || "the published Creative Workflow"} in Workflow Builder, in your browser. Runs nothing — ${runsNothing}, no credits.`
+        : link.reason);
+}
 async function loadWorkflowLinks() {
     try {
         const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
         const cfg = JSON.parse(await (await folder.getEntry("workflow.config.json")).read());
-        const sd = (cfg && (cfg.openWorkflow || cfg.subjectDetection)) || {}; // (subjectDetection: earlier name)
-        const url = String(sd.builderUrl || "").trim();
-        const host = ((/^https:\/\/([^\/?#:@]+)(?::\d+)?(?:[\/?#]|$)/i.exec(url) || [])[1] || "").toLowerCase(); // (no URL class needed)
-        if (!url) detectionWorkflowLink = { reason: "Set openWorkflow.builderUrl in plugin/workflow.config.json (copy the workflow's address from Workflow Builder)." };
-        else if (!/^https:\/\//i.test(url) || !/(^|\.)adobe\.com$/i.test(host)) detectionWorkflowLink = { reason: "workflow.config.json: builderUrl must be an https address on adobe.com." };
-        else if (sd.workflowId && /[?&]workflowId=/i.test(url) && !new RegExp("[?&]workflowId=" + String(sd.workflowId).replace(/[^0-9a-f-]/gi, "") + "(&|#|$)", "i").test(url))
-            detectionWorkflowLink = { reason: "workflow.config.json: builderUrl opens a different workflow than workflowId." };
-        else detectionWorkflowLink = { url, workflowId: sd.workflowId || "", name: sd.name || "" };
+        detectionWorkflowLink = workflowLinkFrom((cfg && (cfg.openWorkflow || cfg.subjectDetection)) || {}, "openWorkflow"); // (subjectDetection: earlier name)
+        extensionWorkflowLink = workflowLinkFrom((cfg && cfg.imageExtension && cfg.imageExtension.openWorkflow) || {}, "imageExtension.openWorkflow");
     } catch (e) {
-        detectionWorkflowLink = { reason: "plugin/workflow.config.json is missing or not valid JSON." };
+        detectionWorkflowLink = extensionWorkflowLink = { reason: "plugin/workflow.config.json is missing or not valid JSON." };
     }
-    if (el.btnOpenWorkflow) {
-        setControlDisabled(el.btnOpenWorkflow, !detectionWorkflowLink.url);
-        el.btnOpenWorkflow.setAttribute("title", detectionWorkflowLink.url
-            ? `Open Workflow ↗ — ${detectionWorkflowLink.name || "the published Creative Workflow"} in Workflow Builder, in your browser. Runs nothing — no detection, no credits.`
-            : detectionWorkflowLink.reason);
-    }
+    showWorkflowLink(el.btnOpenWorkflow, detectionWorkflowLink, "no detection");
+    showWorkflowLink(el.btnOpenExtensionWorkflow, extensionWorkflowLink, "no extension");
     return detectionWorkflowLink;
+}
+
+async function openExtensionWorkflow() {
+    if (!extensionWorkflowLink) await loadWorkflowLinks();
+    const link = extensionWorkflowLink;
+    if (!link.url) { setMessage(link.reason, channels.generate); return; }
+    try {
+        await require("uxp").shell.openExternal(link.url, "Open the Image Extension Creative Workflow in Workflow Builder");
+    } catch (e) {
+        setMessage("Couldn't open the browser: " + errorText(e), channels.generate);
+    }
 }
 
 async function openDetectionWorkflow() {
@@ -1012,7 +1036,9 @@ async function openDetectionWorkflow() {
     }
 }
 
-if (el.btnOpenWorkflow) { el.btnOpenWorkflow.addEventListener("click", () => openDetectionWorkflow()); keyActivates(el.btnOpenWorkflow); loadWorkflowLinks(); }
+if (el.btnOpenWorkflow) { el.btnOpenWorkflow.addEventListener("click", () => openDetectionWorkflow()); keyActivates(el.btnOpenWorkflow); }
+if (el.btnOpenExtensionWorkflow) { el.btnOpenExtensionWorkflow.addEventListener("click", () => openExtensionWorkflow()); keyActivates(el.btnOpenExtensionWorkflow); }
+if (el.btnOpenWorkflow || el.btnOpenExtensionWorkflow) loadWorkflowLinks();
 if (el.detailsToggle) el.detailsToggle.addEventListener("click", () => setDetails(!detailsOpen));
 
 if (el.btnCapsuleImport) {
@@ -2787,7 +2813,7 @@ function extendableRows() {
 el.btnExtendAll.addEventListener("click", async () => {
     const rows = extendableRows();
     if (!rows.length) return;
-    const answer = await showDialog("Extend All Images",
+    const answer = await showDialog("Extend All Images in Creative Workflow",
         `${rows.length} product${rows.length === 1 ? "" : "s"} need${rows.length === 1 ? "s" : ""} image extension.`,
         [{ label: `Extend ${rows.length} product${rows.length === 1 ? "" : "s"}`, value: "go" }],
         { input: { label: "Prompt (optional)", placeholder: "e.g. wet asphalt road, evening light" } });

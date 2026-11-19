@@ -118,5 +118,23 @@ const deps = { createMasterExtensionPlan: ext.createMasterExtensionPlan, require
     ok(xc.validCanvas(cfg.imageExtension && cfg.imageExtension.canvas) && cfg.imageExtension.canvas.width === 2048, "workflow.config.json: imageExtension.canvas = 2048×2048 (no keys / tokens in the file)");
 }
 
+// 6. Step 4 → Open Workflow ↗ (under Extend All Images in Creative Workflow): the Image Extension workflow
+{
+    const cfg = JSON.parse(fs.readFileSync(REPO + "/plugin/workflow.config.json", "utf8"));
+    const ow = cfg.imageExtension && cfg.imageExtension.openWorkflow;
+    const u = ow && new URL(ow.builderUrl);
+    ok(ow && u.protocol === "https:" && /(^|\.)adobe\.com$/.test(u.hostname) && u.searchParams.get("workflowId") === ow.workflowId && ow.workflowId !== cfg.openWorkflow.workflowId,
+        `workflow.config.json imageExtension.openWorkflow: https on adobe.com, opens workflow ${ow && ow.workflowId} (not the Subject Detection one)`);
+    const yml = path.join(process.env.TERRITORY_APP_DIR || path.join(os.homedir(), "territory-app"), "app.config.yaml");
+    if (fs.existsSync(yml)) {
+        const m = /territory-app-extension:[\s\S]*?EXTENSION_WORKFLOW_ID: ([0-9a-f-]{36})/.exec(fs.readFileSync(yml, "utf8"));
+        ok(m && m[1] === ow.workflowId, "Open Workflow ↗ opens the same workflow the backend runs (territory-app-extension EXTENSION_WORKFLOW_ID)");
+    } else console.log("SKIP backend checkout not found — workflow id not compared");
+    const html = fs.readFileSync(REPO + "/plugin/index.html", "utf8"), js = fs.readFileSync(REPO + "/plugin/js/index.js", "utf8");
+    ok(/id="btn-extend-all"[^>]*>Extend All Images in Creative Workflow</.test(html) && /<\/button>\s*<div id="btn-open-extension-workflow" class="sp-outline-btn is-disabled batch-workflow-link" role="button"[^>]*>Open Workflow ↗<\/div>/.test(html) &&
+        /showWorkflowLink\(el\.btnOpenExtensionWorkflow, extensionWorkflowLink, "no extension"\)/.test(js) && /openExternal\(link\.url, "Open the Image Extension Creative Workflow in Workflow Builder"\)/.test(js),
+        "panel: 'Extend All Images in Creative Workflow' with an Open Workflow ↗ pill right below it (opens the browser only — no run, no credits)");
+}
+
 console.log(f ? `${f} FAILED` : "all passed");
 process.exit(f ? 1 : 0);

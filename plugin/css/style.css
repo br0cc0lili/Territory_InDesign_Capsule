@@ -282,6 +282,12 @@ td button {
     margin-top: 6px;
 }
 
+/* Open Workflow ↗ (Image Extension) right under Extend All Images in Creative Workflow. */
+.batch-buttons .batch-workflow-link {
+    align-self: flex-end;
+    margin: 6px 0 2px;
+}
+
 .status-counts {
     font-size: 11px;
     color: #ccc;
