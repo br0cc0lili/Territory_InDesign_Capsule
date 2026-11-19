@@ -194,6 +194,12 @@ async function currentTemplateGeometry() {
     return g;
 }
 
+// After the template's frames were saved / added / reset: re-read its geometry (the file's
+// fingerprint can still show the old size / time right after the save).
+function forgetTemplateGeometry() {
+    if (templatePaths[0]) layoutGeometries.delete(String(templatePaths[0]).toLowerCase());
+}
+
 let statusRun = 0;
 async function refreshPlacementStatus() {
     const run = ++statusRun;
@@ -792,6 +798,8 @@ async function addFrames(reset) {
     } finally {
         setBusy(false);
     }
+    forgetTemplateGeometry();
+    refreshPlacementStatus();
 }
 
 // "Save Frame Changes": saves the open template so the next Generate /
@@ -813,6 +821,7 @@ async function saveFrames() {
         setBusy(false);
         pollTemplateFrames();
     }
+    forgetTemplateGeometry();
     await refreshPlacementStatus(); // subject detection untouched; only plans of changed layouts become outdated
 }
 
