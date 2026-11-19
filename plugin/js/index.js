@@ -283,7 +283,7 @@ async function confirmWorkflowPlans(rows) {
     const answer = await showDialog("Placement plan needs updating",
         `${bad.length} photo${bad.length === 1 ? " has" : "s have"} an outdated or missing Creative Workflow plan` +
         (st.status.framesChanged ? " (your custom frames changed)" : "") + ". Outdated plans are never applied.\n\n" +
-        "Update the placement plan first (asks before sending), or generate now — those photos are placed with Local Placement, and the log and summary say so.",
+        "Update the placement plan first (asks before sending), or generate now — every page whose plan is outdated is placed with Local Placement (pages with a valid plan still use it), and the log and summary say so.",
         [{ label: "Update Placement Plan…", value: "update" }, { label: "Generate with Local Placement", value: "local" }]);
     if (answer === "update") { await updatePlacementPlan(); return false; }
     return answer === "local";

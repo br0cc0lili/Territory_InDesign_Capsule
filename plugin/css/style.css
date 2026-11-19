@@ -1461,3 +1461,31 @@ button.sp-status-btn.hidden {
 .sp-status.st-fallback .sp-status-title, .sp-status.st-fallback .sp-status-icon {
     color: #ddd;
 }
+
+/* Custom Subject Frames steps: rounded secondary buttons; Reset Frames as a quiet link */
+.frames-step button {
+    padding: 5px 14px;
+    border: none;
+    border-radius: 14px;
+    color: #ddd;
+    background: #444;
+}
+
+.frames-step button:disabled {
+    color: #888;
+    background: #3d3d3d;
+}
+
+.frames-step button.btn-attention {
+    background: #6a5a2e;
+    color: #fff;
+}
+
+.frames-actions button.btn-quiet {
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: #9a9a9a;
+    font-size: 11px;
+    text-decoration: underline;
+}

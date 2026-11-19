@@ -110,7 +110,7 @@ A `⚠` next to a page explains what's missing, e.g. a layer or frame. Fix it in
 - Check or adjust a box and focal point with **⋯ → Edit Subject Placement…**, for all layouts or for one layout.
 - A product without data is reported as **Missing Detection Data** before generating. You can detect it, or continue with the default placement; the product is then marked ⚠ Review. See [Capsule Subject Placement](CAPSULE_SUBJECT_PLACEMENT.md).
 
-**Placement Mode.** Pick one of two options:
+**Placement Mode.** Pick one of two options. Moving the red frames never requires detecting the subjects again: each photo keeps its saved subject, and only the placement uses the new frames.
 
 - **Auto Placement** — nothing to do. Each product is found in its photo and put in the middle of the empty part of the picture, never under the text. A small product is enlarged to 70–80% of the picture. If the text takes up so much room that this isn't possible next to it, the product overlaps the text area a little — check those pages and move the text or the photo by hand if needed.
 - **Custom Subject Frames** — click **Add Default Frames**. The template opens with a red frame on every page. Move or resize the red frames to where the product should go, click **Save Frame Changes**, then click **Generate**. While a change isn't saved yet, the panel shows a yellow reminder. The red frames never appear in the final images. **Reset Frames** brings the default frames back.
@@ -122,6 +122,15 @@ A `⚠` next to a page explains what's missing, e.g. a layer or frame. Fix it in
   - **Creative Workflow plans (verified):** first click **Check Placement with Creative Workflow…**. Generate then uses the stored workflow plans, but only on pages where a plan matches your Capsule boxes and adjustments, the photo and the layout exactly.
     - Every other page is placed locally, as are all Fill layouts. The reason is in `generation_log.csv`.
     - If you change a box or an adjustment, run Check Placement again to use the workflow plans for that photo.
+
+**Placement status** (shown only when relevant):
+- **Local (plugin):** after Save Frame Changes the card reads *Placement ready*, because Generate always uses your latest frames. No Adobe call is made.
+- **Creative Workflow plans (verified):**
+  - *Placement ready*: the stored plans match.
+  - *Placement plan needs updating*: for example, your custom frames changed. Only the photos whose layouts changed are affected, and subject detection stays valid. Click **Update Placement Plan**. It shows the number of runs and asks before sending, because it uses Adobe credits; it recalculates from your saved subjects and the current frames.
+  - *Updating placement plan…* then *Placement plan updated*.
+  - *Using Local Placement*: Generate placed some pages locally because their plan was outdated.
+- **Generate with outdated plans:** you choose between **Update Placement Plan…** and **Generate with Local Placement**. Outdated plans are never applied; the pages that fall back are listed in the summary and in `generation_log.csv`.
 
 Want to change just one product? Open its INDD, scale or move the photo by hand, then click **Commit**.
 

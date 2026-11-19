@@ -406,3 +406,23 @@ The Stage actions (`subject-upload-url`, `subject-mask`, `subject-status`) are n
 - **Address:** `plugin/workflow.config.json` (committed, no secrets) records the Subject Detection workflow (`2d69b6ea-70a5-4119-b930-3d5e15ceff4e`) and its `builderUrl`. The workflow API returns no Workflow Builder link, so the address is not derived from a pattern; it is copied from Workflow Builder.
 - **Validation:** only `https` on `adobe.com` is accepted.
 - **Opening:** `uxp.shell.openExternal`, which needs the manifest's `launchProcess.schemes` to include `"https"`. It makes no backend or workflow call.
+
+### Custom Subject Frames ↔ placement plans (2026-11-19)
+- **Subject detection never depends on the template.** Moving or resizing red frames (Add Default Frames → move in InDesign → Save Frame Changes) never changes `capsule_subjects.json`. Local Generate reads the saved frames and makes no API call.
+- **Freshness per layout** (`workflowplacement.js`):
+  - each stored plan keeps per-layout template signatures (`layoutSignatures`): `geo` covers page, image frame and template text frames; `frame` covers the red frame;
+  - `planStatus` marks a photo outdated when `verifyForApply` rejects its plan (Capsule data, photo, mode, values), or when a layout it uses changed. A changed `geo` counts in every mode, a changed `frame` only for Custom Subject Frames; removed or added layouts count too;
+  - plans stored before the signatures fall back to the request's own layout geometry.
+
+  The request hash alone was not used for this, because the template geometry hash includes the red frames: any frame move would have outdated every plan, even in Auto Placement.
+- **Panel:**
+  - the status is refreshed after Save Frame Changes, Match, a mode or calculation switch, a subject change, Check / Update and Generate. The saved template's geometry is re-read only when the file changed;
+  - Update Placement Plan runs Check Placement for the affected photos only, after confirmation with the run count;
+  - before Generate with outdated plans: Update, or Generate with Local Placement. Pages with a valid plan still use it, and outdated pages fall back and are reported in the summary, the status card ("Using Local Placement") and the log;
+  - Generate counts Fill pages and real fallbacks separately.
+- **InDesign test** (synthetic DANIS fixture; simulated plans, no API):
+  - moving the footer red frame outdated exactly 2 of 3 photos (the ones with a footer page), with the change detected on `danis/1200x1200/footer` only;
+  - Update offered 2 runs, cancelled with no network call;
+  - Local Generate changed exactly the 2 footer pages (new frame), with zero network calls;
+  - Generate with plans: 8 pages from plans and 2 Local fallbacks, identical 10/10 to Local with the same frames;
+  - the Capsule file was unchanged throughout.
