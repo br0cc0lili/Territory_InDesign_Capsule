@@ -395,10 +395,21 @@ describe('published workflow "Image Extension" ↔ Stage configuration', () => {
     expect(sent.has(c.promptNodeId)).toBe(false)
     expect(body.workflow.inputs[0]).toHaveLength(2)
   })
-  test('the workflow has a Write files step after Expand image (needs end-user auth) — the Expand output is still used if only that step fails', () => {
+  test('republished graph: exactly base / mask / prompt → Expand image; no Write files; Expand image is the last executed step and the batch deliverable; Preview is UI-only', () => {
     const c = xw.extensionConfig({ ...ext('expand-image') })
-    const write = def.actions.find((a) => a.actionType === 'write-files')
-    expect(def.connections.some((x) => x.connectionSource === c.outputNodeId && x.connectionTarget === write.actionId)).toBe(true)
+    expect(def.actions.map((a) => a.actionType).sort()).toEqual(['gen-expand', 'input-images', 'input-images', 'input-text'])
+    expect(def.actions.some((a) => a.actionType === 'write-files')).toBe(false)
+    expect(def.connections).toHaveLength(3)
+    expect(def.connections.every((x) => x.connectionTarget === c.outputNodeId)).toBe(true)
+    expect(def.connections.some((x) => x.connectionSource === c.outputNodeId)).toBe(false)
+    expect(def.batchZipEndpoints).toEqual([{ actionId: c.outputNodeId, sourcePort: 'output', targetPort: 'input-files' }])
+    expect(def.uiOnlyNodes.map((n) => n.type)).toEqual(['preview-asset'])
+    // no default sample images left in the workflow: the batch always supplies both
+    for (const a of def.actions.filter((x) => x.actionType === 'input-images')) expect(a.parameters.images).toEqual([])
+  })
+  test('tolerance kept: if a run is ever reported failed only by a step AFTER Expand image, the completed Expand output is still used', () => {
+    const c = xw.extensionConfig({ ...ext('expand-image') })
+    const write = { actionId: 'node-later-step' }
     const v = {
       outputs: [{
         asset_index: 0,
