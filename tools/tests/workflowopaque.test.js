@@ -31,14 +31,15 @@ const PHOTOS = new Map([[PHOTO.toLowerCase(), { pixelSize: { width: 3000, height
 const STORED = { [PHOTO.toLowerCase()]: det(BOXES[0]), [PHOTO2.toLowerCase()]: det(BOXES[2]) };
 const EDITS = { [PHOTO.toLowerCase()]: { all: null, layouts: { "danis/1200x1200/up": { boundingBox: { x: 0.1, y: 0.4, width: 0.4, height: 0.3 }, focalPoint: null } } }, [PHOTO2.toLowerCase()]: null };
 const HEADLINES = ["Fahrradträger für die Anhängerkupplung", "Dachbox mit Zubehör"];
-const opts = { placementMode: "auto", subjectFor: (p) => STORED[p.toLowerCase()], overridesFor: (p) => EDITS[p.toLowerCase()], sensitiveTerms: () => HEADLINES };
+const SALT = "0123456789abcdef0123456789abcdef";
+const opts = { idSalt: SALT, placementMode: "auto", subjectFor: (p) => STORED[p.toLowerCase()], overridesFor: (p) => EDITS[p.toLowerCase()], sensitiveTerms: () => HEADLINES };
 const A = wp.assembleRuns(T, PHOTOS, opts);
 
 // ---------- 1. nothing identifying is sent ----------
 ok(A.runs.length === 3 && A.skipped.length === 0, "3 runs: shared photo × DANIS (2 products), second photo × DANIS, shared photo × SERVICE");
 const shared = A.runs.find((r) => r.imagePath === PHOTO && r.subType === "danis");
-ok(J(shared.request.products.map((p) => p.productId)) === J(["P01", "P02"]) && J(shared.ids.products) === J({ P01: ID.a, P02: ID.b }) && shared.request.image.id === "I1",
-    "shared photo: products P01 / P02 (duplicate headline → two products), photo I1; mapping kept locally");
+ok(J(shared.request.products.map((p) => p.productId)) === J(["P01", "P02"]) && J(shared.ids.products) === J({ P01: ID.a, P02: ID.b }) && /^I[0-9a-f]{8}$/.test(shared.request.image.id) && shared.ids.image === shared.request.image.id,
+    "shared photo: products P01 / P02 (duplicate headline → two products), opaque photo id; mapping kept locally");
 const sensitive = [].concat(Object.values(ID), HEADLINES, ["Fahrradträger", "Übersicht", "Dachbox", "Kunden", "Herbst 2026", "DANIS_Kunde", "SERVICE_Kunde", ".jpg", "_ß"]);
 const leaked = [];
 for (const r of A.runs) { const txt = J(r.request); for (const s of sensitive) if (txt.indexOf(s) !== -1) leaked.push(s); }
@@ -86,7 +87,7 @@ ok(wp.runStatus(store, B.runs[0]) === "stale" && B.runs[0].request.products[0].p
 const PH2 = new Map(PHOTOS); PH2.set(PHOTO.toLowerCase(), Object.assign({}, PHOTOS.get(PHOTO.toLowerCase()), { fingerprint: { size: 11, modified: 9 } }));
 ok(wp.runStatus(store, wp.assembleRuns(T, PH2, opts).runs.find((r) => r.imagePath === PHOTO)) === "stale", "photo changed → stale (local fingerprints)");
 const it0 = store.items[wp.storeKey(shared.imagePath, shared.templatePath)];
-const badMap = Object.assign({}, it0, { ids: { image: "I1", products: { P01: ID.a } } });
+const badMap = Object.assign({}, it0, { ids: { image: it0.ids.image, products: { P01: ID.a } } });
 const vb = wp.verifyForApply(badMap, { capsuleEntry: { auto: STORED[PHOTO.toLowerCase()], manual: null, layouts: EDITS[PHOTO.toLowerCase()].layouts }, capsuleStatus: "manual", placementMode: "auto", fingerprint: { size: 11, modified: 1 } });
 ok(!vb.ok && vb.code === "unknown-product", "a plan for an opaque id missing from the local mapping is never applied");
 // an item stored before opaque ids (real ids, fingerprints in the request) still verifies
@@ -96,7 +97,46 @@ const legacy = { imagePath: PHOTO2, request: legacyReq, plan: JSON.parse(G([det(
 const vl = wp.verifyForApply(legacy, { capsuleEntry: { auto: STORED[PHOTO2.toLowerCase()], manual: null, layouts: {} }, capsuleStatus: "auto", placementMode: "auto", fingerprint: { size: 22, modified: 2 } });
 ok(vl.ok && vl.byProduct.has(ID.c), "plans stored before opaque ids (real ids) still verify and map");
 
-// ---------- 4. the send guard ----------
+// ---------- 4. no plan reuse across runs or batches ----------
+{
+    const os = require("os");
+    const BACKEND = process.env.TERRITORY_APP || path.join(os.homedir(), "territory-app");
+    // two photos whose runs look alike: same Template Set, same product structure, same subject, same pixel size
+    const P1 = "/Kunden/x/a.jpg", P2 = "/Kunden/y/b.jpg";
+    const TT = [{ templatePath: "/t/DANIS.indd", templateGeometry: TEMPLATES.danis, productGeometry: { products: [withPhoto(TEMPLATES.danis, "Danis_A", 0.5, true, P1), withPhoto(TEMPLATES.danis, "Danis_B", 0.5, true, P2)] } }];
+    const PH = new Map([[P1.toLowerCase(), { pixelSize: { width: 1200, height: 800 }, format: "jpeg", fingerprint: { size: 1, modified: 1 } }], [P2.toLowerCase(), { pixelSize: { width: 1200, height: 800 }, format: "jpeg", fingerprint: { size: 2, modified: 2 } }]]);
+    const same = { placementMode: "auto", idSalt: SALT, subjectFor: () => det(BOXES[0]), overridesFor: () => null };
+    const R = wp.assembleRuns(TT, PH, same).runs;
+    const [r1, r2] = R;
+    const strip = (q) => J(Object.assign({}, q, { image: Object.assign({}, q.image, { id: null }) }));
+    ok(R.length === 2 && strip(r1.request) === strip(r2.request) && r1.request.image.id !== r2.request.image.id,
+        "two runs that are otherwise identical still differ in their opaque photo id");
+    const plan1 = JSON.parse(G([det(BOXES[3]), J(r1.request)])), plan2 = JSON.parse(G([det(BOXES[3]), J(r2.request)]));
+    if (fs.existsSync(BACKEND + "/actions/capsule/placement.js")) {
+        const { planProblems } = require(BACKEND + "/actions/capsule/placement.js");
+        ok(planProblems(plan1, r1.request).length === 0 && planProblems(plan2, r1.request).some((e) => /image id differs/.test(e)),
+            "backend validation: a plan returned for the other run of the job is rejected (image id differs)");
+    } else console.log("SKIP backend validation check (territory-app not found)");
+    const st = wp.emptyStore(); st.salt = SALT;
+    wp.recordResult(st, r1, { ok: true, plan: plan2 }, { now: "t", batchId: "batch-1" }); // a swapped result
+    const ent = { auto: det(BOXES[0]), manual: null, layouts: {} };
+    const vs = wp.verifyForApply(st.items[wp.storeKey(P1, "/t/DANIS.indd")], { capsuleEntry: ent, capsuleStatus: "auto", placementMode: "auto", fingerprint: { size: 1, modified: 1 } });
+    ok(!vs.ok && vs.code === "differs", "plugin: a plan for another request is never applied, even with identical placement data (" + (vs.reason || "") + ")");
+    wp.recordResult(st, r1, { ok: true, plan: plan1 }, { now: "t", batchId: "batch-1" });
+    wp.recordResult(st, r2, { ok: true, plan: plan2 }, { now: "t", batchId: "batch-2" });
+    const v1 = wp.verifyForApply(st.items[wp.storeKey(P1, "/t/DANIS.indd")], { capsuleEntry: ent, capsuleStatus: "auto", placementMode: "auto", fingerprint: { size: 1, modified: 1 } });
+    const crossed = wp.verifyForApply(st.items[wp.storeKey(P2, "/t/DANIS.indd")], { capsuleEntry: ent, capsuleStatus: "auto", placementMode: "auto", fingerprint: { size: 1, modified: 1 } });
+    ok(v1.ok && J([...v1.byProduct.keys()]) === J(["Danis_A"]) && !crossed.ok && crossed.code === "photo-changed",
+        "across batches: each stored plan maps only to its own photo's products; photo B's plan never verifies against photo A (fingerprint)");
+    const otherSalt = wp.assembleRuns(TT, PH, Object.assign({}, same, { idSalt: "ffff" })).runs;
+    const again = wp.assembleRuns(TT, PH, same).runs;
+    ok(otherSalt[0].request.image.id !== r1.request.image.id && again[0].request.image.id === r1.request.image.id && wp.runStatus(st, again[0]) === "current",
+        "photo ids stable within an output folder (same salt → plans stay current), unlinkable across output folders (other salt)");
+    const fresh = wp.emptyStore();
+    ok(/^[0-9a-f]{32}$/.test(fresh.salt) && fresh.salt !== wp.emptyStore().salt, "each new plan store gets its own random salt");
+}
+
+// ---------- 5. the send guard ----------
 const C = wp.assembleRuns(T, PHOTOS, Object.assign({}, opts, { sensitiveTerms: () => ["footer page removed"] }));
 ok(C.skipped.some((s) => /would contain product or file names — not sent/.test(s.reason)) && C.runs.length < A.runs.length,
     "a request containing a sensitive term is NOT sent (skipped with the reason)");

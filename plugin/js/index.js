@@ -1000,7 +1000,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     const rows = manifestRows.filter((r) => r.status === "matched" && r.imagePath);
     await loadCapsule();
     setBusy(true);
-    let runs, skipped, templates;
+    let runs, skipped, templates, planStore = null;
     try {
         say("Adobe Workflow placement: measuring the layouts with each product's copy…");
         const cache = await loadProductGeometries();
@@ -1014,8 +1014,9 @@ async function checkPlacementWithWorkflow(rec, sc) {
         // what must never be sent: the headlines of the products using the photo (product ids,
         // file and template names are checked by workflowplacement.js itself)
         const headlinesOf = (p) => rows.filter((x) => String(x.imagePath).toLowerCase() === String(p).toLowerCase()).map((x) => x.headline);
+        planStore = await placementMod.loadStore(outputEntry.nativePath); // its salt keys the opaque photo ids
         ({ runs, skipped } = placementMod.assembleRuns(templates, info, { placementMode: placementMode(),
-            overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject, sensitiveTerms: headlinesOf }));
+            overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject, sensitiveTerms: headlinesOf, idSalt: planStore.salt }));
         const wanted = new Set(photos.map((p) => String(p).toLowerCase()));
         runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
     } catch (e) {
@@ -1049,6 +1050,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     }
     setBusy(false);
     const store = await placementMod.loadStore(outputEntry.nativePath);
+    if (planStore && planStore.salt && store.salt !== planStore.salt) store.salt = planStore.salt; // the salt the requests were made with
     const now = new Date().toISOString();
     const lines = [];
     const n = { match: 0, differs: 0, failed: 0 };

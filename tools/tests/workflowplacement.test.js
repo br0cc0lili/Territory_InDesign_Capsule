@@ -35,15 +35,15 @@ ok(A.runs.length === 4 && J(A.runs.map((r) => [r.imagePath, r.subType, r.product
     "one run per photo × Template Set; products sharing a photo go in ONE request");
 ok(A.skipped.length === 1 && A.skipped[0].imagePath === "/p/c.gif" && /unreadable/.test(A.skipped[0].reason), "a photo without readable size (GIF) is skipped with the reason");
 const rA = A.runs[0].request;
-ok(rA.schema === "posterbatch.placement-request" && J(rA.image) === J({ id: "I1", pixelSize: { width: 1200, height: 800 }, format: "jpeg" }) && rA.products.length === 2 &&
+ok(rA.schema === "posterbatch.placement-request" && /^I[0-9a-f]{8}$/.test(rA.image.id) && J(rA.image.pixelSize) === J({ width: 1200, height: 800 }) && rA.image.format === "jpeg" && rA.products.length === 2 &&
     rA.products[1].layouts.length === 4 && rA.products[0].layouts.length === 3 && rA.products[0].layouts.every((l) => l.textAvoidBounds.length >= 1),
     "request: photo size + format, every product's layouts with ITS measured text areas (short product: no footer layout)");
 ok(rA.fingerprints === undefined && J(A.runs[0].fingerprints) === J({ image: { size: 1, modified: 1 }, templateGeometryHash: TEMPLATES.danis.geometryHash, products: { D_A3: "fnv1a32:00000004", D_A6: "fnv1a32:00000004" } }),
     "fingerprints: photo, template geometry, each product's contentHash — kept locally (run.fingerprints), not sent");
 // opaque identifiers: nothing in the request identifies a product or photo
-ok(J(rA.products.map((p) => p.productId)) === J(["P01", "P02"]) && J(A.runs[0].ids) === J({ image: "I1", products: { P01: "D_A3", P02: "D_A6" } }) &&
+ok(J(rA.products.map((p) => p.productId)) === J(["P01", "P02"]) && J(A.runs[0].ids) === J({ image: rA.image.id, products: { P01: "D_A3", P02: "D_A6" } }) && new Set(A.runs.map((r) => r.request.image.id)).size === A.runs.length &&
     rA.products.every((p) => p.warnings.length === 0 && p.layouts.every((l) => !l.pageName)),
-    "opaque ids: products P01/P02 (shared photo), photo I1, no page names / product warnings; local mapping in run.ids");
+    "opaque ids: products P01/P02 (shared photo), photo id unique per run (I + 8 hex), no page names / product warnings; local mapping in run.ids");
 ok(A.runs.every((r) => !/D_A3|D_A6|D_Q5|S_A3|S_Q5|a\.jpg|b\.png|DANIS_DataMerge|SERVICE_DataMerge/.test(J(r.request))), "no product id, photo or template file name anywhere in any request");
 // stale detection
 const store = wp.emptyStore();

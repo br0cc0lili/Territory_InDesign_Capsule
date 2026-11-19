@@ -54,12 +54,25 @@ const baseName = (p) => String(p || "").split(/[\\/]/).pop();
 
 // ---------- opaque identifiers ----------
 // Nothing that leaves the plugin identifies a client product or photo:
-//   products "P01", "P02"… (their order in the request), the photo "I1", no template page
-//   names, no product warnings (they quote product names and file paths), no fingerprints.
-// The mapping back stays local — run.ids / the stored item's ids:
-//   { image: "I1", products: { P01: <product INDD base name>, … } }
+//   products "P01", "P02"… (their order in the request); the photo "I" + 8 hex — a hash of
+//   (local random salt, photo path, Template Set path): unique per run, so the backend's
+//   plan ↔ request check (plan.image.id) binds every plan to ITS request even when two runs
+//   of a job look alike, and not reversible without the salt (placement_plans.json, local);
+//   no template page names, no product warnings (they quote product names and file paths),
+//   no fingerprints. The mapping back stays local — run.ids / the stored item's ids:
+//   { image: "I…", products: { P01: <product INDD base name>, … } }
 // The placement does not depend on any of these values (only identifiers change).
-const OPAQUE = { image: "I1", product: (i) => "P" + String(i + 1).padStart(2, "0"), minTermLength: 8 };
+const OPAQUE = {
+    image: (salt, imagePath, templatePath) => "I" + lg().fnv1a(String(salt || "") + "|" + keyOf(imagePath) + "|" + keyOf(templatePath)).replace(/^fnv1a32:/, ""),
+    product: (i) => "P" + String(i + 1).padStart(2, "0"),
+    minTermLength: 8,
+};
+// A random salt for OPAQUE.image (stored with the plans, never sent).
+function newSalt() {
+    let s = "";
+    for (let i = 0; i < 4; i++) s += Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0");
+    return s;
+}
 
 // Every string VALUE in the request that contains a sensitive term (case-insensitive).
 // Terms shorter than OPAQUE.minTermLength are skipped: they can't be told apart from the
@@ -84,7 +97,8 @@ function disclosures(request, terms) {
 // options: { placementMode, overridesFor(imagePath) → { all, layouts } | null, onlyProductIds: Set | null,
 //            subjectFor(imagePath) → stored Capsule detection { boundingBox, focalPoint } | null (Phase G:
 //            sent as request.subject — the authoritative placement input),
-//            sensitiveTerms(imagePath) → extra strings that must never be sent (e.g. the headlines) }
+//            sensitiveTerms(imagePath) → extra strings that must never be sent (e.g. the headlines),
+//            idSalt: the store's salt (store.salt) for the opaque photo ids }
 // → { runs: [{ imagePath, templatePath, subType, request, requestHash, productIds, ids, fingerprints }],
 //     skipped: [{ imagePath, reason }] }
 //   request: what is sent (opaque identifiers); ids: the local mapping back; fingerprints:
@@ -106,7 +120,7 @@ function assembleRuns(templates, photos, options) {
         for (const [k, g] of groups) {
             const info = photos.get(k);
             if (!info || !info.pixelSize) { skipped.push({ imagePath: g.imagePath, reason: "photo size unreadable (JPG / PNG only)" }); continue; }
-            const ids = { image: OPAQUE.image, products: {} };
+            const ids = { image: OPAQUE.image(o.idSalt, g.imagePath, t.templatePath), products: {} };
             const entries = g.products.map((p, i) => {
                 ids.products[OPAQUE.product(i)] = p.productId;
                 return Object.assign({}, p, { productId: OPAQUE.product(i), warnings: [] });
@@ -273,7 +287,7 @@ function verifyForApply(item, ctx) {
 const storeKey = (imagePath, templatePath) => keyOf(imagePath) + "|" + keyOf(templatePath);
 
 function emptyStore() {
-    return { schema: WORKFLOW_PLACEMENT.storeSchema, version: WORKFLOW_PLACEMENT.storeVersion, items: {} };
+    return { schema: WORKFLOW_PLACEMENT.storeSchema, version: WORKFLOW_PLACEMENT.storeVersion, salt: newSalt(), items: {} };
 }
 
 // "current" | "stale" | "missing" for a run assembled now
@@ -304,7 +318,7 @@ async function loadStore(outputPath, storage) {
         const st = storage || require("uxp").storage;
         const f = await st.localFileSystem.getEntryWithUrl("file:" + String(outputPath).replace(/\/+$/, "") + "/" + WORKFLOW_PLACEMENT.file);
         const j = JSON.parse(await f.read());
-        if (j && j.schema === WORKFLOW_PLACEMENT.storeSchema && j.items) return j;
+        if (j && j.schema === WORKFLOW_PLACEMENT.storeSchema && j.items) { if (!j.salt) j.salt = newSalt(); return j; }
     } catch (e) {}
     return emptyStore();
 }
