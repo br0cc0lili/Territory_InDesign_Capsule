@@ -100,6 +100,39 @@ const deps = { createMasterExtensionPlan: ext.createMasterExtensionPlan, require
         `a 256² canvas: the 1200 pt and 800 pt layouts are refused individually with the reason; only the 250 pt layout (${tiny.filter((u) => !u.blocked).map((u) => u.quality.effectivePxPerPt + " px/pt").join(", ")}) still gets enough resolution`);
 }
 
+// 3b. TILES: a backend that tiles never shrinks the target — every pixel at fit scale >= 1
+{
+    const T = (w) => xc.planTiles(w, C2048);
+    const refused = { source: { width: 2688, height: 1793 }, size: { width: 2688, height: 2001 }, inset: { top: 0, right: 0, bottom: 208, left: 0 } };
+    ok(JSON.stringify(T(refused)) === JSON.stringify([{ x: 0, y: 0, width: 2048, height: 2001 }, { x: 640, y: 0, width: 2048, height: 2001 }]),
+        "the refused service_bottom 1200×1200 page (working 2688×2001, bottom strip): 2 full-resolution tiles = 2 workflow runs");
+    ok(JSON.stringify(T({ source: { width: 2687, height: 1957 }, size: { width: 2687, height: 2688 }, inset: { top: 0, right: 0, bottom: 731, left: 0 } })) ===
+        JSON.stringify([{ x: 0, y: 640, width: 2048, height: 2048 }, { x: 639, y: 640, width: 2048, height: 2048 }]), "a bottom strip on a 2687×2688 master: 2 windows along the strip (reaching up into the source), not a 2×2 grid");
+    ok(T({ source: { width: 1788, height: 1500 }, size: { width: 2688, height: 1500 }, inset: { top: 0, right: 900, bottom: 0, left: 0 } }).length === 1, "a right-side strip that fits one window: 1 run");
+    ok(T({ source: { width: 1920, height: 1280 }, size: { width: 1920, height: 1920 }, inset: { top: 0, right: 0, bottom: 640, left: 0 } }).length === 1, "a target that fits the canvas: 1 run (as before)");
+    let bad = 0, maxRuns = 0, cases = 0, sd = 11;
+    const rr = () => (sd = (sd * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let k = 0; k < 4000; k++) {
+        const sw = 800 + Math.floor(rr() * 1888), sh = 800 + Math.floor(rr() * 1888);
+        const ins = { top: rr() < 0.5 ? Math.floor(rr() * sh * 0.5) : 0, bottom: rr() < 0.5 ? Math.floor(rr() * sh * 0.5) : 0, left: rr() < 0.5 ? Math.floor(rr() * sw * 0.5) : 0, right: rr() < 0.5 ? Math.floor(rr() * sw * 0.5) : 0 };
+        const W = sw + ins.left + ins.right, H = sh + ins.top + ins.bottom;
+        if (W > 2688 || H > 2688) continue;
+        cases++;
+        const w = { source: { width: sw, height: sh }, size: { width: W, height: H }, inset: ins };
+        const tiles = T(w); maxRuns = Math.max(maxRuns, tiles.length);
+        if (!xc.rectsCover({ x: 0, y: 0, width: W, height: H }, [xc.sourceRectOf(w)].concat(tiles))) bad++;
+        if (tiles.some((r) => xc.fitRegion(r.width, r.height, C2048).scale < 1 || r.x < 0 || r.y < 0 || r.x + r.width > W || r.y + r.height > H)) bad++;
+    }
+    ok(bad === 0 && maxRuns <= 4, `${cases} random working targets (≤ 2688 px): tiles always cover everything to generate, each inside the target at fit scale ≥ 1; at most ${maxRuns} runs`);
+    // the gate with a tiling backend: the Aerowischer master is NOT split on a small canvas any more, nothing refused
+    const small = { width: 1024, height: 1024 };
+    const tiled = xc.splitGroupsForCanvas(groups, small, Object.assign({}, deps, { tiling: true }));
+    ok(tiled.length === 1 && tiled[0].master === groups[0].master && !tiled[0].blocked && tiled[0].quality.generatedScale === 1 && tiled[0].quality.runs > 1,
+        `gate with a tiling backend: the shared master stays ONE master (${tiled[0].quality.runs} runs on a 1024² canvas, full resolution) — the same group without tiling was split / refused`);
+    const q = xc.canvasQuality({ working: Object.assign({ pxPerPt: 1.14 }, refused) }, C2048, 1, { tiling: true });
+    ok(q.ok && q.effectivePxPerPt === 1.14 && q.runs === 2, "the refused page with a tiling backend: 1.14 px/pt (no loss) → generated, 2 runs");
+}
+
 // 4. the plugin and backend copies are byte-identical (both sides compute the same canvas)
 {
     const backend = path.join(process.env.TERRITORY_APP_DIR || path.join(os.homedir(), "territory-app"), "actions/image-extension/canvas.js");

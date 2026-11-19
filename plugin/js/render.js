@@ -358,7 +358,8 @@ async function loadExtensionCanvas() {
 // and use the same canvas as the plugin. A backend that would generate any
 // other way — e.g. an older direct-Firefly deployment, which answers the probe
 // with an error — is never used: the Extend stops before anything is sent.
-// Returns { maxJobMinutes } (how long the backend lets one run take).
+// Returns { maxJobMinutes, tiling } (how long the backend lets one job take; whether it
+// generates targets larger than the canvas tile by tile at full resolution).
 const EXTENSION_ENGINE = "creative-workflow";
 async function checkExtensionBackend(ext, cfg, canvas) {
     let p = null;
@@ -377,7 +378,7 @@ async function checkExtensionBackend(ext, cfg, canvas) {
             `the plugin expects ${canvas.width}×${canvas.height} (plugin/workflow.config.json imageExtension.canvas).`);
     }
     const minutes = Number(p.maxJobMinutes);
-    return { maxJobMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.min(30, minutes) : 15 };
+    return { maxJobMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.min(30, minutes) : 15, tiling: p.tiling === true };
 }
 
 // Where NEW Image Extension generations go. backend.config.json may set
@@ -2822,28 +2823,32 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
     // (Use existing) are not generated, so they keep the normal grouping.
     const canvas = mode === "use_existing" ? null : (options && options.canvas) || await loadExtensionCanvas();
     const gate = canvas ? extensionCanvasModule() : null;
+    // Before anything is generated: the backend must generate through the
+    // Creative Workflow (throws otherwise — nothing sent). New generations go to
+    // imageExtensionBaseUrl when backend.config.json sets it (the separate Creative
+    // Workflow package while testing), else to baseUrl. Use existing makes no backend
+    // call. The answer also says whether the backend TILES targets larger than the
+    // canvas (full resolution, one workflow run per tile) — then the gate below sees
+    // no quality loss and masters stay shared.
+    const needsGeneration = mode !== "use_existing" && eligible.length > 0;
+    const genCfg = needsGeneration ? await loadExtensionBackend(cfg) : cfg;
+    const backendCheck = needsGeneration ? await checkExtensionBackend(ext, genCfg, canvas) : null;
     const grouped = batchMode === "independent"
         ? eligible.map((p) => ({ master: p.plan, pages: [{ plan: p.plan, graphicBounds: p.record.graphicBounds, ref: p }] }))
         : ext.groupIntoMasterPlans(eligible.map((p) => ({ plan: p.plan, graphicBounds: p.record.graphicBounds, ref: p })), { allowLarge });
     const checked = gate
-        ? gate.splitGroupsForCanvas(grouped, canvas, { createMasterExtensionPlan: ext.createMasterExtensionPlan, requiredPxPerPt: ext.CONFIG.outputPxPerPt, allowLarge })
+        ? gate.splitGroupsForCanvas(grouped, canvas, { createMasterExtensionPlan: ext.createMasterExtensionPlan, requiredPxPerPt: ext.CONFIG.outputPxPerPt, allowLarge,
+            tiling: !!(backendCheck && backendCheck.tiling) })
         : grouped.map((g) => Object.assign({ blocked: "" }, g));
     const units = checked.map((g) => {
         const pages = g.pages.map((x) => x.ref);
         return { plan: g.master, pages, usedFor: usedForPages(pages), blocked: g.blocked || "", canvasQuality: g.quality || null };
     });
-    // Before anything is generated: the backend must generate through the
-    // Creative Workflow (throws otherwise — nothing sent). Its run time limit
-    // sets how long the plugin waits for each run: the bundled planner's
-    // CONFIG.firefly.timeoutMs (180 s by default) is raised for this Extend
-    // only — at runtime, the file itself is unchanged — to the backend's limit
-    // + 2 minutes, so the plugin always sees the backend's final answer (done,
-    // failed or cancelled) instead of abandoning a run that is still going.
-    const needsGeneration = mode !== "use_existing" && units.some((u) => !u.blocked);
-    // New generations go to imageExtensionBaseUrl when backend.config.json sets it (the separate
-    // Creative Workflow package while testing), else to baseUrl. Use existing makes no backend call.
-    const genCfg = needsGeneration ? await loadExtensionBackend(cfg) : cfg;
-    const backendCheck = needsGeneration ? await checkExtensionBackend(ext, genCfg, canvas) : null;
+    // The backend's run time limit (for the whole job, all its tiles) sets how long the
+    // plugin waits: the bundled planner's CONFIG.firefly.timeoutMs (180 s by default)
+    // is raised for this Extend only — at runtime, the file itself is unchanged — to
+    // the backend's limit + 2 minutes, so the plugin always sees the backend's final
+    // answer (done, failed or cancelled) instead of abandoning a run that is still going.
     const savedTimeoutMs = ext.CONFIG.firefly.timeoutMs;
     if (backendCheck) ext.CONFIG.firefly.timeoutMs = Math.max(savedTimeoutMs, (backendCheck.maxJobMinutes + 2) * 60000);
     let newGenerations = 0;

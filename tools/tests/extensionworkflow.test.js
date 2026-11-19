@@ -140,16 +140,20 @@ global.fetch = async (url, opts) => {
         "imageExtensionBaseUrl refused unless https on the same host as baseUrl (the plugin key never goes elsewhere)");
     const job = await ext.requestFireflyExpansion(cfg, M, "evening light");
     ok(/^EXJ_[0-9a-f]{16}$/.test(job.jobId) && job.fireflyRequest.engine === "creative-workflow" && job.workingSource.width === M.working.source.width,
-        `plugin requestFireflyExpansion → backend: job ${job.jobId}, engine ${job.fireflyRequest.engine}, canvas ${job.fireflyRequest.canvas.width}×${job.fireflyRequest.canvas.height}, fit ${job.fireflyRequest.fitScale}`);
+        `plugin requestFireflyExpansion → backend: job ${job.jobId}, engine ${job.fireflyRequest.engine}, canvas ${job.fireflyRequest.canvas.width}×${job.fireflyRequest.canvas.height}, ${job.fireflyRequest.runs} run(s)`);
     const run = batches[0].workflow.inputs;
     ok(batches.length === 1 && run.length === 1 && run[0].map((n) => n.node_id).join() === "node-base,node-mask,node-prompt" && run[0][2].content === "evening light",
-        "ONE workflow batch with ONE run: Base Image, Mask, Prompt (\"evening light\")");
+        "tile 1: ONE workflow batch with ONE run: Base Image, Mask, Prompt (\"evening light\")");
+    ok(job.fireflyRequest.runs === 2 && job.fireflyRequest.tiles.every((r) => r.width <= 2048 && r.height <= 2048),
+        `master ${M.working.size.width}×${M.working.size.height} > canvas: ${job.fireflyRequest.runs} full-resolution tiles planned ${JSON.stringify(job.fireflyRequest.tiles)}`);
     const done = await ext.pollFireflyJob(cfg, job);
+    ok(batches.length === 2 && batches.every((b) => b.workflow.inputs.length === 1 && b.workflow.inputs[0].map((n) => n.node_id).join() === "node-base,node-mask,node-prompt"),
+        "the backend ran tile 2 after tile 1 completed: 2 sequential runs, each Base Image + Mask + Prompt — the plugin just kept polling");
     ok(done.status === "succeeded" && done.size.width === M.working.size.width && done.size.height === M.working.size.height, `plugin pollFireflyJob: succeeded, size ${done.size.width}×${done.size.height} = plan.working.size`);
     const dl = await ext.downloadGeneratedImage(done.outputUrl);
     const sc = ext.checkGeneratedSize(M.working.size, { width: dl.header.width, height: dl.header.height });
     ok(sc.ok && sc.scale === 1, `plugin downloadGeneratedImage + checkGeneratedSize: ${dl.header.format} ${dl.header.width}×${dl.header.height} → ok, scale 1 (applies like a Firefly result)`);
-    ok(JSON.stringify(calls.filter((c) => c.indexOf("/") === -1)) === JSON.stringify(["get-upload-url", "expand-image", "expand-status"]) && !calls.some((c) => /^territory-app\//.test(c)), `backend actions called: ${calls.join(" → ")} (all in territory-app-extension)`);
+    ok(JSON.stringify(calls.filter((c) => c.indexOf("/") === -1)) === JSON.stringify(["get-upload-url", "expand-image", "expand-status", "expand-status"]) && !calls.some((c) => /^territory-app\//.test(c)), `backend actions called: ${calls.join(" → ")} (all in territory-app-extension)`);
     ok([...new Set(hosts)].every((h) => h === "stage.example" || h.endsWith(".blob.core.windows.net")) && !hosts.some((h) => /firefly|photoshop|image\.adobe\.io/.test(h)),
         `plugin network: only the Stage backend and storage URLs (${[...new Set(hosts)].join(", ")}) — no AI API`);
     ok(![...store.keys()].some((k) => k.startsWith("image-extension/uploads/") || k.startsWith(xw.WORK_PREFIX)) && store.has(xw.resultPath(job.jobId)),
@@ -232,7 +236,7 @@ global.fetch = async (url, opts) => {
     {
         const src = fs.readFileSync(REPO + "/plugin/js/render.js", "utf8");
         const ie = fs.readFileSync(REPO + "/plugin/js/imageextension.js", "utf8");
-        ok(/const needsGeneration = mode !== "use_existing" && units\.some/.test(src) && /const genCfg = needsGeneration \? await loadExtensionBackend\(cfg\) : cfg;/.test(src) &&
+        ok(/const needsGeneration = mode !== "use_existing" && eligible\.length > 0;/.test(src) && /const genCfg = needsGeneration \? await loadExtensionBackend\(cfg\) : cfg;/.test(src) &&
             /const backendCheck = needsGeneration \? await checkExtensionBackend/.test(src) && /mode === "use_existing" \? null : \(options && options\.canvas\)/.test(src) &&
             /if \(mode === "use_existing"\) \{\s*const existing = await existingGenerationFor\(outputRoot, plan\.id, usedFor\);/.test(ie) &&
             /if \(!got\.cacheHit && !\(got\.meta && got\.meta\.fireflyRequest/.test(src),
@@ -241,7 +245,7 @@ global.fetch = async (url, opts) => {
 
     // a second status call returns the same result; no second batch
     const again = await ext.pollFireflyJob(cfg, job);
-    ok(again.status === "succeeded" && batches.length === 2, "repeated status call of the first job: same result, no new workflow run (2 batches = the first job + the wait-time job)");
+    ok(again.status === "succeeded" && batches.length === 3, "repeated status call of the first job: same result, no new workflow run (3 batches = the first job's 2 tiles + the wait-time job's first tile)");
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);
 })().catch((e) => { console.log("FAIL " + (e && e.stack || e)); process.exit(1); });
