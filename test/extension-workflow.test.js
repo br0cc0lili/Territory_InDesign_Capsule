@@ -21,8 +21,9 @@ Core.Logger.mockReturnValue(logger)
 
 const xw = require('../actions/image-extension/workflow-extension')
 const canvasMath = require('../actions/image-extension/canvas')
-const expandImage = require('../actions/expand-image/index.js')
-const expandStatus = require('../actions/expand-status/index.js')
+// the Creative Workflow versions — deployed in the separate package territory-app-extension
+const expandImage = require('../actions/extension-workflow/expand-image.js')
+const expandStatus = require('../actions/extension-workflow/expand-status.js')
 
 const KEY = 'stage-prototype-key'
 const WF = '11111111-2222-4333-8444-555555555555'
@@ -121,7 +122,7 @@ describe('configuration', () => {
     expect(xw.extensionConfig({ ...base, EXTENSION_OUTPUT_HOSTS: '.example.net, cdn.example.org' }).outputHosts).toEqual(['.example.net', 'cdn.example.org'])
   })
   test('the actions never reach a direct AI API (no Firefly / Photoshop client in the extension path)', () => {
-    for (const f of ['actions/expand-image/index.js', 'actions/expand-status/index.js', 'actions/image-extension/workflow-extension.js', 'actions/image-extension/canvas.js']) {
+    for (const f of ['actions/extension-workflow/expand-image.js', 'actions/extension-workflow/expand-status.js', 'actions/image-extension/workflow-extension.js', 'actions/image-extension/canvas.js']) {
       const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
       expect(src).not.toMatch(/require\(['"][^'"]*(firefly|photoshop)[^'"]*['"]\)|firefly-api\.adobe\.io|image\.adobe\.io|expand-async|\/v3\/images/i)
     }
@@ -357,7 +358,7 @@ describe('published workflow "Image Extension" ↔ Stage configuration', () => {
   const yaml = require('js-yaml')
   const def = require('./fixtures/extension/workflow-definition.json')
   const app = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'app.config.yaml'), 'utf8'))
-  const actions = app.application.runtimeManifest.packages['territory-app'].actions
+  const actions = app.application.runtimeManifest.packages['territory-app-extension'].actions
   const ext = (a) => Object.fromEntries(Object.entries(actions[a].inputs).filter(([k]) => k.startsWith('EXTENSION_')))
   const node = (id) => def.actions.find((a) => a.actionId === id)
   const into = (id) => def.connections.filter((c) => c.connectionSource === id).map(({ connectionSource, sourcePort, connectionTarget, targetPort }) => ({ connectionSource, sourcePort, connectionTarget, targetPort }))
@@ -460,5 +461,35 @@ describe('engine probe (plugin preflight) and job time limit', () => {
     s = await expandStatus.main(p, { files, workflow, now: Date.parse('2026-11-19T10:21:00Z') })
     expect(s.body.status).toBe('failed')
     expect(s.body.error).toMatch(/after 20 minutes/)
+  })
+})
+
+describe('isolation: the Creative Workflow version is a separate Runtime package', () => {
+  const yaml = require('js-yaml')
+  const app = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'app.config.yaml'), 'utf8'))
+  const pk = app.application.runtimeManifest.packages
+  test('territory-app (used by the existing plugin builds) keeps its expand-image / expand-status unchanged — no Workflow settings', () => {
+    const a = pk['territory-app'].actions
+    expect(a['expand-image'].function).toBe('actions/expand-image/index.js')
+    expect(a['expand-status'].function).toBe('actions/expand-status/index.js')
+    for (const k of ['expand-image', 'expand-status']) expect(Object.keys(a[k].inputs).some((x) => x.startsWith('EXTENSION_'))).toBe(false)
+    // nothing in the existing package points at the Workflow implementation
+    expect(Object.values(a).some((x) => /extension-workflow/.test(x.function))).toBe(false)
+  })
+  test('territory-app-extension holds exactly get-upload-url + the two Workflow actions (same names, so the plugin contract is unchanged)', () => {
+    const a = pk['territory-app-extension'].actions
+    expect(Object.keys(a).sort()).toEqual(['expand-image', 'expand-status', 'get-upload-url'])
+    expect(a['expand-image'].function).toBe('actions/extension-workflow/expand-image.js')
+    expect(a['expand-status'].function).toBe('actions/extension-workflow/expand-status.js')
+    expect(a['get-upload-url'].function).toBe(pk['territory-app'].actions['get-upload-url'].function)
+    for (const k of ['expand-image', 'expand-status']) {
+      expect(a[k].annotations).toMatchObject({ 'require-adobe-auth': false, 'include-ims-credentials': true, final: true })
+      expect(a[k].inputs.PLUGIN_SHARED_KEY).toBe('$PLUGIN_SHARED_KEY')
+    }
+  })
+  test('the Workflow actions never load the legacy direct-Firefly action code', () => {
+    for (const f of ['actions/extension-workflow/expand-image.js', 'actions/extension-workflow/expand-status.js', 'actions/image-extension/workflow-extension.js']) {
+      expect(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).not.toMatch(/require\(['"][^'"]*(expand-image\/index|expand-status\/index)/)
+    }
   })
 })

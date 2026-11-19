@@ -25,14 +25,7 @@ application:
             annotations:
               require-adobe-auth: true
               final: true
-          # ---- Image Extension (InDesign plugin → Creative Workflow Expand Image) ----
-          # expand-image / expand-status run the published Image Extension workflow
-          # (base image + mask + prompt; fixed canvas EXTENSION_CANVAS_WIDTH x HEIGHT).
-          # ALL generation happens inside the workflow — no Firefly / Photoshop API call.
-          # Workflow "Image Extension" 6a7d8472-… (published 2026-11-19, v2.0.1): base → Expand image
-          # input-images, mask → masks (PNG), Input text → prompt; Expand image 2048 x 2048.
-          # DISABLE / ROLL BACK = set EXTENSION_WORKFLOW_ID to '' and redeploy these two actions
-          # (they then answer "not configured"). Never redeploy an older expand-* (direct Firefly).
+          # ---- Image Extension (InDesign plugin → Firefly Generative Expand) ----
           # STAGE PROTOTYPE: require-adobe-auth is false because the UXP plugin has
           # no Adobe user token; each action checks the x-plugin-key header against
           # PLUGIN_SHARED_KEY instead. That key is client-side config — a request
@@ -57,15 +50,6 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
-              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
-              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
-              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
-              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
-              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
-              EXTENSION_CANVAS_WIDTH: 2048
-              EXTENSION_CANVAS_HEIGHT: 2048
-              EXTENSION_EMPTY_PROMPT: ''
-              EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
@@ -80,22 +64,10 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
-              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
-              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
-              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
-              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
-              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
-              EXTENSION_CANVAS_WIDTH: 2048
-              EXTENSION_CANVAS_HEIGHT: 2048
-              EXTENSION_EMPTY_PROMPT: ''
-              EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
               final: true
-            limits:
-              timeout: 120000
-              memory: 1024
           firefly-auth-check:
             function: actions/firefly-auth-check/index.js
             web: 'yes'
@@ -224,3 +196,74 @@ application:
               final: true
             limits:
               timeout: 60000
+      # ---- Image Extension through the Creative Workflow — SEPARATE package (TEST isolation) ----
+      # Web URLs: .../api/v1/web/territory-app-extension/<action>. Used only by plugin builds whose
+      # backend.config.json sets imageExtensionBaseUrl to this package (the TEST plugin while testing).
+      # The territory-app package above is NOT changed: plugin builds using it keep their current
+      # expand-image / expand-status. ALL generation here happens inside the published workflow
+      # "Image Extension" 6a7d8472-… (base → Expand image input-images, mask → masks (PNG),
+      # Input text → prompt; Expand image 2048 x 2048) — no Firefly / Photoshop API call.
+      # Deploy ONLY with package-qualified names:
+      #   aio app deploy --action territory-app-extension/get-upload-url --action territory-app-extension/expand-image --action territory-app-extension/expand-status
+      # DISABLE / ROLL BACK = EXTENSION_WORKFLOW_ID: '' and the same command (the actions then answer
+      # "not configured"; the plugin stops before generating). Same STAGE PROTOTYPE gate as above
+      # (x-plugin-key); include-ims-credentials = this workspace's OAuth S2S credential.
+      territory-app-extension:
+        license: Apache-2.0
+        actions:
+          get-upload-url:
+            function: actions/get-upload-url/index.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+            annotations:
+              require-adobe-auth: false
+              final: true
+          expand-image:
+            function: actions/extension-workflow/expand-image.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
+              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
+              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
+              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
+              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
+              EXTENSION_CANVAS_WIDTH: 2048
+              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_EMPTY_PROMPT: ''
+              EXTENSION_MAX_JOB_MINUTES: 15
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 120000
+              memory: 1024
+          expand-status:
+            function: actions/extension-workflow/expand-status.js
+            web: 'yes'
+            runtime: nodejs:22
+            inputs:
+              LOG_LEVEL: info
+              PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
+              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
+              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
+              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
+              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
+              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
+              EXTENSION_CANVAS_WIDTH: 2048
+              EXTENSION_CANVAS_HEIGHT: 2048
+              EXTENSION_EMPTY_PROMPT: ''
+              EXTENSION_MAX_JOB_MINUTES: 15
+            annotations:
+              require-adobe-auth: false
+              include-ims-credentials: true
+              final: true
+            limits:
+              timeout: 120000
+              memory: 1024
