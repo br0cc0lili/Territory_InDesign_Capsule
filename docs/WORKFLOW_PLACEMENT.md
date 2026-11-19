@@ -331,3 +331,18 @@ This needs a backend contract change (`capsule-place` currently requires an uplo
   - the 7 open user documents are unchanged;
   - panel settings are unchanged (Placement calculation: Local);
   - the Stage actions and all three workflows are unchanged. The StoredSubject TEST workflow's `executionCount` went to 3 (the 3 runs).
+
+## Original plugin integration (branch `dev/phase-g-integration` in Territory_InDesign_Plugin)
+
+The original repo (`ziyan-z/Territory_InDesign_Plugin`, `main` `f61b199`) and the dev copy share history. The verified dev line (Phases D–G, 31 commits) is therefore a fast-forward of the original `main`. It was brought in unchanged as branch `dev/phase-g-integration`, nothing re-implemented, and the opaque identifiers below were added on top.
+
+- **Unchanged against `main`:** `placement.js`, `imageextension.js`, `subject.js`, `subjectzone.js`, `textcolor.js`, `datamerge.js`, `matcher.js`.
+- **Changed:** `index.js`, `render.js`, `index.html`, `style.css` (additions and refactors), `subjectpicker.js` (one export added), `manifest.json` (`clipboard: read`).
+- **New:** `capsule.js`, `capsuleeditor.js`, `capsulepaste.js`, `workflowdetect.js`, `layoutgeometry.js`, `productgeometry.js`, `placementplan.js`, `workflowplacement.js`.
+
+### Opaque identifiers in placement requests (requirement 2: done)
+- **What is sent:** products are `P01`, `P02`… in request order, and the photo is `I1`. Template page names are blanked. Product warnings (they quote product names and paths) are not sent. Fingerprints stay local.
+- **Local mapping:** `run.ids` / the stored item's `ids` hold `{ image: "I1", products: { P01: <product INDD base name> } }`. `verifyForApply` maps plans back through it and refuses a plan for an unmapped ID. The mapping and the local fingerprints are part of `requestHash` (stale detection). Items stored before this change (real IDs) still verify.
+- **Send guard:** `disclosures()` checks every string value of a request before it is sent. It looks for product IDs, the photo name (with and without extension), the template name and the headlines, case-insensitively. Terms shorter than 8 characters are skipped because they collide with the request vocabulary; they are never sent by construction. A hit means the run is not sent and the reason is shown.
+- **Unchanged:** the placement values. They don't depend on any identifier (checked: identical plans with real and opaque IDs). No backend change is needed: `capsule-place` only requires non-empty `productId` and `layoutId`.
+- **Still sent to Adobe:** the photo pixels (for Detect Focal Point; see the optimisation note above), the numeric geometry, the stored subject and adjustments (normalised numbers with edit timestamps), the template type (`danis` / `service`), the layout keys (`<type>/<size>/<variant>`) and the canvas sizes.

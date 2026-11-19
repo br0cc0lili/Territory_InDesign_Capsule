@@ -1045,8 +1045,11 @@ async function checkPlacementWithWorkflow(rec, sc) {
         // the STORED Capsule data is the placement input (Phase G): the box + focal point as
         // request.subject, the designer's edits as overrides
         const inputs = (p) => placementMod.capsuleInputs(capsuleStore && capsuleStore.items[capsuleMod.storeKey(p)]);
+        // what must never be sent: the headlines of the products using the photo (product ids,
+        // file and template names are checked by workflowplacement.js itself)
+        const headlinesOf = (p) => rows.filter((x) => String(x.imagePath).toLowerCase() === String(p).toLowerCase()).map((x) => x.headline);
         ({ runs, skipped } = placementMod.assembleRuns(templates, info, { placementMode: placementMode(),
-            overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject }));
+            overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject, sensitiveTerms: headlinesOf }));
         const wanted = new Set(photos.map((p) => String(p).toLowerCase()));
         runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
     } catch (e) {

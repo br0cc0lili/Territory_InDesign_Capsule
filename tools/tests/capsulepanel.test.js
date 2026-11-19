@@ -529,8 +529,10 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const sent = wfb.placeCalls[0];
     ok(wfb.puts.length - putsBefore === 3 && wfb.placeCalls.length === 1 && sent.length === 3 && sent.every((r) => r.request.schema === "posterbatch.placement-request" && r.request.products.length === 1),
         "each photo uploaded once, ONE placement job with 3 runs, each with its product's request — no JSON prepared by hand");
-    ok(J(sent.map((r) => [r.request.image.id, r.request.image.pixelSize, r.request.image.format])) === J([["car_01.jpg", { width: 6000, height: 4000 }, "jpeg"], ["car_02.png", { width: 1920, height: 1280 }, "png"], ["hero.jpg", { width: 1080, height: 1350 }, "jpeg"]]),
-        "pixel size + format read from each photo (as Image Extension reads them)");
+    ok(J(sent.map((r) => [r.request.image.id, r.request.image.pixelSize, r.request.image.format])) === J([["I1", { width: 6000, height: 4000 }, "jpeg"], ["I1", { width: 1920, height: 1280 }, "png"], ["I1", { width: 1080, height: 1350 }, "jpeg"]]),
+        "pixel size + format read from each photo (as Image Extension reads them); photo id opaque (I1)");
+    ok(sent.every((r) => !/car_0|hero|A6 Avant|Q5|A3|Herbst|_DataMerge/.test(J(r.request)) && r.request.products.every((p) => /^P\d\d$/.test(p.productId))),
+        "opaque ids: no headline, product id, photo or template name in any request sent to Adobe");
     const pstore = JSON.parse(fs.readFileSync(placeFile, "utf8"));
     const items = Object.values(pstore.items);
     ok(pstore.schema === "posterbatch.placement-plan-store" && items.length === 3 && items.every((i) => i.shadow.status === "match" && i.plan && i.requestHash && /^batch-a1b8998f-test-1$/.test(i.batchId)),
@@ -539,8 +541,10 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         "message: per photo 'identical to the plugin' + published workflow's plans marked comparison-only: " + text("capsule-message").split("\n")[0]);
     {
         const cs = JSON.parse(fs.readFileSync(storeFile, "utf8")).items;
-        ok(sent.every((r) => { const e = Object.values(cs).find((x) => x.imagePath.split("/").pop() === r.request.image.id);
-            return e && r.request.subject && r.request.subject.source === "capsule" && r.request.subject.boundingBox.x === e.auto.boundingBox.x && r.request.subject.boundingBox.width === e.auto.boundingBox.width && r.request.subject.focalPoint.y === e.auto.focalPoint.y; }),
+        // the photo of each sent request: through the plugin's LOCAL mapping (stored item), never through the request
+        const itemOf = (r) => Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).find((i) => J(i.request) === J(r.request));
+        ok(sent.every((r) => { const it = itemOf(r); const e = it && Object.values(cs).find((x) => x.imagePath.toLowerCase() === it.imagePath.toLowerCase());
+            return e && it.ids && it.ids.image === "I1" && Object.values(it.ids.products).length === r.request.products.length && r.request.subject && r.request.subject.source === "capsule" && r.request.subject.boundingBox.x === e.auto.boundingBox.x && r.request.subject.boundingBox.width === e.auto.boundingBox.width && r.request.subject.focalPoint.y === e.auto.focalPoint.y; }),
             "Phase G: every request carries the STORED Capsule box + focal point (request.subject), edits as subjectOverrides");
     }
     ok(calls.generate.length === genBefore && fs.readFileSync(storeFile, "utf8") === capsuleBefore, "shadow mode: nothing generated, Capsule data unchanged — InDesign placement not touched");
@@ -554,7 +558,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push({ pick: /Check Placement with Adobe Workflow \(Shadow\)…/ }, { pick: /^Send 1 Run$/ });
     await P.productActions(rowOf("A3"));
     const last = wfb.placeCalls[wfb.placeCalls.length - 1];
-    ok(last.length === 1 && last[0].request.image.id === "hero.jpg" && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Adobe Workflow (Shadow)… → only that product's photo; result in the product area");
+    const heroItem = Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).find((i) => /hero\.jpg$/.test(i.imagePath));
+    ok(last.length === 1 && heroItem && J(heroItem.request) === J(last[0].request) && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Adobe Workflow (Shadow)… → only that product's photo; result in the product area");
 
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);

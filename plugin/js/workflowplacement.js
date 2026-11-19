@@ -52,14 +52,43 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const keyOf = (p) => String(p || "").toLowerCase();
 const baseName = (p) => String(p || "").split(/[\\/]/).pop();
 
+// ---------- opaque identifiers ----------
+// Nothing that leaves the plugin identifies a client product or photo:
+//   products "P01", "P02"… (their order in the request), the photo "I1", no template page
+//   names, no product warnings (they quote product names and file paths), no fingerprints.
+// The mapping back stays local — run.ids / the stored item's ids:
+//   { image: "I1", products: { P01: <product INDD base name>, … } }
+// The placement does not depend on any of these values (only identifiers change).
+const OPAQUE = { image: "I1", product: (i) => "P" + String(i + 1).padStart(2, "0"), minTermLength: 8 };
+
+// Every string VALUE in the request that contains a sensitive term (case-insensitive).
+// Terms shorter than OPAQUE.minTermLength are skipped: they can't be told apart from the
+// request's own vocabulary ("service", "footer", "frames"…) — and are never sent by
+// construction anyway. → [ "path: term" ] ([] = nothing disclosed)
+function disclosures(request, terms) {
+    const t = [...new Set((terms || []).map((x) => String(x || "").trim().toLowerCase()).filter((x) => x.length >= OPAQUE.minTermLength))];
+    const out = [];
+    const walk = (v, path) => {
+        if (out.length >= 10) return;
+        if (typeof v === "string") { const lv = v.toLowerCase(); for (const term of t) if (lv.indexOf(term) !== -1) out.push(path); return; }
+        if (v && typeof v === "object") for (const k of Object.keys(v)) walk(v[k], path + "." + k);
+    };
+    if (t.length) walk(request, "request");
+    return out;
+}
+
 // ---------- requests ----------
 
 // templates: [{ templatePath, templateGeometry, productGeometry }] (measureProductGeometry results)
 // photos: Map(lower-case image path → { pixelSize, format, fingerprint }) — missing → skipped
 // options: { placementMode, overridesFor(imagePath) → { all, layouts } | null, onlyProductIds: Set | null,
 //            subjectFor(imagePath) → stored Capsule detection { boundingBox, focalPoint } | null (Phase G:
-//            sent as request.subject — the authoritative placement input) }
-// → { runs: [{ imagePath, templatePath, subType, request, requestHash, productIds }], skipped: [{ imagePath, reason }] }
+//            sent as request.subject — the authoritative placement input),
+//            sensitiveTerms(imagePath) → extra strings that must never be sent (e.g. the headlines) }
+// → { runs: [{ imagePath, templatePath, subType, request, requestHash, productIds, ids, fingerprints }],
+//     skipped: [{ imagePath, reason }] }
+//   request: what is sent (opaque identifiers); ids: the local mapping back; fingerprints:
+//   what the plan depends on (photo, template geometry, each product's copy) — local only.
 function assembleRuns(templates, photos, options) {
     const o = options || {};
     const runs = [];
@@ -77,20 +106,30 @@ function assembleRuns(templates, photos, options) {
         for (const [k, g] of groups) {
             const info = photos.get(k);
             if (!info || !info.pixelSize) { skipped.push({ imagePath: g.imagePath, reason: "photo size unreadable (JPG / PNG only)" }); continue; }
+            const ids = { image: OPAQUE.image, products: {} };
+            const entries = g.products.map((p, i) => {
+                ids.products[OPAQUE.product(i)] = p.productId;
+                return Object.assign({}, p, { productId: OPAQUE.product(i), warnings: [] });
+            });
             const request = pp().buildPlacementRequest({
-                templateGeometry: t.templateGeometry, productEntries: g.products,
-                image: { id: baseName(g.imagePath), pixelSize: info.pixelSize, format: info.format || null },
+                templateGeometry: t.templateGeometry, productEntries: entries,
+                image: { id: ids.image, pixelSize: info.pixelSize, format: info.format || null },
                 placementMode: o.placementMode, subjectOverrides: o.overridesFor ? o.overridesFor(g.imagePath) : null,
                 subject: o.subjectFor ? o.subjectFor(g.imagePath) : null,
             });
-            // fingerprints of everything the plan depends on (ignored by the workflow script)
-            request.fingerprints = {
+            for (const p of request.products) for (const l of p.layouts) if ("pageName" in l) l.pageName = "";
+            // fingerprints of everything the plan depends on — kept locally, never sent
+            const fingerprints = {
                 image: info.fingerprint || null,
                 templateGeometryHash: t.templateGeometry.geometryHash,
                 products: Object.fromEntries(g.products.map((p) => [p.productId, p.contentHash])),
             };
-            runs.push({ imagePath: g.imagePath, templatePath: t.templatePath, subType: request.subType, request,
-                requestHash: lg().fnv1a(lg().canonical(request)), productIds: g.products.map((p) => p.productId) });
+            const base = baseName(g.imagePath);
+            const leaks = disclosures(request, g.products.map((p) => p.productId)
+                .concat([base, base.replace(/\.[^.]+$/, ""), baseName(t.templatePath).replace(/\.indd$/i, "")], o.sensitiveTerms ? o.sensitiveTerms(g.imagePath) || [] : []));
+            if (leaks.length) { skipped.push({ imagePath: g.imagePath, reason: "the request would contain product or file names — not sent (" + leaks.slice(0, 3).join(", ") + ")" }); continue; }
+            runs.push({ imagePath: g.imagePath, templatePath: t.templatePath, subType: request.subType, request, ids, fingerprints,
+                requestHash: lg().fnv1a(lg().canonical({ request, ids, fingerprints })), productIds: g.products.map((p) => p.productId) });
         }
     }
     return { runs, skipped };
@@ -200,7 +239,8 @@ function verifyForApply(item, ctx) {
     if (request.placementMode !== (c.placementMode === "frames" ? "frames" : "auto")) {
         return no("mode", `the plan was made for ${request.placementMode === "frames" ? "Custom Subject Frames" : "Auto Placement"}`);
     }
-    const was = request.fingerprints && request.fingerprints.image;
+    const fps = item.fingerprints || request.fingerprints || null; // (before opaque ids, fingerprints were in the request)
+    const was = fps && fps.image;
     const now = c.fingerprint;
     if (!was || !now || was.size !== now.size || String(was.modified) !== String(now.modified)) {
         return no("photo-changed", "the photo changed since the plan was made");
@@ -216,10 +256,14 @@ function verifyForApply(item, ctx) {
     if (sh.status !== "match") {
         return no("differs", "the plan differs from the plugin's own calculation (" + (sh.differences || []).slice(0, 3).join(", ") + ")");
     }
+    // opaque product ids → the plugin's products (stored mapping); older items used the real ids
+    const realId = (pid) => (item.ids && item.ids.products ? item.ids.products[pid] : pid);
     const byProduct = new Map();
     for (const lp of plan.plans) {
-        if (!byProduct.has(lp.productId)) byProduct.set(lp.productId, new Map());
-        byProduct.get(lp.productId).set(lp.pageNumber, lp);
+        const pid = realId(lp.productId);
+        if (!pid) return no("unknown-product", "the plan names a product that isn't in this request");
+        if (!byProduct.has(pid)) byProduct.set(pid, new Map());
+        byProduct.get(pid).set(lp.pageNumber, lp);
     }
     return { ok: true, batchId: item.batchId || null, receivedAt: item.receivedAt || null, byProduct };
 }
@@ -248,7 +292,8 @@ function recordResult(store, run, result, meta) {
     }
     store.items[k] = {
         imagePath: run.imagePath, templatePath: run.templatePath, subType: run.subType, productIds: run.productIds,
-        requestHash: run.requestHash, request: run.request, plan: result.plan, batchId: meta.batchId || null, receivedAt: meta.now,
+        requestHash: run.requestHash, request: run.request, ids: run.ids || null, fingerprints: run.fingerprints || null,
+        plan: result.plan, batchId: meta.batchId || null, receivedAt: meta.now,
         shadow: Object.assign({ comparedAt: meta.now }, shadowCompare(result.plan, run.request)),
     };
     return store.items[k];
@@ -375,4 +420,4 @@ async function runPlacement(runs, deps) {
     return results;
 }
 
-module.exports = { WORKFLOW_PLACEMENT, assembleRuns, chunkRuns, shadowCompare, capsuleInputs, verifyForApply, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };
+module.exports = { WORKFLOW_PLACEMENT, OPAQUE, disclosures, assembleRuns, chunkRuns, shadowCompare, capsuleInputs, verifyForApply, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };
