@@ -42,13 +42,8 @@
     </section>
     <section class="step">
         <h2>3. Subject Placement</h2>
-        <!-- Where the subject box comes from. Placement below is the same either way. -->
-        <div class="source-row">
-            <span class="source-caption">Subject detection:</span>
-            <button id="src-capsule" class="btn-small" title="Use the JSON downloaded from Adobe Capsule (Detect Focal Point) — no backend call">Capsule JSON</button>
-            <button id="src-api" class="btn-small" title="The original automatic detection through the team backend">Backend API</button>
-        </div>
-        <div id="capsule-actions" class="capsule-actions hidden">
+        <!-- Subject detection: Adobe Workflow (Detect Focal Point) → Capsule data (+ the designer's adjustments). -->
+        <div id="capsule-actions" class="capsule-actions">
             <div class="hint">Subject detection by Adobe Capsule (Detect Focal Point). Detect runs the published Adobe Workflow on the photos already selected here — no second upload. Fallbacks: paste the JSON copied in the workflow, or import downloaded files named like the photos (car_01.jpg → car_01.json). Check or adjust the box with ⋯ → Edit Subject Placement.</div>
             <div class="capsule-buttons">
                 <button id="btn-capsule-workflow" class="btn-small btn-primary" title="Run the published Adobe Workflow on the matched photos through the team backend and store the boxes">Detect with Adobe Workflow</button>

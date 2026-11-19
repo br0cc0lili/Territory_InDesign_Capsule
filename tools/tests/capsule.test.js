@@ -8,7 +8,6 @@ const o = Module._load;
 Module._load = function (r) { return r === "uxp" ? { storage: {} } : o.apply(this, arguments); };
 const cap = require(PLUGIN_JS + "/capsule.js");
 const pl = require(PLUGIN_JS + "/placement.js");
-const subj = require(PLUGIN_JS + "/subject.js");
 let f = 0;
 const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
 const J = JSON.stringify;
@@ -133,12 +132,11 @@ ok(m.duplicates.length === 1 && m.duplicates[0].jsons.length === 2 && m.matched.
 const cov = cap.coverage(store, [PHOTO, PHOTO, "/p/none.jpg"], new Map([[cap.storeKey(PHOTO), FP2]]));
 ok(J(cov) === J({ total: 2, auto: 1, manual: 0, missing: 1, stale: 0 }), "coverage counts each photo once: " + J(cov));
 
-// ---------- detector: same interface as subject.js, never the network ----------
+// ---------- detector: the interface Generate uses, never the network ----------
 (async () => {
     global.fetch = () => { throw new Error("network used"); };
     const det = cap.createCapsuleDetector(store, async () => FP2);
-    const apiDet = subj.createSubjectDetector(null, "off", null);
-    ok(J(Object.keys(det).filter((k) => k !== "source").sort()) === J(Object.keys(apiDet).sort()), "detector interface = createSubjectDetector's (enabled, hasChoices, detect)");
+    ok(J(Object.keys(det).filter((k) => k !== "source").sort()) === J(["detect", "enabled", "hasChoices"]) && typeof det.detect === "function", "detector interface (enabled, hasChoices, detect) as generateIndds uses it");
     const a = await det.detect(PHOTO.toUpperCase());
     ok(a.box && a.source === "capsule", "detect(): path case-insensitive, imported box");
     ok(det.detect(PHOTO) === det.detect(PHOTO), "one result per photo per run (cached)");
@@ -149,8 +147,9 @@ ok(J(cov) === J({ total: 2, auto: 1, manual: 0, missing: 1, stale: 0 }), "covera
     ok(fr.box === null && /could not be read/.test(fr.reason), "a read problem never throws → missing");
 
     // ---------- the EXISTING placement with a Capsule box = with the same API box ----------
-    const api = { box: Object.assign({}, a.box), source: "photoshop-mask", wholePhoto: subj.isWholePhotoBox(a.box) };
-    ok(a.wholePhoto === api.wholePhoto, "whole-photo flag computed like subject.js");
+    // the same box from any other source (the removed backend API produced this shape)
+    const api = { box: Object.assign({}, a.box), source: "photoshop-mask", wholePhoto: a.box.width >= 0.95 && a.box.height >= 0.95 };
+    ok(a.wholePhoto === api.wholePhoto, "whole-photo flag: both sides ≥ 95% of the photo (placement.js rule)");
     const extend = { id: "t", placementMode: "extend", anchor: { vertical: "top", horizontal: "center" } };
     const fill = { id: "f", placementMode: "fill" };
     const frames = { square: [0, 0, 1200, 1200], landscape: [0, 0, 600, 800], portrait: [0, 0, 1920, 1080], small: [0, 0, 250, 250] };

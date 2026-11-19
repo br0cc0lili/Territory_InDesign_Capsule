@@ -2,7 +2,7 @@
 //
 // Runs the published Adobe Workflow (Detect Focal Point) on the photos the
 // plugin already knows, through the team backend (territory-app):
-//   subject-upload-url     → PUT each photo to App Builder Files (same as Backend API mode)
+//   subject-upload-url     → PUT each photo to App Builder Files (the same upload action Image Extension's backend uses)
 //   capsule-detect         → ONE workflow batch, one run per photo → { jobId }
 //   capsule-detect-status  → polled until done → per photo { ok, boundingBox, focalPoint } | { ok: false, error }
 // The backend holds the Adobe credential, creates the signed read URLs and

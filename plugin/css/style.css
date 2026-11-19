@@ -647,7 +647,7 @@ tr.row-active td {
     margin: 0 6px 4px 0;
 }
 
-/* ---------- Choose Subject window (subjectpicker.js) ---------- */
+/* ---------- Window styles (Capsule Editor; shared picker-* classes) ---------- */
 
 .picker-dialog {
     background: #323232;

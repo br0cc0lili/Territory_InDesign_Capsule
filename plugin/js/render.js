@@ -321,20 +321,6 @@ function imageExt() {
     throw new Error("Could not load imageextension.js (" + errors.join("; ") + ")");
 }
 
-// Subject detection (subject.js, bounding box for the placement stage) —
-// loaded the same way; if it can't load, placement simply runs without it.
-let _subject = null;
-function subjectModule() {
-    if (_subject) return _subject;
-    for (const path of ["./subject.js", "./js/subject.js"]) {
-        try {
-            const mod = require(path);
-            if (mod && typeof mod.createSubjectDetector === "function") return (_subject = mod);
-        } catch (e) {}
-    }
-    return null;
-}
-
 // Capsule JSON (capsule.js) — the alternative subject source: imported
 // Adobe Capsule detections instead of the backend API. Loaded the same way;
 // if it can't load, Capsule mode has no data (it never falls back to the API).
@@ -2050,9 +2036,8 @@ async function readPlacementGeometry(productInddPath, templatePath) {
 //   designer just moved a red frame) is saved first, because Generate reads
 //   the template from disk.
 //   options.textColor: { swatches } — Auto Text Color with the selected palette swatches (optional)
-//   options.subjectSource: "capsule" — subject boxes from the imported Capsule
-//   JSON (capsule.js) instead of the backend API; the API is not called.
-//   Placement itself is unchanged.
+//   Subject boxes always come from the stored Capsule data (capsule.js).
+//   options.placementSource: "local" (default) | "workflow" — verified Adobe Workflow plans.
 async function generateIndds(manifestRows, templatePaths, outputRootPath, onProgress, options) {
     if (!templatePaths || !templatePaths.length) {
         throw new Error("No templates — prepare the client template in step 2 first.");
@@ -2096,15 +2081,14 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
     // expansion and working request) are shared — one Firefly call each.
     let planRegistry = null;
     try { planRegistry = imageExt().createPlanRegistry(); } catch (e) {}
-    // Subject detection (bounding box → placement.js), once per photo. Off or
-    // failing → no box → placement exactly as without it; never blocks Generate.
+    // Subjects come ONLY from the stored Capsule data (<output>/capsule_subjects.json:
+    // Adobe Workflow detection / pasted or imported JSON + the designer's adjustments),
+    // once per photo. A photo without data gets no box → the original default placement
+    // (Missing Detection Data, below); never blocks Generate. Also the authoritative
+    // input for the workflow plans.
     let subjectDetector = null;
-    let capsuleStore = null; // Capsule mode: capsule_subjects.json (also the authoritative input for workflow plans)
-    // Capsule mode: subjects come ONLY from the imported Capsule JSON
-    // (<output>/capsule_subjects.json). The backend API is never called —
-    // a photo without data gets no box (Missing Detection Data, below).
-    const capsuleSource = !!(options && options.subjectSource === "capsule");
-    if (capsuleSource) {
+    let capsuleStore = null;
+    {
         const cm = capsuleModule();
         let store = { items: {} };
         if (cm) {
@@ -2114,21 +2098,8 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         }
         subjectDetector = cm ? cm.createCapsuleDetector(store) : { enabled: true, hasChoices: false,
             detect: async () => ({ box: null, source: "capsule", reason: "capsule.js failed to load", capsule: { status: "missing" } }) };
-        run.line("", "subject detection", "", "info", "Capsule JSON (capsule_subjects.json) — backend API not used");
+        run.line("", "subject detection", "", "info", "Capsule data (capsule_subjects.json)");
     }
-    if (!capsuleSource) try {
-        const mod = subjectModule();
-        if (mod) {
-            const sc = await mod.loadSubjectConfig();
-            // Objects the designer picked per photo (⋯ → Choose Subject),
-            // stored in <output>/subject_choices.json.
-            let choices = null;
-            if (options && options.useChoices && typeof mod.loadSubjectChoices === "function") {
-                try { choices = await mod.loadSubjectChoices(root); } catch (e) {}
-            }
-            subjectDetector = mod.createSubjectDetector(sc.config, sc.reason, choices);
-        }
-    } catch (e) {}
     // Phase G — Adobe Workflow placement plans (options.placementSource "workflow"):
     // stored plans (placement_plans.json) verified against the Capsule data, the
     // photo and the plugin's own calculation; per page against the live layout.
@@ -2138,8 +2109,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
     const wfVerified = new Map();
     const wfCount = { applied: 0, local: 0 };
     if (options && options.placementSource === "workflow") {
-        if (!capsuleSource) run.line("", "workflow placement", "", "info", "Adobe Workflow plans need Capsule subjects (capsule_subjects.json) — local placement used");
-        else if (!wfm || !capsuleModule()) run.line("", "workflow placement", "", "warning", "workflowplacement.js failed to load — local placement used");
+        if (!wfm || !capsuleModule()) run.line("", "workflow placement", "", "warning", "workflowplacement.js failed to load — local placement used");
         else {
             try { wfStore = await wfm.loadStore(root); } catch (e) { wfStore = null; }
             if (wfStore) run.line("", "workflow placement", "", "info", `Adobe Workflow placement plans (verified): ${Object.keys(wfStore.items).length} stored — a page that fails verification is placed locally`);

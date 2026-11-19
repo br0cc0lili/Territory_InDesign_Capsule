@@ -212,7 +212,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, subjectSource, setSubjectSource, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows };";
+src += "\n;globalThis.__panel = { init, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -222,8 +222,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
 
 (async () => {
     await P.init();
-    ok(P.subjectSource() === "capsule", "default subject detection in this plugin: Capsule JSON");
-    ok(!nodes["capsule-actions"].classList.contains("hidden") && nodes["src-capsule"].classList.contains("source-selected"), "step 3 shows the Capsule controls");
+    ok(!nodes["src-api"] && !nodes["src-capsule"] && !nodes["capsule-actions"].classList.contains("hidden"), "no Backend API option: Adobe Workflow detection / Capsule controls always shown");
+    ok(!!nodes["btn-capsule-workflow"] && !!nodes["btn-capsule-import"], "step 3 shows the Capsule controls (Detect with Adobe Workflow, Import JSON)");
     // Import before Match: the import matches first, then pairs the files
     picks.push([ROOT + "/downloads/unrelated.json"]);
     answers.push(null);
@@ -271,32 +271,29 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(calls.generate.length === 0, "Cancel → nothing generated");
     answers.push({ pick: /Continue with Default Placement/ }, { pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
-    ok(calls.generate.length === 1 && calls.generate[0].options.subjectSource === "capsule" && calls.generate[0].rows.length === 4, "continue → Generate with subjectSource capsule");
+    ok(calls.generate.length === 1 && calls.generate[0].options.subjectSource === undefined && calls.generate[0].options.useChoices === undefined && calls.generate[0].rows.length === 4, "continue → Generate (Capsule data is the only subject source — no source / choices options)");
     ok(calls.generate[0].options.placementSource === "local" && text("btn-placement-source") === "Local (plugin)", "default Placement calculation: Local (plugin) — Generate places as before");
     ok(dialogs[dialogs.length - 1].title === "Generate All .indd", "the existing 'replace existing INDDs' warning still follows");
 
-    // Backend API source: no Capsule check, the original options
-    P.setSubjectSource("api");
-    ok(nodes["capsule-actions"].classList.contains("hidden"), "Backend API → Capsule controls hidden");
+    // Placement calculation: Adobe Workflow plans (verified)
     const nDialogs = dialogs.length;
     await nodes["btn-placement-source"].fire("click");
     ok(text("btn-placement-source") === "Adobe Workflow plans (verified)" && /only where they match your Capsule boxes and adjustments/.test(text("placement-source-hint")) && /Fill layouts are placed locally/.test(text("placement-source-hint")),
         "Placement calculation → Adobe Workflow plans (verified), with what is checked and that Fill stays local");
-    answers.push({ pick: /Replace and Generate All/ });
+    answers.push({ pick: /Continue with Default Placement/ }, { pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
-    ok(dialogs.length === nDialogs + 1 && dialogs[dialogs.length - 1].title === "Generate All .indd" && calls.generate[1].options.subjectSource === "api",
-        "API mode: no Missing Detection Data prompt, subjectSource api (original path)");
+    ok(dialogs.length === nDialogs + 2 && dialogs[dialogs.length - 2].title === "Missing Detection Data" && dialogs[dialogs.length - 1].title === "Generate All .indd",
+        "Generate: the Missing Detection Data check, then the existing replace warning");
     ok(calls.generate[1].options.placementSource === "workflow", "Generate gets placementSource 'workflow'");
     await nodes["btn-placement-source"].fire("click");
     ok(text("btn-placement-source") === "Local (plugin)" && text("placement-source-hint") === "", "… and back to Local (plugin)");
-    P.setSubjectSource("capsule");
 
     // status lines
     const miss = { subject: { detected: false, reason: "Missing Detection Data — …", capsule: { status: "missing" } } };
     ok(P.subjectLine(miss)[1] === "Subject ⚠ Missing Detection Data — default placement" && P.subjectLine(miss)[0] === "detail-warning", "missing → 'Subject ⚠ Missing Detection Data'");
     const okLine = P.subjectLine({ subject: { detected: true, capsule: { status: "manual" } } });
     ok(okLine[1] === "Subject ✓ Auto-centred · Capsule (adjusted)", "adjusted → original line + '· Capsule (adjusted)'");
-    ok(P.subjectLine({ subject: { detected: true } })[1] === "Subject ✓ Auto-centred", "API result → original line unchanged");
+    ok(P.subjectLine({ subject: { detected: true } })[1] === "Subject ✓ Auto-centred", "result without Capsule status (INDDs generated by older versions) → original line unchanged");
     const ws = P.warningSummary({ warnings: ["Missing Detection Data: no Capsule JSON imported for this photo — the original default placement was used"] });
     ok(ws.length === 1 && ws[0][1] === "⚠ Missing Detection Data · 1", "Review summary groups 'Missing Detection Data'");
 
@@ -331,7 +328,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(/Image Extension results exist for A6 Avant/.test(ap.message) && /extend again/.test(ap.message), "Apply: existing Image Extension results flagged");
     ok(/Open in InDesign \(no unsaved changes\): A6 Avant — closed first/.test(ap.message) && /Template Set is not changed/.test(ap.message), "Apply: open (saved) INDD + templates preserved stated");
     ok(/_backup/.test(ap.message) && calls.backups.length === 1 && calls.backups[0].join() === A6, "Apply: the INDD is backed up before it is replaced");
-    ok(calls.generate.length === gBefore + 1 && calls.generate[gBefore].rows.join() === "A6 Avant" && calls.generate[gBefore].options.subjectSource === "capsule", "Save & Regenerate → only the products using this photo");
+    ok(calls.generate.length === gBefore + 1 && calls.generate[gBefore].rows.join() === "A6 Avant" && !("subjectSource" in calls.generate[gBefore].options), "Save & Regenerate → only the products using this photo");
     ok(calls.closed.indexOf(A6) !== -1, "the open INDD was closed (without saving) before regenerating");
     const st = readStore().items[P1.toLowerCase()];
     ok(JSON.stringify(st.manual.boundingBox) === JSON.stringify(edited.boundingBox) && Math.abs(st.auto.boundingBox.x - 0.067434) < 1e-6, "edit stored separately from the imported box");

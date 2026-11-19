@@ -503,7 +503,7 @@ function pastedLabel(now) {
 }
 
 // A detector for one Generate run with the same interface as
-// subject.js createSubjectDetector(): { enabled, hasChoices, detect(path) }.
+// the detector interface generateIndds uses: { enabled, hasChoices, detect(path) }.
 // Never throws and never calls the network. A photo without (valid) data
 // returns { box: null, reason, capsule: { status: "missing" | "stale" } }.
 //   fingerprintOf: async (imagePath) → fingerprint (default photoFingerprint)

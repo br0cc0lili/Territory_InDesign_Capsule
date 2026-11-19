@@ -76,7 +76,7 @@ Runs the published Adobe Workflow *Territory-Adobe-SubjectPlacement* (Input asse
   - **Re-detect All:** every matched photo.
   - If any of them has your adjustments, you're asked whether to keep or discard them.
 - **What happens:**
-  - Each photo is uploaded to the team backend, as in Backend API mode.
+  - Each photo is uploaded to the team backend (temporary copy, deleted afterwards).
   - The backend runs **one** workflow batch, one run per photo, with its own Adobe credential, then deletes the uploads.
   - The panel shows progress, then one line per photo: ✓ or ✗ with the reason.
 - **Storage:**
@@ -84,7 +84,7 @@ Runs the published Adobe Workflow *Territory-Adobe-SubjectPlacement* (Input asse
   - A photo whose file changed during the run is not stored.
   - A photo that failed keeps its previous data.
 - **Requirements and limits:**
-  - It needs `plugin/backend.config.json`, like Backend API mode and Image Extension.
+  - It needs `plugin/backend.config.json`, like Image Extension.
   - JPG and PNG only, at most 100 photos per click.
   - Detection uses Adobe credits.
   - Adobe's Detect focal point step uses the partner service Photoroom.

@@ -19,7 +19,7 @@ const fs = uxp.storage.localFileSystem;
 // an environment where require("indesign") turns out not to behave as
 // expected), we still want every OTHER button in the panel to keep working
 // instead of the whole script aborting silently before any listener attaches.
-let matcher = null, render = null, datamerge = null, subjectMod = null, pickerMod = null;
+let matcher = null, render = null, datamerge = null, subjectMod = null;
 const loadErrors = [];
 // Note: index.js is loaded via a plain <script src="js/index.js"> tag in
 // index.html, so require()'s relative resolution here is anchored at the
@@ -29,7 +29,6 @@ try { render = require("./js/render.js"); } catch (e) { loadErrors.push("render.
 try { datamerge = require("./js/datamerge.js"); } catch (e) { loadErrors.push("datamerge.js: " + e); }
 // Choose Subject (bounding box): object detection + choices, and its window.
 try { subjectMod = require("./js/subject.js"); } catch (e) { loadErrors.push("subject.js: " + e); }
-try { pickerMod = require("./js/subjectpicker.js"); } catch (e) { loadErrors.push("subjectpicker.js: " + e); }
 // Capsule subject source: imported Adobe Capsule JSON + its editor window.
 let capsuleMod = null, capsuleEditor = null, capsulePaste = null, workflowMod = null, placementMod = null;
 try { capsuleMod = require("./js/capsule.js"); } catch (e) { loadErrors.push("capsule.js: " + e); }
@@ -99,8 +98,6 @@ const el = {
     framesSummary: document.getElementById("frames-summary"),
     btnPlacementSource: document.getElementById("btn-placement-source"),
     placementSourceHint: document.getElementById("placement-source-hint"),
-    srcCapsule: document.getElementById("src-capsule"),
-    srcApi: document.getElementById("src-api"),
     capsuleActions: document.getElementById("capsule-actions"),
     btnCapsuleImport: document.getElementById("btn-capsule-import"),
     btnCapsulePaste: document.getElementById("btn-capsule-paste"),
@@ -129,7 +126,6 @@ const STORE = {
     palette: "posterBatch.palette", // { path, selected: [swatch ids] } — Auto Text Color
     statuses: "posterBatch.inddStatuses",
     placementMode: "posterBatch.placementMode",
-    subjectSource: "posterBatch.subjectSource", // "capsule" (default) | "api"
     placementSource: "posterBatch.placementSource", // "local" (default) | "workflow" (Phase G)
 };
 
@@ -140,11 +136,6 @@ function remember(key, value) {
 function recall(key) {
     try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
 }
-
-// Features that exist in the code but are switched off in the panel.
-//   chooseSubject: ⋯ → Choose Subject (pick objects with mask-objects) —
-//   paused; needs the subject-objects backend actions.
-const FEATURES = { chooseSubject: false };
 
 // ---------- step 3: Subject Placement ----------
 //   "auto"   — Auto Placement: centred in the free area, clear of the text
@@ -264,7 +255,6 @@ async function restoreSelections() {
     for (const p of paths.slice(-1)) if (await entryFor(p)) templatePaths.push(p);
     showContext();
     showPlacementMode();
-    showSubjectSource();
     await loadCapsule();
     refreshCapsuleSummary();
     updateButtons();
@@ -653,25 +643,12 @@ function pollTemplateFrames() {
 
 setInterval(pollTemplateFrames, 1000);
 
-// ---------- step 3: subject detection source (Capsule JSON / Backend API) ----------
+// ---------- step 3: subject detection (Capsule data) ----------
 //
-// Capsule JSON (default): the subject box comes from the JSON Adobe Capsule
-// downloads per photo (capsule.js, <output>/capsule_subjects.json). The
-// backend API is never called in this mode. Backend API: the original
-// automatic detection. Either way the SAME placement runs (Auto Placement or
-// Custom Subject Frames above).
-
-function subjectSource() {
-    return recall(STORE.subjectSource) === "api" ? "api" : "capsule";
-}
-
-function showSubjectSource() {
-    if (!el.srcCapsule) return;
-    const capsule = subjectSource() === "capsule";
-    setClass(el.srcCapsule, "source-selected", capsule);
-    setClass(el.srcApi, "source-selected", !capsule);
-    setClass(el.capsuleActions, "hidden", !capsule);
-}
+// The subject box comes from the stored Capsule data (capsule.js,
+// <output>/capsule_subjects.json): Detect with Adobe Workflow, pasted or
+// imported Capsule JSON, plus the designer's adjustments (Capsule Editor).
+// The SAME placement runs on it (Auto Placement or Custom Subject Frames above).
 
 let capsuleStore = null; // capsule.js store of the output folder, or null
 
@@ -717,7 +694,6 @@ async function capsuleStatuses(rows) {
 
 async function refreshCapsuleSummary() {
     if (!el.capsuleSummary) return;
-    if (subjectSource() !== "capsule") { el.capsuleSummary.textContent = ""; return; }
     if (!capsuleMod) { el.capsuleSummary.textContent = "capsule.js failed to load — see the banner above."; return; }
     if (!outputEntry) { el.capsuleSummary.textContent = "Select the output folder (step 1) first — Capsule data is saved there."; return; }
     if (!capsuleStore) await loadCapsule();
@@ -740,16 +716,7 @@ async function refreshCapsuleSummary() {
     fillPastePhotos(st);
 }
 
-function setSubjectSource(source) {
-    if (busy) return;
-    remember(STORE.subjectSource, source === "api" ? "api" : "capsule");
-    showSubjectSource();
-    refreshCapsuleSummary();
-}
-
-if (el.srcCapsule) {
-    el.srcCapsule.addEventListener("click", () => setSubjectSource("capsule"));
-    el.srcApi.addEventListener("click", () => setSubjectSource("api"));
+if (el.btnCapsuleImport) {
     el.btnCapsuleImport.addEventListener("click", () => importCapsuleFiles());
     if (el.btnCapsulePaste) el.btnCapsulePaste.addEventListener("click", () => pasteFromClipboard());
     if (el.btnCapsuleWorkflow) el.btnCapsuleWorkflow.addEventListener("click", () => detectWithWorkflow(null));
@@ -764,9 +731,8 @@ if (el.srcCapsule) {
 // Before Generate / Regenerate in Capsule mode: photos without valid
 // Capsule data are named, and only placed (with the original default
 // placement, marked Review / Missing Detection Data) when the designer says
-// so. Never falls back to the backend API. Returns true to go on.
+// so. Returns true to go on.
 async function confirmCapsuleCoverage(rows) {
-    if (subjectSource() !== "capsule") return true;
     if (!capsuleMod) {
         const go = await showDialog("Missing Detection Data", "capsule.js failed to load, so no Capsule data can be used. " +
             "Products would be placed with the original default placement and marked Review.",
@@ -920,7 +886,7 @@ async function detectWithWorkflow(rec) {
     if (busy) return;
     const paths = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!paths || !paths.length) return;
-    const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig({ forObjects: true }) : { config: null, reason: "subject.js failed to load" };
+    const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
     if (!sc.config) { say("Adobe Workflow detection needs the team backend connection (plugin/backend.config.json): " + sc.reason + ". You can still paste or import Capsule JSON."); return; }
     await loadCapsule();
     if (capsuleStore && capsuleStore.error) { say("⚠ " + capsuleStore.error + " — nothing detected."); return; }
@@ -1027,7 +993,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     if (!outputEntry) { say("Select the output folder (step 1) first."); return; }
     if (!templatePaths.length) { say("Prepare the template in step 2 first — the placement needs its layouts."); return; }
     if (busy) return;
-    if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig({ forObjects: true }) : { config: null, reason: "subject.js failed to load" };
+    if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
     if (!sc.config) { say("Adobe Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
     const photos = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!photos || !photos.length) return;
@@ -1475,7 +1441,6 @@ function resetPanel() {
     capsuleStore = null;
     if (el.capsuleSummary) el.capsuleSummary.textContent = "";
     setCapsuleMessage("");
-    showSubjectSource();
     updateButtons();
 }
 
@@ -1937,7 +1902,7 @@ function originalSubjectLine(subj) {
 // Capsule mode: the stored Capsule data changed after this INDD was made
 // (imported for a photo that had none, or edited) → "Regenerate to apply".
 function capsulePendingLine(rec, s) {
-    if (subjectSource() !== "capsule" || !capsuleMod || !s || !s.subject || !s.updatedAt) return null;
+    if (!capsuleMod || !s || !s.subject || !s.updatedAt) return null;
     const entry = capsuleEntryFor(rec);
     if (!entry || !entry.auto) return null;
     const changed = [entry.auto.importedAt, entry.manual && entry.manual.editedAt]
@@ -2240,8 +2205,8 @@ async function runGenerate(rows, title) {
     try {
         if (!(await waitForInDesign())) throw new Error(NOT_READY);
         const result = await render.generateIndds(rows, templatePaths, outputEntry.nativePath,
-            progressTo(channels.generate), { placementMode: placementMode(), useChoices: FEATURES.chooseSubject, textColor: textColorOptions(),
-                subjectSource: subjectSource(), placementSource: placementSource() });
+            progressTo(channels.generate), { placementMode: placementMode(), textColor: textColorOptions(),
+                placementSource: placementSource() });
         recordGeneration(result);
         await refreshProducts();
         return result;
@@ -2590,10 +2555,9 @@ async function productActions(rec) {
     const image = (s && s.image) || {};
     const stored = (image.plans || []).some((x) => x.cachedVersion) || EXTENDED.indexOf(image.status) !== -1 ||
         image.status === "extension_hidden" || !!image.extension;
-    const subjectGroup = FEATURES.chooseSubject && rec.imagePath && subjectMod && pickerMod
-        ? [{ header: "Subject" }, { label: "Choose Subject…", value: "choose_subject" }] : [];
-    // Capsule mode: import / edit this photo's Capsule data (live status).
-    if (subjectSource() === "capsule" && capsuleMod && rec.imagePath && outputEntry) {
+    const subjectGroup = [];
+    // Import / edit this photo's Capsule data (live status).
+    if (capsuleMod && rec.imagePath && outputEntry) {
         await loadCapsule();
         const entry = capsuleEntryFor(rec);
         const cst = capsuleMod.entryStatus(entry, entry ? await capsuleMod.photoFingerprint(rec.imagePath) : null);
@@ -2637,7 +2601,6 @@ async function productActions(rec) {
         .concat([{ details: productDetailText(rec, p, s) }]);
     const answer = await showDialog(rec.headline, "", entries, { withText: true, closeLabel: stored ? "Close" : "Cancel" });
     const choice = answer.value;
-    if (choice === "choose_subject") await chooseSubjectRow(rec);
     if (choice === "capsule_workflow") await detectWithWorkflow(rec);
     if (choice === "capsule_place") await checkPlacementWithWorkflow(rec, null);
     if (choice === "capsule_paste") await pasteForRow(rec);
@@ -2656,84 +2619,6 @@ async function productActions(rec) {
 
 // Kept name for the ⋯ buttons.
 const moreMenu = productActions;
-
-// ⋯ → Choose Subject: finds every object in the product photo (once; stored
-// in <output>/subject_choices.json), lets the designer tick the one(s) for
-// the red subject frame, and saves the choice. It is used by the next
-// Generate / Regenerate of this product (every page and template).
-//   forceDetect: run object detection again (the old choice is cleared)
-async function chooseSubjectRow(rec, forceDetect) {
-    if (!subjectMod || !pickerMod) {
-        setMessage("Choose Subject isn't available — subject.js / subjectpicker.js failed to load (see the banner above).", channels.generate);
-        return;
-    }
-    if (!outputEntry) {
-        setMessage("Select the output folder first (step 1) — the subject choice is saved there.", channels.generate);
-        return;
-    }
-    const photoName = String(rec.imagePath).split("/").pop();
-    let store, key, entry;
-    setBusy(true);
-    try {
-        store = await subjectMod.loadSubjectChoices(outputEntry.nativePath);
-        key = await subjectMod.photoKey(rec.imagePath);
-        entry = store.items[key];
-        // An earlier detection that found nothing is retried automatically.
-        if (forceDetect || !entry || !Array.isArray(entry.objects) || !entry.objects.length) {
-            const sc = await subjectMod.loadSubjectConfig({ forObjects: true });
-            if (!sc.config) throw new Error("Choose Subject needs the team backend — " + sc.reason);
-            setMessage(`Finding the objects in ${photoName}… (about 10–30 s)`, channels.generate);
-            const found = await subjectMod.detectSubjectObjects(rec.imagePath, sc.config);
-            entry = { imagePath: rec.imagePath, objects: found.objects, selected: null, detectedAt: new Date().toISOString() };
-            if (found.debug) entry.debug = found.debug;
-            store.items[key] = entry;
-            await subjectMod.saveSubjectChoices(store);
-        }
-        setMessage("", channels.generate);
-    } catch (e) {
-        setMessage(errorText(e), channels.generate);
-        setBusy(false);
-        return;
-    }
-
-    // Still busy while the photo loads into the window (a few seconds for a
-    // big file), so no other run can start meanwhile.
-    let answer = null;
-    try {
-        answer = await pickerMod.showSubjectPicker({
-            title: `Choose Subject — ${rec.headline}`,
-            imagePath: rec.imagePath,
-            objects: entry.objects,
-            selected: entry.selected,
-            chosenBefore: !!(entry.selected && entry.selected.length),
-            unionBox: subjectMod.unionBox,
-            debug: entry.debug || "",
-        });
-    } catch (e) {
-        setMessage(errorText(e), channels.generate);
-    } finally {
-        setBusy(false);
-    }
-    if (!answer) return;
-    if (answer.action === "redetect") return chooseSubjectRow(rec, true);
-    entry.selected = answer.action === "auto" ? null : answer.selected;
-    entry.chosenAt = new Date().toISOString();
-    store.items[key] = entry;
-    try {
-        await subjectMod.saveSubjectChoices(store);
-    } catch (e) {
-        setMessage("Couldn't save the subject choice: " + errorText(e), channels.generate);
-        return;
-    }
-    const names = entry.objects.filter((o) => (entry.selected || []).indexOf(o.id) !== -1).map((o) => o.label);
-    if (answer.action === "save_regenerate") {
-        await regenerateRow(rec);
-        return;
-    }
-    setMessage(answer.action === "auto"
-        ? `${rec.headline}: back to the automatic subject — Regenerate .indd to apply it.`
-        : `${rec.headline}: subject = ${names.join(" + ")} — Regenerate .indd (⋯) or Generate All to apply it.`, channels.generate);
-}
 
 // Product INDDs open in InDesign WITH unsaved changes are never closed or
 // replaced: names them and returns false (the designer saves or closes them
