@@ -29,8 +29,10 @@ application:
           # expand-image / expand-status run the published Image Extension workflow
           # (base image + mask + prompt; fixed canvas EXTENSION_CANVAS_WIDTH x HEIGHT).
           # ALL generation happens inside the workflow — no Firefly / Photoshop API call.
-          # The EXTENSION_* ids stay empty until the workflow is published and approved:
-          # the actions then answer "Image Extension workflow not configured".
+          # Workflow "Image Extension" 6a7d8472-… (published 2026-11-19, v2.0.1): base → Expand image
+          # input-images, mask → masks (PNG), Input text → prompt; Expand image 2048 x 2048.
+          # DISABLE / ROLL BACK = set EXTENSION_WORKFLOW_ID to '' and redeploy these two actions
+          # (they then answer "not configured"). Never redeploy an older expand-* (direct Firefly).
           # STAGE PROTOTYPE: require-adobe-auth is false because the UXP plugin has
           # no Adobe user token; each action checks the x-plugin-key header against
           # PLUGIN_SHARED_KEY instead. That key is client-side config — a request
@@ -55,14 +57,15 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
-              EXTENSION_WORKFLOW_ID: ''
-              EXTENSION_BASE_NODE_ID: ''
-              EXTENSION_MASK_NODE_ID: ''
-              EXTENSION_PROMPT_NODE_ID: ''
-              EXTENSION_OUTPUT_NODE_ID: ''
+              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
+              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
+              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
+              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
+              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
               EXTENSION_CANVAS_WIDTH: 2048
               EXTENSION_CANVAS_HEIGHT: 2048
               EXTENSION_EMPTY_PROMPT: ''
+              EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
@@ -77,14 +80,15 @@ application:
             inputs:
               LOG_LEVEL: info
               PLUGIN_SHARED_KEY: $PLUGIN_SHARED_KEY
-              EXTENSION_WORKFLOW_ID: ''
-              EXTENSION_BASE_NODE_ID: ''
-              EXTENSION_MASK_NODE_ID: ''
-              EXTENSION_PROMPT_NODE_ID: ''
-              EXTENSION_OUTPUT_NODE_ID: ''
+              EXTENSION_WORKFLOW_ID: 6a7d8472-211f-4134-a5d0-e97033fe7c84
+              EXTENSION_BASE_NODE_ID: node-1795094621784-xd8xwyo8f
+              EXTENSION_MASK_NODE_ID: node_1795099822217_dwmovjjxz_5_qnq49o
+              EXTENSION_PROMPT_NODE_ID: node-1795094905420-qr8lb2ct8
+              EXTENSION_OUTPUT_NODE_ID: node_1795094626796_sb6863sgc_1_imrgug
               EXTENSION_CANVAS_WIDTH: 2048
               EXTENSION_CANVAS_HEIGHT: 2048
               EXTENSION_EMPTY_PROMPT: ''
+              EXTENSION_MAX_JOB_MINUTES: 15
             annotations:
               require-adobe-auth: false
               include-ims-credentials: true
