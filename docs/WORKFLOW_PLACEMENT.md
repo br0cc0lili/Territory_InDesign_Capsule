@@ -401,3 +401,8 @@ The Stage actions (`subject-upload-url`, `subject-mask`, `subject-status`) are n
 - **After the test:** panel settings, open documents, fixture and earlier synthetic files, both backend configs, the installed Poster Batch, the Stage actions and all three workflows are unchanged.
 
 **Constraint:** `placement.js`, `capsule.js`, `layoutgeometry.js`, `productgeometry.js`, `imageextension.js` and `placementplan.js` are bundled into the published Execute Script, which records their hashes. Changing any of them, even a comment, makes the plugin differ from the published script. Change them only together with a new bundle and workflow, which needs approval.
+
+### Open Workflow ↗ (step 3)
+- **Address:** `plugin/workflow.config.json` (committed, no secrets) records the Subject Detection workflow (`2d69b6ea-70a5-4119-b930-3d5e15ceff4e`) and its `builderUrl`. The workflow API returns no Workflow Builder link, so the address is not derived from a pattern; it is copied from Workflow Builder.
+- **Validation:** only `https` on `adobe.com` is accepted.
+- **Opening:** `uxp.shell.openExternal`, which needs the manifest's `launchProcess.schemes` to include `"https"`. It makes no backend or workflow call.

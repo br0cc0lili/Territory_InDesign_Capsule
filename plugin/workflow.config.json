@@ -1,0 +1,8 @@
+{
+    "_comment": "Non-secret Creative Workflow settings (no keys or tokens here; the backend connection is backend.config.json). subjectDetection.builderUrl: open the published Subject Detection workflow in Adobe Workflow Builder and copy the address from the browser's address bar. Used only by step 3 → Open Workflow ↗ (opens the browser; runs nothing).",
+    "subjectDetection": {
+        "workflowId": "2d69b6ea-70a5-4119-b930-3d5e15ceff4e",
+        "name": "Territory-Adobe-SubjectPlacement",
+        "builderUrl": ""
+    }
+}

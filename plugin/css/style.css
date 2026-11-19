@@ -1280,3 +1280,77 @@ button.sp-wide:disabled {
 .placement-source {
     flex-wrap: wrap;
 }
+
+/* Subject Detection: status row, Open Workflow ↗, detection details */
+.sp-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 2px;
+}
+
+.sp-status-text {
+    flex: 1;
+    min-width: 0;
+    margin-right: 8px;
+}
+
+.sp-warn {
+    color: #e6b84f;
+}
+
+button.btn-outline {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 3px 10px;
+    border: 1px solid #555;
+    border-radius: 12px;
+    font-size: 11px;
+    color: #bbb;
+    background: transparent;
+}
+
+button.btn-outline:disabled {
+    color: #777;
+    border-color: #4a4a4a;
+}
+
+.sp-headline {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-headline:empty {
+    display: none;
+}
+
+.sp-details-toggle {
+    margin-top: 6px;
+    font-size: 11px;
+    color: #bbb;
+    cursor: pointer;
+}
+
+.sp-details-toggle.hidden,
+.sp-details.hidden {
+    display: none;
+}
+
+.sp-details {
+    margin-top: 4px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #333;
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-details-list {
+    white-space: pre-line;
+}
+
+.sp-details .run-message {
+    margin-top: 6px;
+}

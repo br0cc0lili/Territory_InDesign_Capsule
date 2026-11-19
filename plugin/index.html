@@ -52,9 +52,16 @@
                 <span id="detect-status" class="pill">Not detected</span>
             </div>
             <button id="btn-capsule-workflow" class="sp-wide" title="Run the published Creative Workflow on the matched photos through the team backend and store the subject boxes. Check or adjust a box with ⋯ → Edit Subject Placement.">Detect with Creative Workflow</button>
-            <div class="sp-sub">Automatically detect subjects in your images.</div>
-            <div id="capsule-summary" class="summary sp-summary"></div>
-            <div id="capsule-message" class="run-message"></div>
+            <div class="sp-row">
+                <div id="capsule-summary" class="sp-sub sp-status-text">Automatically detect subjects in your images.</div>
+                <button id="btn-open-workflow" class="btn-outline" disabled title="Opens the published Subject Detection workflow in Workflow Builder (your browser). Runs nothing.">Open Workflow ↗</button>
+            </div>
+            <div id="capsule-headline" class="sp-headline"></div>
+            <div id="detect-details-toggle" class="sp-details-toggle hidden"><span id="detect-details-chevron" class="sp-chevron">▸</span><span id="detect-details-label">View detection details (0)</span></div>
+            <div id="detect-details" class="sp-details hidden">
+                <div id="detect-details-list" class="sp-details-list"></div>
+                <div id="capsule-message" class="run-message"></div>
+            </div>
         </div>
         <div class="sp-label">Placement Mode</div>
         <div id="mode-auto" class="mode-option mode-selected" data-mode="auto" title="Finds the product in each photo, centres it in the free area of the layout, clear of the text, and enlarges a small product to 70–80% of the image. If the text leaves too little room, the product may overlap the text area.">

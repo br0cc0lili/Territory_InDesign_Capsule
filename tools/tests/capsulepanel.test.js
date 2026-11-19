@@ -51,11 +51,14 @@ const uxp = {
             async createEntryWithUrl(url) { const p = String(url).replace(/^file:/, ""); return { async write(t) { fs.writeFileSync(p, t); } }; },
             async getFileForOpening(o) { const next = picks.shift(); return next ? (o && o.allowMultiple ? next.map(entry) : entry(next[0])) : null; },
             async getFolder() { return null; },
+            async getPluginFolder() { return { async getEntry(name) { if (!(name in pluginFiles)) throw new Error("no " + name); return { async read() { return pluginFiles[name]; } }; } }; },
         },
     },
     entrypoints: { setup() {} },
-    shell: { async openPath() { return ""; } },
+    shell: { async openPath() { return ""; }, async openExternal(url) { opened.push(url); return ""; } },
 };
+const pluginFiles = {}; // files in the plugin folder (workflow.config.json)
+const opened = [];      // shell.openExternal calls
 const o = Module._load;
 Module._load = function (r) { if (r === "uxp") return uxp; if (r === "indesign") return { app: {} }; return o.apply(this, arguments); };
 const realRender = require(PLUGIN + "/js/render.js");
@@ -212,7 +215,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows };";
+src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -230,6 +233,24 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(advOpen && nodes["advanced-body"].classList.contains("hidden"), "Advanced Options open / close on click");
     ok(text("sp-badge") === "Creative Workflow · not connected" && !nodes["sp-badge"].classList.contains("pill-green"), "header badge without backend.config.json: 'Creative Workflow · not connected' (grey)");
     ok((nodes["btn-check-placement"].listeners.click || []).length === 1, "Advanced Options → Check Placement with Creative Workflow button wired");
+    // Open Workflow ↗ — the configured Workflow Builder address of the SUBJECT DETECTION workflow; runs nothing
+    await P.loadWorkflowLinks();
+    ok(nodes["btn-open-workflow"].disabled === true, "Open Workflow ↗ disabled without plugin/workflow.config.json");
+    const cfgOf = (url) => JSON.stringify({ subjectDetection: { workflowId: "2d69b6ea-70a5-4119-b930-3d5e15ceff4e", name: "Subject Detection", builderUrl: url } });
+    pluginFiles["workflow.config.json"] = cfgOf("");
+    await P.loadWorkflowLinks();
+    await nodes["btn-open-workflow"].fire("click");
+    ok(nodes["btn-open-workflow"].disabled === true && opened.length === 0 && /Set subjectDetection\.builderUrl in plugin\/workflow\.config\.json/.test(text("capsule-message")),
+        "no builderUrl → disabled, nothing opened, how to configure it is shown");
+    for (const bad of ["http://firefly.adobe.com/x", "https://adobe.com.evil.example/x", "javascript:alert(1)"]) { pluginFiles["workflow.config.json"] = cfgOf(bad); await P.loadWorkflowLinks(); if (!nodes["btn-open-workflow"].disabled) ok(false, "accepted " + bad); }
+    ok(true, "builderUrl must be https on adobe.com (http / look-alike host / javascript: refused)");
+    const URL_ = "https://example.adobe.com/test-workflow-builder-address";
+    pluginFiles["workflow.config.json"] = cfgOf(URL_);
+    await P.loadWorkflowLinks();
+    const callsBefore = J([wfb.puts.length, wfb.detectCalls.length, wfb.placeCalls.length]);
+    await nodes["btn-open-workflow"].fire("click");
+    ok(nodes["btn-open-workflow"].disabled === false && J(opened) === J([URL_]) && J([wfb.puts.length, wfb.detectCalls.length, wfb.placeCalls.length]) === callsBefore,
+        "Open Workflow ↗ opens exactly the configured address in the browser — no upload, detection or placement call");
     ok(!!nodes["btn-capsule-workflow"] && !!nodes["btn-capsule-import"], "step 3 shows the Capsule controls (Detect with Creative Workflow, Import JSON)");
     // Import before Match: the import matches first, then pairs the files
     picks.push([ROOT + "/downloads/unrelated.json"]);
@@ -238,7 +259,9 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(P.rows().length === 4 && dialogs[dialogs.length - 1].title === "Import Capsule JSON" && /unrelated\.json — no matched photo/.test(dialogs[dialogs.length - 1].message),
         "Import before Match → products matched automatically, then the files are paired");
     await nodes["btn-match"].fire("click");
-    ok(/Capsule data: 0 of 3 photos · ⚠ 3 Missing Detection Data/.test(text("capsule-summary")), "after Match: " + text("capsule-summary"));
+    ok(/^0 of 3 detected · ⚠ 3 Missing Detection Data$/.test(text("capsule-summary")) && nodes["capsule-summary"].classList.contains("sp-warn"), "after Match (compact warning summary, amber): " + text("capsule-summary"));
+    ok(text("detect-details-label") === "View detection details (3)" && nodes["detect-details"].classList.contains("hidden") && /⚠ Missing Detection Data — /.test(text("detect-details-list")),
+        "detection details collapsed by default: 'View detection details (3)', one line per photo (warnings first)");
 
     // bulk import: name matching only; unrelated / broken never applied
     picks.push([ROOT + "/downloads/car_01.json", ROOT + "/downloads/unrelated.json", ROOT + "/downloads/capsule_export_7.json"]);
@@ -250,7 +273,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const s1 = readStore();
     ok(Object.keys(s1.items).length === 1 && s1.items[P1.toLowerCase()].auto.sourceFile === "car_01.json", "only car_01 stored (capsule_subjects.json in the output folder)");
     ok(s1.items[P1.toLowerCase()].pixelSize.width === 6000 && s1.items[P1.toLowerCase()].manual === null, "pixel size recorded, no edit");
-    ok(/Capsule data: 1 of 3 photos · ⚠ 2 Missing Detection Data/.test(text("capsule-summary")), "summary after import: " + text("capsule-summary"));
+    ok(/^1 of 3 detected · ⚠ 2 Missing Detection Data$/.test(text("capsule-summary")), "summary after import: " + text("capsule-summary"));
+    ok(text("btn-capsule-workflow") === "Detect with Creative Workflow", "main button: Detect (not every photo has data)");
     ok(text("detect-status") === "1/3 detected" && nodes["detect-status"].classList.contains("pill-amber"), "Subject Detection status pill: " + text("detect-status") + " (amber)");
     ok(/✓ Imported 1 Capsule JSON file/.test(text("capsule-message")), "import message: " + text("capsule-message").split("\n")[0]);
 
@@ -456,6 +480,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const wd1 = dialogs[dialogs.length - 1];
     ok(wd1.title === "Detect with Creative Workflow" && wd1.buttons.join("|") === "Detect 1 photo|Re-detect All 3 photos|Check Placement…" && /1 photo without data or changed · 2 photos already with Capsule data/.test(wd1.message) && /Adobe credits/.test(wd1.message),
         "dialog: detect the photos without data/changed, or re-detect all; credits mentioned");
+    ok(/Re-detecting replaces the stored subject boxes of those photos\. For photos with your adjustments you are asked whether to keep or discard them\./.test(wd1.message),
+        "re-detection states that stored boxes are replaced and adjustments are asked about (explicit choice, Cancel possible)");
     ok(wfb.puts.length === 0 && fs.readFileSync(storeFile, "utf8") === raw7, "Cancel → nothing uploaded or stored");
     // detect the changed photo (A6): one upload, one batch, stored through capsule.js, no longer stale
     wfb.results = (paths) => photoOfUpload(paths).map((p, i) => Object.assign({ index: i }, W(p === P1 ? 0.12 : 0.2)));
@@ -467,7 +493,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         "A6 stored via capsule.js with source 'Creative Workflow · <date> · <batch>', current photo fingerprint, pixel size");
     ok(/^Creative Workflow: ✓ 1 detected — /.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg/.test(text("capsule-message")) && !/SECRET|files\.example|sig=/.test(text("capsule-message")),
         "per-photo result shown; no upload URL in the message: " + text("capsule-message").split("\n")[0]);
-    ok(/Capsule data: 3 of 3 photos/.test(text("capsule-summary")) && !/changed since import/.test(text("capsule-summary")), "summary: no longer stale: " + text("capsule-summary"));
+    ok(/^3 subjects detected successfully/.test(text("capsule-summary")) && !/changed since detection/.test(text("capsule-summary")) && !nodes["capsule-summary"].classList.contains("sp-warn"), "summary: no longer stale: " + text("capsule-summary"));
+    ok(text("btn-capsule-workflow") === "Re-detect Subjects", "every photo has data → main button 'Re-detect Subjects'");
     ok(text("detect-status") === "3/3 detected" && nodes["detect-status"].classList.contains("pill-green"), "status pill when every photo has data: " + text("detect-status") + " (green)");
 
     // re-detect all, with an adjusted photo → keep my adjustments; results out of order; one run failed
@@ -497,7 +524,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push({ pick: /^Re-detect All 3 photos$/ });
     await nodes["btn-capsule-workflow"].fire("click");
     wfb.onDone = null;
-    ok(readStore().items[P3.toLowerCase()].auto.boundingBox.x === before10 && /✗ A3 — A3\/hero\.jpg: the photo changed during detection — detect it again/.test(text("capsule-message")) && /changed since import/.test(text("capsule-summary")),
+    ok(readStore().items[P3.toLowerCase()].auto.boundingBox.x === before10 && /✗ A3 — A3\/hero\.jpg: the photo changed during detection — detect it again/.test(text("capsule-message")) && /changed since detection/.test(text("capsule-summary")),
         "photo changed during the run → not stored, reported, marked stale");
     // invalid detection from the backend → rejected by capsule.js
     wfb.results = (paths) => paths.map((sp, i) => ({ index: i, ok: true, focalPoint: { x: 0.5, y: 0.5, normalized: true }, boundingBox: { x: 0.7, y: 0.1, width: 0.6, height: 0.3, normalized: true } }));

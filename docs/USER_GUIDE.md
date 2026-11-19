@@ -103,7 +103,9 @@ A `⚠` next to a page explains what's missing, e.g. a layer or frame. Fix it in
 
 **Subject Detection** card. This is where the plugin learns where the car is in each photo.
 - The badge next to the step title shows **Creative Workflow** in green when the team backend is connected (`backend.config.json`). Otherwise it reads "not connected".
-- Click **Detect with Creative Workflow**. The published Creative Workflow detects the subject in the photos you already selected. There's no second upload, and the uploaded copies are deleted afterwards.
+- Click **Detect with Creative Workflow**. Once every photo has data, the button reads **Re-detect Subjects**. Re-detecting replaces the stored boxes, so the dialog says so, and for adjusted photos you choose whether to keep or discard your adjustments. The published Creative Workflow detects the subject in the photos you already selected. There's no second upload, and the uploaded copies are deleted afterwards.
+- **Open Workflow ↗** (right, under the button) opens the published Subject Detection workflow in Workflow Builder in your browser. It runs nothing and uses no credits. Its address is set in `plugin/workflow.config.json` (`subjectDetection.builderUrl`, copied from Workflow Builder). Until it is set, the button is greyed out.
+- **View detection details (N)** expands one line per photo (problems first) and the full message of the last run. The short line above it shows the summary, in amber when something needs attention.
 - The pill on the card shows the status: **Not detected**, **2/3 detected** (amber), **3/3 detected** (green), or **N photos changed** (amber: re-detect them). The line below gives details, such as adjusted photos or Missing Detection Data.
 - Check or adjust a box and focal point with **⋯ → Edit Subject Placement…**, for all layouts or for one layout.
 - A product without data is reported as **Missing Detection Data** before generating. You can detect it, or continue with the default placement; the product is then marked ⚠ Review. See [Capsule Subject Placement](CAPSULE_SUBJECT_PLACEMENT.md).

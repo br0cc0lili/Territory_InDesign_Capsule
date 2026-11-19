@@ -100,6 +100,13 @@ const el = {
     btnCheckPlacement: document.getElementById("btn-check-placement"),
     spBadge: document.getElementById("sp-badge"),
     detectStatus: document.getElementById("detect-status"),
+    btnOpenWorkflow: document.getElementById("btn-open-workflow"),
+    capsuleHeadline: document.getElementById("capsule-headline"),
+    detailsToggle: document.getElementById("detect-details-toggle"),
+    detailsChevron: document.getElementById("detect-details-chevron"),
+    detailsLabel: document.getElementById("detect-details-label"),
+    detailsBody: document.getElementById("detect-details"),
+    detailsList: document.getElementById("detect-details-list"),
     advancedToggle: document.getElementById("advanced-toggle"),
     advancedChevron: document.getElementById("advanced-chevron"),
     advancedBody: document.getElementById("advanced-body"),
@@ -722,10 +729,36 @@ function photoLabel(path) {
     return String(path || "").split("/").slice(-2).join("/");
 }
 
+// Step 3 run messages (detection, import, paste, Check Placement): the first line is
+// shown under the Detect button; the whole text (one line per photo) is in the
+// collapsed detection details.
 function setCapsuleMessage(text) {
     if (!el.capsuleMessage) return;
     el.capsuleMessage.textContent = text || "";
     setClass(el.capsuleMessage, "has-message", !!text);
+    if (el.capsuleHeadline) {
+        const lines = String(text || "").split("\n").filter((l) => l.trim());
+        el.capsuleHeadline.textContent = lines.length ? lines[0] + (lines.length > 1 ? `  (+${lines.length - 1} more — see details)` : "") : "";
+        setClass(el.capsuleHeadline, "sp-warn", /⚠|✗|failed|could not|couldn't/i.test(lines.join(" ")));
+    }
+    showDetailsToggle();
+}
+
+// "View detection details (N)": one line per matched photo + the last run's full message.
+let detailsOpen = false; // tracked here: UXP may report a class change late
+let detailsCount = 0;
+function setDetails(open) {
+    if (!el.detailsBody) return;
+    detailsOpen = !!open;
+    setClass(el.detailsBody, "hidden", !open);
+    if (el.detailsChevron) el.detailsChevron.textContent = open ? "▾" : "▸";
+}
+function showDetailsToggle() {
+    if (!el.detailsToggle) return;
+    const hasRun = !!(el.capsuleMessage && el.capsuleMessage.textContent);
+    setClass(el.detailsToggle, "hidden", !detailsCount && !hasRun);
+    if (el.detailsLabel) el.detailsLabel.textContent = detailsCount ? `View detection details (${detailsCount})` : "View details";
+    if (!detailsCount && !hasRun) setDetails(false);
 }
 
 // Capsule status of every matched photo: Map(storeKey → "auto"|"manual"|"missing"|"stale").
@@ -744,29 +777,89 @@ async function capsuleStatuses(rows) {
 
 async function refreshCapsuleSummary() {
     if (!el.capsuleSummary) return;
-    if (!capsuleMod) { el.capsuleSummary.textContent = "capsule.js failed to load — see the banner above."; return; }
-    if (!outputEntry) { el.capsuleSummary.textContent = "Select the output folder (step 1) first — Capsule data is saved there."; return; }
+    const summary = (text, warn) => { el.capsuleSummary.textContent = text; setClass(el.capsuleSummary, "sp-warn", !!warn); };
+    const detectLabel = (allDone) => { if (el.btnCapsuleWorkflow) el.btnCapsuleWorkflow.textContent = allDone ? "Re-detect Subjects" : "Detect with Creative Workflow"; };
+    const details = (lines) => { if (el.detailsList) el.detailsList.textContent = lines.join("\n"); detailsCount = lines.length; showDetailsToggle(); };
+    if (!capsuleMod) { summary("capsule.js failed to load — see the banner above.", true); return; }
+    if (!outputEntry) { summary("Select the output folder (step 1) first — the subject data is saved there."); detectLabel(false); details([]); return; }
     if (!capsuleStore) await loadCapsule();
-    if (capsuleStore && capsuleStore.error) { el.capsuleSummary.textContent = "⚠ " + capsuleStore.error; return; }
+    if (capsuleStore && capsuleStore.error) { summary("⚠ " + capsuleStore.error, true); return; }
     const stored = capsuleStore ? Object.keys(capsuleStore.items).length : 0;
     if (!hasMatchedRows()) {
         showDetectStatus(null, stored);
         fillPastePhotos(null);
-        el.capsuleSummary.textContent = `Capsule data for ${stored} photo${stored === 1 ? "" : "s"} in this output folder — Match (step 4) to see which products still need it.`;
+        detectLabel(false);
+        details([]);
+        summary(stored ? `Subject data for ${stored} photo${stored === 1 ? "" : "s"} in this output folder — Match (step 4) to see which products still need it.`
+            : "Automatically detect subjects in your images.");
         return;
     }
     const st = await capsuleStatuses(manifestRows);
     const n = { auto: 0, manual: 0, missing: 0, stale: 0 };
     for (const v of st.values()) n[v]++;
     const ok = n.auto + n.manual;
-    const parts = [`Capsule data: ${ok} of ${st.size} photo${st.size === 1 ? "" : "s"}`];
+    const attention = n.missing + n.stale;
+    const parts = [attention ? `${ok} of ${st.size} detected` : `${ok} subject${ok === 1 ? "" : "s"} detected successfully`];
     if (n.manual) parts.push(`${n.manual} adjusted`);
     if (n.missing) parts.push(`⚠ ${n.missing} Missing Detection Data`);
-    if (n.stale) parts.push(`⚠ ${n.stale} photo${n.stale === 1 ? "" : "s"} changed since import`);
-    el.capsuleSummary.textContent = parts.join(" · ");
+    if (n.stale) parts.push(`⚠ ${n.stale} photo${n.stale === 1 ? "" : "s"} changed since detection`);
+    summary(parts.join(" · "), attention > 0);
+    detectLabel(st.size > 0 && ok === st.size);
+    // details: one line per photo (warnings first), with the products using it
+    const byKey = new Map();
+    for (const r of manifestRows) {
+        if (r.status !== "matched" || !r.imagePath) continue;
+        const k = capsuleMod.storeKey(r.imagePath);
+        if (!byKey.has(k)) byKey.set(k, { path: r.imagePath, names: [] });
+        byKey.get(k).names.push(r.headline);
+    }
+    const word = { auto: "✓ detected", manual: "✓ detected · adjusted", missing: "⚠ Missing Detection Data", stale: "⚠ photo changed since detection (re-detect, or ⋯ → Keep Capsule Data)" };
+    const lines = [...byKey.entries()].map(([k, v]) => ({ st: st.get(k), text: `${word[st.get(k)] || st.get(k)} — ${photoLabel(v.path)} (${v.names.join(", ")})` }))
+        .sort((a, b) => (a.st === "missing" || a.st === "stale" ? 0 : 1) - (b.st === "missing" || b.st === "stale" ? 0 : 1)).map((x) => x.text);
+    details(lines);
     showDetectStatus(st, stored);
     fillPastePhotos(st);
 }
+
+// Step 3 → Open Workflow ↗: the published Subject Detection workflow in Workflow Builder,
+// in the default browser. The address comes from plugin/workflow.config.json
+// (subjectDetection.builderUrl — copied from Workflow Builder; no keys there). Opening
+// it runs nothing: no detection, no execution, no credits.
+let detectionWorkflowLink = null; // { url, workflowId } | { reason }
+async function loadWorkflowLinks() {
+    try {
+        const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
+        const cfg = JSON.parse(await (await folder.getEntry("workflow.config.json")).read());
+        const sd = (cfg && cfg.subjectDetection) || {};
+        const url = String(sd.builderUrl || "").trim();
+        const host = ((/^https:\/\/([^\/?#:@]+)(?::\d+)?(?:[\/?#]|$)/i.exec(url) || [])[1] || "").toLowerCase(); // (no URL class needed)
+        if (!url) detectionWorkflowLink = { reason: "Set subjectDetection.builderUrl in plugin/workflow.config.json (copy the address of the published Subject Detection workflow from Workflow Builder)." };
+        else if (!/^https:\/\//i.test(url) || !/(^|\.)adobe\.com$/i.test(host)) detectionWorkflowLink = { reason: "workflow.config.json: builderUrl must be an https address on adobe.com." };
+        else detectionWorkflowLink = { url, workflowId: sd.workflowId || "", name: sd.name || "" };
+    } catch (e) {
+        detectionWorkflowLink = { reason: "plugin/workflow.config.json is missing or not valid JSON." };
+    }
+    if (el.btnOpenWorkflow) {
+        el.btnOpenWorkflow.disabled = !detectionWorkflowLink.url;
+        el.btnOpenWorkflow.setAttribute("title", detectionWorkflowLink.url
+            ? `Opens the published Subject Detection workflow${detectionWorkflowLink.name ? " (" + detectionWorkflowLink.name + ")" : ""} in Workflow Builder in your browser. Runs nothing — no detection, no credits.`
+            : detectionWorkflowLink.reason);
+    }
+    return detectionWorkflowLink;
+}
+
+async function openDetectionWorkflow() {
+    const link = detectionWorkflowLink || await loadWorkflowLinks();
+    if (!link.url) { setCapsuleMessage(link.reason); return; }
+    try {
+        await require("uxp").shell.openExternal(link.url, "Open the Subject Detection workflow in Workflow Builder");
+    } catch (e) {
+        setCapsuleMessage("Couldn't open the browser: " + errorText(e));
+    }
+}
+
+if (el.btnOpenWorkflow) { el.btnOpenWorkflow.addEventListener("click", () => openDetectionWorkflow()); loadWorkflowLinks(); }
+if (el.detailsToggle) el.detailsToggle.addEventListener("click", () => setDetails(!detailsOpen));
 
 if (el.btnCapsuleImport) {
     el.btnCapsuleImport.addEventListener("click", () => importCapsuleFiles());
@@ -958,6 +1051,7 @@ async function detectWithWorkflow(rec) {
     const lines = [
         "The photos are sent to the team backend and the published Creative Workflow (Detect Focal Point) runs once per photo. Detection uses Adobe credits; the uploaded copies are deleted afterwards.",
         [pending.length ? n(pending.length, "without data or changed") : "", withData.length ? n(withData.length, "already with Capsule data") : ""].filter(Boolean).join(" · "),
+        withData.length ? "Re-detecting replaces the stored subject boxes of those photos. For photos with your adjustments you are asked whether to keep or discard them." : "",
     ];
     const buttons = [];
     if (pending.length) buttons.push({ label: `Detect ${n(pending.length)}`, value: "pending" });
@@ -965,7 +1059,7 @@ async function detectWithWorkflow(rec) {
     // Shadow mode: the workflow's placement plans, checked against the plugin's own (nothing in InDesign changes)
     if (placementMod && templatePaths.length) buttons.push({ label: "Check Placement…", value: "placement" });
     if (unique.length > workflowMod.WORKFLOW_DETECT.maxPhotos) { say(`At most ${workflowMod.WORKFLOW_DETECT.maxPhotos} photos per detection — detect per product (⋯) or in smaller sets.`); return; }
-    const scope = await showDialog("Detect with Creative Workflow", lines.join("\n\n"), buttons);
+    const scope = await showDialog("Detect with Creative Workflow", lines.filter(Boolean).join("\n\n"), buttons);
     if (scope === "placement") { await checkPlacementWithWorkflow(rec, sc); return; }
     if (scope !== "pending" && scope !== "all") return;
     const targets = scope === "all" ? unique : pending;
@@ -1496,6 +1590,9 @@ function resetPanel() {
     showPlacementMode();
     capsuleStore = null;
     if (el.capsuleSummary) el.capsuleSummary.textContent = "";
+    if (el.detailsList) el.detailsList.textContent = "";
+    detailsCount = 0;
+    if (el.btnCapsuleWorkflow) el.btnCapsuleWorkflow.textContent = "Detect with Creative Workflow";
     showDetectStatus(null, 0);
     setCapsuleMessage("");
     updateButtons();

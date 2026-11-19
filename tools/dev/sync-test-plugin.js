@@ -4,7 +4,7 @@
 //   node tools/dev/sync-test-plugin.js [destFolder]
 //   default dest: <parent of this repo>/Territory_Capsule_TEST_Plugin
 //
-// - copies plugin/ (index.html, css/, js/, backend.config.example.json)
+// - copies plugin/ (index.html, css/, js/, backend.config.example.json, workflow.config.json)
 // - manifest.json: same as plugin/manifest.json, but its own id / name / label, so it
 //   loads next to the production "Poster Batch" plugin without touching it
 // - NEVER copies or overwrites backend.config.json: the Stage connection (baseUrl +
@@ -29,7 +29,7 @@ function copyDir(from, to) {
     }
 }
 for (const sub of ["css", "js"]) { fs.rmSync(path.join(DEST, sub), { recursive: true, force: true }); copyDir(path.join(SRC, sub), path.join(DEST, sub)); }
-for (const f of ["index.html", "backend.config.example.json"]) if (fs.existsSync(path.join(SRC, f))) fs.copyFileSync(path.join(SRC, f), path.join(DEST, f));
+for (const f of ["index.html", "backend.config.example.json", "workflow.config.json"]) if (fs.existsSync(path.join(SRC, f))) fs.copyFileSync(path.join(SRC, f), path.join(DEST, f));
 const m = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
 m.id = TEST.id;
 m.name = TEST.name;
