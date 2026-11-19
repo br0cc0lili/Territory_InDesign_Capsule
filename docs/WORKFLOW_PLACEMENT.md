@@ -312,3 +312,22 @@ When the request carries stored Capsule data, the workflow still runs Detect Foc
 - or a conditional branch.
 
 This needs a backend contract change (`capsule-place` currently requires an uploaded photo and the image node). The photo upload is only needed when the user explicitly chooses to re-detect.
+
+### Live end-to-end test through the TEST plugin (2026-11-19, approved, synthetic only)
+- **Setup:** synthetic Template Set `SERVICE_Synthetic_DataMerge.indd` (4 layouts) and 3 synthetic photos. For the test only, two synthetic adjustments were added to the Capsule data: Q5 for all layouts, and A6 for `service/800x600/up` only. The original data was restored afterwards.
+- **Check Placement, through the panel UI:** one live batch, `batch-0af4149c-70c1-4f9c-8c6a-bfd5ab718c16-20261119-cd141aa6`.
+  - 3/3 runs completed, no retry. The panel made 3 uploads, 1 `capsule-place` call and 4 status polls.
+  - 12 plans, all with `subjectInput: "request"`. Requests carried the stored boxes, and the adjustments were preserved: A6 `layout` on 800x600 only, Q5 `manual` on all layouts.
+  - All 12 plans identical to the local engine, and `verifyForApply` passed for all 3. The panel reported "usable by Generate".
+  - The 3 uploads were deleted afterwards (`workflow-image-url` → 404).
+- **Generate Local vs Adobe Workflow plans** (separate disposable folders, panel's own options):
+  - plans applied on 8/8 non-Fill pages; 4 Fill pages placed locally with Content-Aware Fit;
+  - 12/12 pages identical in graphic bounds, scale, crop, frame, placement label and effective ppi;
+  - Review warnings, product status and subject records identical;
+  - Image Extension records identical 12/12 apart from the output folder name, including the same 3 `extension_required` pages, source pixels and plan IDs.
+- **Stale plan:** after A6's adjustment was changed in a disposable copy, only A6 was placed locally (4 pages), with the reason "your Capsule adjustments changed since the plan was made". Q5 and A3 still used their plans (5 pages, identical to Local).
+- **After the test:**
+  - template, photos, synthetic Capsule data, plan cache, and the TEST plugin's manifest and backend config are byte-identical (10/10);
+  - the 7 open user documents are unchanged;
+  - panel settings are unchanged (Placement calculation: Local);
+  - the Stage actions and all three workflows are unchanged. The StoredSubject TEST workflow's `executionCount` went to 3 (the 3 runs).
