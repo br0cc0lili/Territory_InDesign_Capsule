@@ -70,7 +70,7 @@ const PLACE_DET = { focalPoint: { x: 0.5, y: 0.6, normalized: true }, boundingBo
 const { TEMPLATES: PM_T, product: pmProduct } = require(REPO + "/tools/tests/fixtures/placementmatrix.js");
 wdMod.WORKFLOW_DETECT.pollIntervalMs = 1;
 
-// ---------- fake team backend for "Detect with Adobe Workflow" ----------
+// ---------- fake team backend for "Detect with Creative Workflow" ----------
 const BACKEND = "https://ns-stage.adobeio-static.net/api/v1/web/territory-app";
 const wfb = { config: null, puts: [], detectCalls: [], placeCalls: [], placeTamper: false, polls: 0, results: null, onDone: null, startError: null, n: 0 };
 const fakeFetch = async (url, init) => {
@@ -222,8 +222,15 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
 
 (async () => {
     await P.init();
-    ok(!nodes["src-api"] && !nodes["src-capsule"] && !nodes["capsule-actions"].classList.contains("hidden"), "no Backend API option: Adobe Workflow detection / Capsule controls always shown");
-    ok(!!nodes["btn-capsule-workflow"] && !!nodes["btn-capsule-import"], "step 3 shows the Capsule controls (Detect with Adobe Workflow, Import JSON)");
+    ok(!nodes["src-api"] && !nodes["src-capsule"] && !nodes["capsule-actions"].classList.contains("hidden"), "no Backend API option: Creative Workflow detection / Capsule controls always shown");
+    ok(text("detect-status") === "Not detected" && nodes["advanced-body"].classList.contains("hidden") && text("advanced-chevron") === "▸", "new step 3: status pill 'Not detected', Advanced Options collapsed");
+    await nodes["advanced-toggle"].fire("click");
+    const advOpen = !nodes["advanced-body"].classList.contains("hidden");
+    await nodes["advanced-toggle"].fire("click");
+    ok(advOpen && nodes["advanced-body"].classList.contains("hidden"), "Advanced Options open / close on click");
+    ok(text("sp-badge") === "Creative Workflow · not connected" && !nodes["sp-badge"].classList.contains("pill-green"), "header badge without backend.config.json: 'Creative Workflow · not connected' (grey)");
+    ok((nodes["btn-check-placement"].listeners.click || []).length === 1, "Advanced Options → Check Placement with Creative Workflow button wired");
+    ok(!!nodes["btn-capsule-workflow"] && !!nodes["btn-capsule-import"], "step 3 shows the Capsule controls (Detect with Creative Workflow, Import JSON)");
     // Import before Match: the import matches first, then pairs the files
     picks.push([ROOT + "/downloads/unrelated.json"]);
     answers.push(null);
@@ -244,6 +251,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(Object.keys(s1.items).length === 1 && s1.items[P1.toLowerCase()].auto.sourceFile === "car_01.json", "only car_01 stored (capsule_subjects.json in the output folder)");
     ok(s1.items[P1.toLowerCase()].pixelSize.width === 6000 && s1.items[P1.toLowerCase()].manual === null, "pixel size recorded, no edit");
     ok(/Capsule data: 1 of 3 photos · ⚠ 2 Missing Detection Data/.test(text("capsule-summary")), "summary after import: " + text("capsule-summary"));
+    ok(text("detect-status") === "1/3 detected" && nodes["detect-status"].classList.contains("pill-amber"), "Subject Detection status pill: " + text("detect-status") + " (amber)");
     ok(/✓ Imported 1 Capsule JSON file/.test(text("capsule-message")), "import message: " + text("capsule-message").split("\n")[0]);
 
     // per product: a differently named JSON needs explicit confirmation
@@ -267,7 +275,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await nodes["btn-generate"].fire("click");
     const md = dialogs[dialogs.length - 1];
     ok(md.title === "Missing Detection Data" && /A3 — A3\/hero\.jpg/.test(md.message) && !/A6 Avant —/.test(md.message), "Generate All: lists only the product without Capsule data");
-    ok(md.buttons.join("|") === "Detect with Adobe Workflow…|Import Capsule JSON Files…|Continue with Default Placement", "choices: detect with Adobe Workflow, import, or continue with the default placement");
+    ok(md.buttons.join("|") === "Detect with Creative Workflow…|Import Capsule JSON Files…|Continue with Default Placement", "choices: detect with Creative Workflow, import, or continue with the default placement");
     ok(calls.generate.length === 0, "Cancel → nothing generated");
     answers.push({ pick: /Continue with Default Placement/ }, { pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
@@ -275,11 +283,11 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(calls.generate[0].options.placementSource === "local" && text("btn-placement-source") === "Local (plugin)", "default Placement calculation: Local (plugin) — Generate places as before");
     ok(dialogs[dialogs.length - 1].title === "Generate All .indd", "the existing 'replace existing INDDs' warning still follows");
 
-    // Placement calculation: Adobe Workflow plans (verified)
+    // Placement calculation: Creative Workflow plans (verified)
     const nDialogs = dialogs.length;
     await nodes["btn-placement-source"].fire("click");
-    ok(text("btn-placement-source") === "Adobe Workflow plans (verified)" && /only where they match your Capsule boxes and adjustments/.test(text("placement-source-hint")) && /Fill layouts are placed locally/.test(text("placement-source-hint")),
-        "Placement calculation → Adobe Workflow plans (verified), with what is checked and that Fill stays local");
+    ok(text("btn-placement-source") === "Creative Workflow plans (verified)" && /only where they match your Capsule boxes and adjustments/.test(text("placement-source-hint")) && /Fill layouts are placed locally/.test(text("placement-source-hint")),
+        "Placement calculation → Creative Workflow plans (verified), with what is checked and that Fill stays local");
     answers.push({ pick: /Continue with Default Placement/ }, { pick: /Replace and Generate All/ });
     await nodes["btn-generate"].fire("click");
     ok(dialogs.length === nDialogs + 2 && dialogs[dialogs.length - 2].title === "Missing Detection Data" && dialogs[dialogs.length - 1].title === "Generate All .indd",
@@ -422,6 +430,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     // ⋯ → Paste Capsule JSON (Step 3): selects that photo; replacing existing data asks first
     answers.push({ pick: /Paste Capsule JSON \(Step 3\)/ });
     await P.productActions(rowOf("Q5"));
+    ok(!nodes["advanced-body"].classList.contains("hidden") && text("advanced-chevron") === "▾", "⋯ → Paste opens Advanced Options (the paste box is in it)");
     ok(sel.value === P2 && /Paste the Capsule JSON into the box in step 3 — Q5\/car_02\.png \(Q5\) is selected/.test(text("gen-message")), "⋯ → Paste: Q5's photo selected in step 3");
     const raw6 = fs.readFileSync(storeFile, "utf8");
     answers.push(null); // Cancel at "Replace Capsule data?"
@@ -431,7 +440,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await imp.fire("click");
     ok(readStore().items[P2.toLowerCase()].auto.focalPoint.x === 0.5 && /✓ Capsule data pasted for Q5\/car_02\.png \(Q5\)/.test(text("capsule-message")), "Replace → stored for Q5");
 
-    // ---------- Detect with Adobe Workflow ----------
+    // ---------- Detect with Creative Workflow ----------
     // state here: A6 (P1) photo changed → stale; Q5 (P2) and A3 (P3) have pasted data
     const sizeOf = (p) => fs.statSync(p).size;
     const photoOfUpload = (paths) => paths.map((sp) => { const put = wfb.puts.find((x) => x.storagePath === sp); return [P1, P2, P3].find((p) => sizeOf(p) === put.bytes); });
@@ -445,7 +454,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push(null);
     await nodes["btn-capsule-workflow"].fire("click");
     const wd1 = dialogs[dialogs.length - 1];
-    ok(wd1.title === "Detect with Adobe Workflow" && wd1.buttons.join("|") === "Detect 1 photo|Re-detect All 3 photos|Check Placement (Shadow)…" && /1 photo without data or changed · 2 photos already with Capsule data/.test(wd1.message) && /Adobe credits/.test(wd1.message),
+    ok(wd1.title === "Detect with Creative Workflow" && wd1.buttons.join("|") === "Detect 1 photo|Re-detect All 3 photos|Check Placement…" && /1 photo without data or changed · 2 photos already with Capsule data/.test(wd1.message) && /Adobe credits/.test(wd1.message),
         "dialog: detect the photos without data/changed, or re-detect all; credits mentioned");
     ok(wfb.puts.length === 0 && fs.readFileSync(storeFile, "utf8") === raw7, "Cancel → nothing uploaded or stored");
     // detect the changed photo (A6): one upload, one batch, stored through capsule.js, no longer stale
@@ -454,11 +463,12 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await nodes["btn-capsule-workflow"].fire("click");
     const e1 = readStore().items[P1.toLowerCase()];
     ok(wfb.puts.length === 1 && wfb.detectCalls.length === 1 && wfb.detectCalls[0].length === 1 && photoOfUpload(wfb.detectCalls[0])[0] === P1, "only the changed photo uploaded (its own bytes), one batch");
-    ok(e1 && e1.auto.boundingBox.x === 0.12 && /^Adobe Workflow · \d{4}-\d\d-\d\d \d\d:\d\d · 0000abcd$/.test(e1.auto.sourceFile) && e1.photo.size === sizeOf(P1) && e1.pixelSize.width === 6000,
-        "A6 stored via capsule.js with source 'Adobe Workflow · <date> · <batch>', current photo fingerprint, pixel size");
-    ok(/^Adobe Workflow: ✓ 1 detected — /.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg/.test(text("capsule-message")) && !/SECRET|files\.example|sig=/.test(text("capsule-message")),
+    ok(e1 && e1.auto.boundingBox.x === 0.12 && /^Creative Workflow · \d{4}-\d\d-\d\d \d\d:\d\d · 0000abcd$/.test(e1.auto.sourceFile) && e1.photo.size === sizeOf(P1) && e1.pixelSize.width === 6000,
+        "A6 stored via capsule.js with source 'Creative Workflow · <date> · <batch>', current photo fingerprint, pixel size");
+    ok(/^Creative Workflow: ✓ 1 detected — /.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg/.test(text("capsule-message")) && !/SECRET|files\.example|sig=/.test(text("capsule-message")),
         "per-photo result shown; no upload URL in the message: " + text("capsule-message").split("\n")[0]);
     ok(/Capsule data: 3 of 3 photos/.test(text("capsule-summary")) && !/changed since import/.test(text("capsule-summary")), "summary: no longer stale: " + text("capsule-summary"));
+    ok(text("detect-status") === "3/3 detected" && nodes["detect-status"].classList.contains("pill-green"), "status pill when every photo has data: " + text("detect-status") + " (green)");
 
     // re-detect all, with an adjusted photo → keep my adjustments; results out of order; one run failed
     const st8 = readStore();
@@ -472,7 +482,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(keepDlg.title === "Replace Capsule data?" && /1 photo has your adjustments/.test(keepDlg.message) && /Q5\/car_02\.png/.test(keepDlg.message), "adjusted photo → keep/discard asked");
     ok(wfb.detectCalls[1].length === 3 && s9[P2.toLowerCase()].auto.boundingBox.x === 0.33 && s9[P2.toLowerCase()].manual.boundingBox.x === 0.05 && s9[P1.toLowerCase()].auto.boundingBox.x === 0.13,
         "3 photos in one batch; results matched by index although returned out of order; Q5 adjustment kept");
-    ok(s9[P3.toLowerCase()].auto.sourceFile !== undefined && !/^Adobe Workflow/.test(s9[P3.toLowerCase()].auto.sourceFile) && /✗ A3 — A3\/hero\.jpg: workflow run failed: input asset not reachable \(403\)/.test(text("capsule-message")) && /✓ 2 detected · ✗ 1 not detected/.test(text("capsule-message")),
+    ok(s9[P3.toLowerCase()].auto.sourceFile !== undefined && !/^Creative Workflow/.test(s9[P3.toLowerCase()].auto.sourceFile) && /✗ A3 — A3\/hero\.jpg: workflow run failed: input asset not reachable \(403\)/.test(text("capsule-message")) && /✓ 2 detected · ✗ 1 not detected/.test(text("capsule-message")),
         "failed run → that photo keeps its previous data, error shown per photo");
     // discard adjustments
     answers.push({ pick: /^Re-detect All 3 photos$/ }, { pick: /Discard My Adjustments/ });
@@ -500,28 +510,28 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push({ pick: /^Detect 1 photo$/ });
     await nodes["btn-capsule-workflow"].fire("click");
     wfb.startError = null;
-    ok(fs.readFileSync(storeFile, "utf8") === raw7 && /✗ A3 — A3\/hero\.jpg: Adobe Workflow could not be started: upload already used/.test(text("capsule-message")), "capsule-detect refused → reported per photo, nothing stored");
+    ok(fs.readFileSync(storeFile, "utf8") === raw7 && /✗ A3 — A3\/hero\.jpg: Creative Workflow could not be started: upload already used/.test(text("capsule-message")), "capsule-detect refused → reported per photo, nothing stored");
     // ⋯ menu: per product; Missing Detection Data dialog offers it too
-    answers.push({ pick: /Detect with Adobe Workflow…/ }, { pick: /^Detect 1 photo$/ });
+    answers.push({ pick: /Detect with Creative Workflow…/ }, { pick: /^Detect 1 photo$/ });
     wfb.results = (paths) => paths.map((sp, i) => Object.assign({ index: i }, W(0.21)));
     const calls11 = wfb.detectCalls.length;
     await P.productActions(rowOf("A3"));
-    ok(wfb.detectCalls.length === calls11 + 1 && wfb.detectCalls[calls11].length === 1 && readStore().items[P3.toLowerCase()].auto.boundingBox.x === 0.21 && /Adobe Workflow: ✓ 1 detected/.test(text("gen-message")),
-        "⋯ → Detect with Adobe Workflow… on one product → only its photo; result in the product area");
+    ok(wfb.detectCalls.length === calls11 + 1 && wfb.detectCalls[calls11].length === 1 && readStore().items[P3.toLowerCase()].auto.boundingBox.x === 0.21 && /Creative Workflow: ✓ 1 detected/.test(text("gen-message")),
+        "⋯ → Detect with Creative Workflow… on one product → only its photo; result in the product area");
     ok(!nodes["btn-capsule-workflow"].disabled && wfb.detectCalls.every((c) => c.every((sp) => /^subject\/uploads\/SUB_\d{12}-\d{13}\.(png|jpg)$/.test(sp))), "button enabled again; only subject-upload-url paths sent to capsule-detect");
 
-    // ---------- Adobe Workflow placement, SHADOW mode ----------
+    // ---------- Creative Workflow placement, SHADOW mode ----------
     const capsuleBefore = fs.readFileSync(storeFile, "utf8");
     const genBefore = calls.generate.length;
     const placeFile = OUT + "/placement_plans.json";
-    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, null); // choose it, then Cancel at the confirmation
+    answers.push({ pick: /^Check Placement…$/ }, null); // choose it, then Cancel at the confirmation
     await nodes["btn-capsule-workflow"].fire("click");
     const conf = dialogs[dialogs.length - 1];
-    ok(conf.title === "Check Placement with Adobe Workflow (Shadow)" && /3 photos · 3 workflow runs \(photo × Template Set\)/.test(conf.message) && /Nothing in InDesign changes/.test(conf.message) && /Adobe credits/.test(conf.message),
+    ok(conf.title === "Check Placement with Creative Workflow" && /3 photos · 3 workflow runs \(photo × Template Set\)/.test(conf.message) && /Nothing in InDesign changes/.test(conf.message) && /Adobe credits/.test(conf.message),
         "Check Placement (Shadow): confirmation lists photos / runs / layouts, says InDesign is not changed and credits are used");
     ok(wfb.placeCalls.length === 0 && !fs.existsSync(placeFile), "Cancel → nothing sent or stored");
     const putsBefore = wfb.puts.length;
-    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, { pick: /^Send 3 Runs$/ });
+    answers.push({ pick: /^Check Placement…$/ }, { pick: /^Send 3 Runs$/ });
     await nodes["btn-capsule-workflow"].fire("click");
     const sent = wfb.placeCalls[0];
     ok(wfb.puts.length - putsBefore === 3 && wfb.placeCalls.length === 1 && sent.length === 3 && sent.every((r) => r.request.schema === "posterbatch.placement-request" && r.request.products.length === 1),
@@ -536,7 +546,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const items = Object.values(pstore.items);
     ok(pstore.schema === "posterbatch.placement-plan-store" && items.length === 3 && items.every((i) => i.shadow.status === "match" && i.plan && i.requestHash && /^batch-a1b8998f-test-1$/.test(i.batchId)),
         "placement_plans.json: 3 photo × Template Set entries, each with plan, request hash, batch and shadow result 'match'");
-    ok(/^Adobe Workflow placement \(shadow\): ✓ 3 identical — nothing placed yet \(Placement calculation: Local\)\./.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg · service: \d+ layout plans identical to the plugin.* — computed from the workflow's own detection: comparison only, never applied/.test(text("capsule-message")),
+    ok(/^Creative Workflow placement: ✓ 3 identical — nothing placed yet \(Placement calculation: Local\)\./.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg · service: \d+ layout plans identical to the plugin.* — computed from the workflow's own detection: comparison only, never applied/.test(text("capsule-message")),
         "message: per photo 'identical to the plugin' + published workflow's plans marked comparison-only: " + text("capsule-message").split("\n")[0]);
     {
         const cs = JSON.parse(fs.readFileSync(storeFile, "utf8")).items;
@@ -548,17 +558,17 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     }
     ok(calls.generate.length === genBefore && fs.readFileSync(storeFile, "utf8") === capsuleBefore, "shadow mode: nothing generated, Capsule data unchanged — InDesign placement not touched");
     wfb.placeTamper = true;
-    answers.push({ pick: /^Check Placement \(Shadow\)…$/ }, { pick: /^Send 3 Runs$/ });
+    answers.push({ pick: /^Check Placement…$/ }, { pick: /^Send 3 Runs$/ });
     await nodes["btn-capsule-workflow"].fire("click");
     wfb.placeTamper = false;
     ok(/✓ 2 identical · ⚠ 1 differ/.test(text("capsule-message")) && /⚠ A6 Avant — A6\/car_01\.jpg · service: differs from the plugin — plan\.plans\.0\.graphicBounds\.0/.test(text("capsule-message")),
         "a workflow plan that differs is shown with the differing value's path");
     ok(Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).filter((i) => i.shadow.status === "differs").length === 1, "… and stored as 'differs'");
-    answers.push({ pick: /Check Placement with Adobe Workflow \(Shadow\)…/ }, { pick: /^Send 1 Run$/ });
+    answers.push({ pick: /Check Placement with Creative Workflow…/ }, { pick: /^Send 1 Run$/ });
     await P.productActions(rowOf("A3"));
     const last = wfb.placeCalls[wfb.placeCalls.length - 1];
     const heroItem = Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).find((i) => /hero\.jpg$/.test(i.imagePath));
-    ok(last.length === 1 && heroItem && J(heroItem.request) === J(last[0].request) && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Adobe Workflow (Shadow)… → only that product's photo; result in the product area");
+    ok(last.length === 1 && heroItem && J(heroItem.request) === J(last[0].request) && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Creative Workflow… → only that product's photo; result in the product area");
 
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);

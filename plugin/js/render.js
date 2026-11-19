@@ -1676,8 +1676,8 @@ function populateDocument(doc, t, rec, subject, options) {
                 } catch (e) {
                     r = { ok: false, reason: "could not apply the plan (" + String((e && e.message) || e).replace(/,/g, ";") + ")" };
                 }
-                if (r.ok) { placed = r.placed; reports.push(`${where} placement: Adobe Workflow plan applied (${lp.decision})`); }
-                else reports.push(`${where} placement: ${r.local ? r.reason : "Adobe Workflow plan not used — " + r.reason + "; local placement used"}`);
+                if (r.ok) { placed = r.placed; reports.push(`${where} placement: Creative Workflow plan applied (${lp.decision})`); }
+                else reports.push(`${where} placement: ${r.local ? r.reason : "Creative Workflow plan not used — " + r.reason + "; local placement used"}`);
             }
             if (!placed) {
                 placed = placeProductImage(imageFrame, rec.imagePath, pg.layout, usableBox || (subject && subject.box),
@@ -2112,7 +2112,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         if (!wfm || !capsuleModule()) run.line("", "workflow placement", "", "warning", "workflowplacement.js failed to load — local placement used");
         else {
             try { wfStore = await wfm.loadStore(root); } catch (e) { wfStore = null; }
-            if (wfStore) run.line("", "workflow placement", "", "info", `Adobe Workflow placement plans (verified): ${Object.keys(wfStore.items).length} stored — a page that fails verification is placed locally`);
+            if (wfStore) run.line("", "workflow placement", "", "info", `Creative Workflow placement plans (verified): ${Object.keys(wfStore.items).length} stored — a page that fails verification is placed locally`);
         }
     }
     const workflowFor = async (rec, t, inddName) => {
@@ -2128,7 +2128,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         const v = wfVerified.get(k);
         const productId = inddName.replace(/\.indd$/i, "");
         if (!v.ok) return { reason: v.reason };
-        if (!v.byProduct.has(productId)) return { reason: "no plan for this product (run Check Placement with Adobe Workflow again)" };
+        if (!v.byProduct.has(productId)) return { reason: "no plan for this product (run Check Placement with Creative Workflow again)" };
         return { byPage: v.byProduct.get(productId), batchId: v.batchId, pixelSize: wfStore.items[k].plan.image.pixelSize };
     };
     const usedIndd = new Set();
@@ -2177,7 +2177,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 unlockAll(doc);
 
                 const wf = await workflowFor(rec, t, inddName);
-                if (wf && !wf.byPage) run.line(headline, "workflow placement", "", "info", `${t.name}: Adobe Workflow plan not used — ${wf.reason}; local placement`);
+                if (wf && !wf.byPage) run.line(headline, "workflow placement", "", "info", `${t.name}: Creative Workflow plan not used — ${wf.reason}; local placement`);
                 const result = populateDocument(doc, t, rec, subject, { placementMode, workflow: wf && wf.byPage ? wf : null });
                 if (wf) for (const pg of result.plan ? result.plan.pages : []) if (pg.placement) wfCount[pg.placement.source === "workflow" ? "applied" : "local"]++;
                 for (const r of result.reports) run.line(headline, `${t.name} check`, "", "info", r);
@@ -2245,7 +2245,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
     } catch (e) {}
     const divider = "\n\n" + "-".repeat(60) + "\n\n";
     const workflowPlacement = options && options.placementSource === "workflow" ? { requested: true, active: !!wfStore, appliedPages: wfCount.applied, localPages: wfCount.local } : null;
-    if (workflowPlacement) run.line("", "workflow placement", "", "info", `Adobe Workflow plans applied on ${wfCount.applied} page(s); ${wfCount.local} page(s) placed locally`);
+    if (workflowPlacement) run.line("", "workflow placement", "", "info", `Creative Workflow plans applied on ${wfCount.applied} page(s); ${wfCount.local} page(s) placed locally`);
     return run.result({
         generated, failed, imageChecks, imagePlanSummary, workflowPlacement,
         templates: templates.map((t) => ({ name: t.name, subType: t.subType, detected: t.detected, layouts: t.layouts, notes: t.notes })),

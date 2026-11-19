@@ -1,4 +1,4 @@
-// workflowdetect.js — "Detect with Adobe Workflow" (Capsule mode, step 3).
+// workflowdetect.js — "Detect with Creative Workflow" (Capsule mode, step 3).
 //
 // Runs the published Adobe Workflow (Detect Focal Point) on the photos the
 // plugin already knows, through the team backend (territory-app):
@@ -102,7 +102,7 @@ async function detectPhotos(paths, deps) {
     try {
         job = await deps.post("capsule-detect", { storagePaths: uploaded.map((u) => u.storagePath) });
     } catch (e) {
-        const msg = "Adobe Workflow could not be started: " + String((e && e.message) || e);
+        const msg = "Creative Workflow could not be started: " + String((e && e.message) || e);
         for (const u of uploaded) fail(u.i, msg);
         return { results: out, error: msg };
     }
@@ -118,7 +118,7 @@ async function detectPhotos(paths, deps) {
         } catch (e) {
             errors++;
             if (errors >= opts.maxStatusErrors) {
-                const msg = "Adobe Workflow status unavailable: " + String((e && e.message) || e);
+                const msg = "Creative Workflow status unavailable: " + String((e && e.message) || e);
                 for (const u of uploaded) fail(u.i, msg);
                 return { jobId: job.jobId, batchId: job.batchId, results: out, error: msg };
             }
@@ -126,7 +126,7 @@ async function detectPhotos(paths, deps) {
         if (st && st.state === "done") break;
         progress({ phase: "detect", total: uploaded.length, status: st && st.status, progress: (st && st.progress) || null });
         if (now() - started > opts.timeoutMs) {
-            const msg = "Adobe Workflow took too long — try again later";
+            const msg = "Creative Workflow took too long — try again later";
             for (const u of uploaded) fail(u.i, msg);
             return { jobId: job.jobId, batchId: job.batchId, results: out, error: msg };
         }
@@ -147,11 +147,11 @@ async function detectPhotos(paths, deps) {
     return { jobId: job.jobId, batchId: job.batchId, status: st.status, results: out };
 }
 
-// "Adobe Workflow · 2026-11-18 14:02" (local time) — shown as the data's source.
+// "Creative Workflow · 2026-11-18 14:02" (local time) — shown as the data's source.
 function workflowLabel(date) {
     const d = date || new Date();
     const p = (n) => String(n).padStart(2, "0");
-    return `Adobe Workflow · ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return `Creative Workflow · ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // Same photo file as when it was uploaded?

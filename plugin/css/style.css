@@ -893,30 +893,6 @@ button.btn-quiet {
 
 /* ---------- Capsule subject source (step 3) ---------- */
 
-.source-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    margin-bottom: 6px;
-}
-
-.source-caption {
-    font-size: 11px;
-    color: #bbb;
-    margin-right: 6px;
-}
-
-.source-row button {
-    margin: 0 4px 0 0;
-}
-
-button.source-selected {
-    border-color: #4d9de0;
-    color: #fff;
-    background: #3a3f4a;
-}
-
 .capsule-actions {
     margin: 0 0 8px;
     padding: 6px 8px;
@@ -1139,3 +1115,168 @@ button.btn-primary:disabled {
 .dg-zone { border: 1px dashed #ff4d4d; }
 .dg-subject { border: 2px solid #5ad16b; }
 .dg-focal { width: 6px; height: 6px; border-radius: 3px; background: #ffd24d; }
+
+/* ---------- step 3: Subject Placement (cards, pills, Advanced Options) ---------- */
+
+.sp-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.sp-head h2 {
+    margin: 0;
+}
+
+.pill {
+    flex-shrink: 0;
+    padding: 2px 9px;
+    border-radius: 10px;
+    font-size: 10px;
+    color: #ddd;
+    background: #444;
+    white-space: nowrap;
+}
+
+.pill.pill-green {
+    color: #6fd37a;
+    background: #2f4433;
+}
+
+.pill.pill-amber {
+    color: #e6b84f;
+    background: #4a4230;
+}
+
+.sp-card {
+    margin: 0 0 12px;
+    padding: 10px 10px 8px;
+    border-radius: 8px;
+    background: #3a3a3a;
+}
+
+.sp-card-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.sp-card-title {
+    font-size: 12px;
+    font-weight: bold;
+    color: #eee;
+}
+
+button.sp-wide {
+    display: block;
+    width: 100%;
+    margin: 0 0 6px;
+    padding: 7px 12px;
+    border: none;
+    border-radius: 14px;
+    font-size: 12px;
+    color: #ddd;
+    background: #474747;
+}
+
+button.sp-wide:disabled {
+    color: #999;
+    background: #424242;
+}
+
+.sp-sub {
+    font-size: 11px;
+    color: #9a9a9a;
+}
+
+.sp-summary {
+    margin-top: 4px;
+}
+
+.sp-label {
+    margin: 2px 0 6px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #eee;
+}
+
+/* the placement mode cards (same .mode-option behaviour, rounder) */
+.mode-option {
+    padding: 9px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border-color: #3a3a3a;
+    background: #3a3a3a;
+}
+
+.mode-option.mode-selected {
+    border-color: #4d9de0;
+    background: #3c4250;
+}
+
+.mode-radio {
+    width: 9px;
+    height: 9px;
+    margin: 2px 9px 0 0;
+    border-radius: 8px;
+    border-color: #8a8a8a;
+    background: #8a8a8a;
+}
+
+.mode-selected .mode-radio {
+    border-color: #a9cbff;
+    background: #4d9de0;
+}
+
+.sp-mode-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sp-mode-head .mode-title {
+    margin-bottom: 2px;
+}
+
+.sp-divider {
+    height: 1px;
+    margin: 10px 0 8px;
+    background: #4a4a4a;
+}
+
+.sp-advanced-toggle {
+    font-size: 12px;
+    color: #bbb;
+    cursor: pointer;
+    padding: 2px 0;
+}
+
+.sp-chevron {
+    display: inline-block;
+    width: 14px;
+    color: #999;
+}
+
+.sp-advanced {
+    margin-top: 6px;
+}
+
+.sp-advanced.hidden {
+    display: none;
+}
+
+.sp-group-title {
+    margin: 8px 0 4px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #ccc;
+}
+
+.placement-source {
+    flex-wrap: wrap;
+}

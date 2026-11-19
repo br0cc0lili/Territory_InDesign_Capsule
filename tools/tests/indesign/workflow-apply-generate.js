@@ -1,4 +1,4 @@
-// PHASE G in real InDesign: Generate applying verified Adobe Workflow placement plans.
+// PHASE G in real InDesign: Generate applying verified Creative Workflow placement plans.
 // DISPOSABLE, SYNTHETIC files only (tools/test-output/workflow-apply). Needs a running
 // InDesign. No Adobe API call: the workflow is simulated by running the Phase G
 // Execute Script bundle (bundles/execute-script-stored-subject.js) on the plugin's own
@@ -9,9 +9,9 @@
 //    unknown layout; SERVICE: 800x600, 1200x1200 with a red subject frame, locked Image
 //    layer, grouped hidden headline), three photos, Capsule boxes, an adjustment for all
 //    layouts (Q5) and one for a single layout (A6); product geometry measured; requests
-//    assembled exactly as Check Placement with Adobe Workflow does
+//    assembled exactly as Check Placement with Creative Workflow does
 // 2. Node: plans → placement_plans.json (as recordResult stores them after a live run)
-// 3. InDesign: Generate with Placement calculation Local and with Adobe Workflow plans
+// 3. InDesign: Generate with Placement calculation Local and with Creative Workflow plans
 //    (Auto Placement and Custom Subject Frames); then once more after an adjustment made
 //    AFTER the plans were computed → that photo is placed locally
 // Compared: every placed graphic (±0.05 pt), Review warnings, Image Extension results.
@@ -153,7 +153,7 @@ try {
     out.layoutEdit = zoneLayout ? zoneLayout.layoutKey : null;
     if (zoneLayout) capsule.saveEdit(store, ROWS[1].imagePath, { boundingBox: { x: 0.2, y: 0.3, width: 0.35, height: 0.4 }, focalPoint: { x: 0.4, y: 0.5 } }, zoneLayout.layoutKey, "2026-11-18T10:00:00Z");
     await capsule.saveCapsuleStore(store);
-    // requests exactly as Check Placement with Adobe Workflow assembles them
+    // requests exactly as Check Placement with Creative Workflow assembles them
     const info = await wp.photoInfo(ROWS.map((r) => r.imagePath), (p) => capsule.photoFingerprint(p));
     const inputs = (p) => wp.capsuleInputs(store.items[capsule.storeKey(p)]);
     out.runs = {};
@@ -204,7 +204,7 @@ for (const [mode, runs] of Object.entries(R1.runs)) {
     fs.writeFileSync(ROOT + "/out-wf-edited-auto/capsule_subjects.json", J(c));
 }
 
-// ---------- 3. InDesign: Generate, Local vs Adobe Workflow plans ----------
+// ---------- 3. InDesign: Generate, Local vs Creative Workflow plans ----------
 fs.writeFileSync(ROOT + "/run2.idjs", `${HEAD}
 const TPLS = ${J(TEMPLATES.map((T) => ROOT + "/tpl/" + T.file))};
 const ROWS = ${J(ROWS)};
@@ -247,7 +247,7 @@ try {
 }
 `);
 const R2 = runInDesign(ROOT + "/run2.idjs", ROOT + "/result2.json", 1800);
-ok(!R2.error && R2.steps.length === RUNS.length, "Generate ran 5 times (Local / Adobe Workflow plans × Auto / Custom Subject Frames, + adjusted after the plans)" + (R2.error ? " — " + R2.error : ""));
+ok(!R2.error && R2.steps.length === RUNS.length, "Generate ran 5 times (Local / Creative Workflow plans × Auto / Custom Subject Frames, + adjusted after the plans)" + (R2.error ? " — " + R2.error : ""));
 if (R2.error) process.exit(1);
 
 const near = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) <= 0.05);
@@ -266,12 +266,12 @@ for (const mode of ["auto", "frames"]) {
         });
     }
     applied = W.workflowPlacement ? W.workflowPlacement.appliedPages : 0;
-    const appliedLines = W.log.filter((l) => /Adobe Workflow plan applied/.test(l)).length;
+    const appliedLines = W.log.filter((l) => /Creative Workflow plan applied/.test(l)).length;
     const fillLines = W.log.filter((l) => /Fill layout — InDesign Content-Aware Fit/.test(l)).length;
     const notUsed = W.log.filter((l) => /plan not used/.test(l));
     ok(L.generated.length === 6 && W.generated.length === 6 && !L.failed.length && !W.failed.length, `${mode}: 6 product INDDs each way, none failed`);
     ok(W.workflowPlacement && W.workflowPlacement.active && applied > 0 && applied === appliedLines && applied + W.workflowPlacement.localPages === pages && fillLines === W.workflowPlacement.localPages && notUsed.length === 0,
-        `${mode}: Adobe Workflow plans applied on ${applied}/${pages} pages; the other ${pages - applied} are Fill layouts (Content-Aware Fit, local by design); no plan rejected` + (notUsed.length ? " — " + notUsed.slice(0, 3).join(" | ") : ""));
+        `${mode}: Creative Workflow plans applied on ${applied}/${pages} pages; the other ${pages - applied} are Fill layouts (Content-Aware Fit, local by design); no plan rejected` + (notUsed.length ? " — " + notUsed.slice(0, 3).join(" | ") : ""));
     ok(same === pages && pages > 0, `${mode}: every placed graphic + placement label identical to Local placement (${same}/${pages}, ±0.05 pt)` + (bad.length ? "\n   " + bad.join("\n   ") : ""));
     const warn = (G) => J(G.generated.map((p) => [p.name, p.warnings.slice().sort()]));
     ok(warn(L) === warn(W), `${mode}: Review warnings identical`);
@@ -281,7 +281,7 @@ for (const mode of ["auto", "frames"]) {
 {
     const E = R2.gen["wf-edited-auto"];
     const a3 = E.log.filter((l) => /^A3,/.test(l) && /plan not used — your Capsule adjustments changed/.test(l));
-    const othersApplied = E.log.filter((l) => !/^A3,/.test(l) && /Adobe Workflow plan applied/.test(l)).length;
+    const othersApplied = E.log.filter((l) => !/^A3,/.test(l) && /Creative Workflow plan applied/.test(l)).length;
     const a3Applied = E.log.filter((l) => /^A3,/.test(l) && /plan applied/.test(l)).length;
     ok(a3.length === 2 && a3Applied === 0 && othersApplied > 0,
         `adjustment made after the plans: A3 placed locally in both Template Sets (\"your Capsule adjustments changed\"), the other photos still use their plans (${othersApplied} pages)`);

@@ -1,4 +1,4 @@
-// Local END-TO-END check of Adobe Workflow placement in SHADOW mode — real code on
+// Local END-TO-END check of Creative Workflow placement in SHADOW mode — real code on
 // both sides, only Adobe's servers simulated:
 //   plugin workflowplacement.js (requests from REAL measured InDesign geometry,
 //   tools/test-output/product-geometry/result.json — run product-geometry.js first)

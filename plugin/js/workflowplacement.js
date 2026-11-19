@@ -241,8 +241,8 @@ const sameJson = (a, b) => lg().canonical(a === undefined ? null : a) === lg().c
 function verifyForApply(item, ctx) {
     const no = (code, reason) => ({ ok: false, code, reason });
     const c = ctx || {};
-    if (!item) return no("no-plan", "no Adobe Workflow plan for this photo and Template Set yet (Check Placement with Adobe Workflow)");
-    if (!item.plan || !item.request) return no("no-plan", item.lastError ? "the Adobe Workflow run failed: " + item.lastError : "no Adobe Workflow plan stored");
+    if (!item) return no("no-plan", "no Creative Workflow plan for this photo and Template Set yet (Check Placement with Creative Workflow)");
+    if (!item.plan || !item.request) return no("no-plan", item.lastError ? "the Creative Workflow run failed: " + item.lastError : "no Creative Workflow plan stored");
     const plan = item.plan, request = item.request;
     if (plan.subjectInput !== "request" || !request.subject) {
         return no("workflow-detection", "the plan was computed from the workflow's own subject detection, not your stored Capsule box");
@@ -392,18 +392,18 @@ async function runPlacement(runs, deps) {
         try {
             started = await deps.post("capsule-place", { runs: job.map((r) => ({ storagePath: upload.get(keyOf(r.imagePath)).storagePath, request: r.request })) });
         } catch (e) {
-            for (const r of job) fail(r, "Adobe Workflow placement could not be started: " + String((e && e.message) || e));
+            for (const r of job) fail(r, "Creative Workflow placement could not be started: " + String((e && e.message) || e));
             continue;
         }
         const t0 = now();
         let errors = 0, st = null;
         for (;;) {
             try { st = await deps.post("capsule-place-status", { jobId: started.jobId }); errors = 0; } catch (e) {
-                if (++errors >= o.maxStatusErrors) { st = { error: "Adobe Workflow status unavailable: " + String((e && e.message) || e) }; break; }
+                if (++errors >= o.maxStatusErrors) { st = { error: "Creative Workflow status unavailable: " + String((e && e.message) || e) }; break; }
             }
             if (st && st.state === "done") break;
             progress({ phase: "place", done: doneRuns, total: ready.length, progress: st && st.progress, status: st && st.status });
-            if (now() - t0 > o.timeoutMs) { st = { error: "Adobe Workflow took too long — try again later" }; break; }
+            if (now() - t0 > o.timeoutMs) { st = { error: "Creative Workflow took too long — try again later" }; break; }
             await wait(o.pollIntervalMs);
         }
         if (!st || st.error || st.state !== "done") { for (const r of job) fail(r, (st && st.error) || "no result", started.batchId); continue; }

@@ -101,20 +101,25 @@ A `⚠` next to a page explains what's missing, e.g. a layer or frame. Fix it in
 
 ### Step 3: Subject Placement
 
-**Subject detection** — where the plugin learns where the car is in each photo:
+**Subject Detection** card. This is where the plugin learns where the car is in each photo.
+- The badge next to the step title shows **Creative Workflow** in green when the team backend is connected (`backend.config.json`). Otherwise it reads "not connected".
+- Click **Detect with Creative Workflow**. The published Creative Workflow detects the subject in the photos you already selected. There's no second upload, and the uploaded copies are deleted afterwards.
+- The pill on the card shows the status: **Not detected**, **2/3 detected** (amber), **3/3 detected** (green), or **N photos changed** (amber: re-detect them). The line below gives details, such as adjusted photos or Missing Detection Data.
+- Check or adjust a box and focal point with **⋯ → Edit Subject Placement…**, for all layouts or for one layout.
+- A product without data is reported as **Missing Detection Data** before generating. You can detect it, or continue with the default placement; the product is then marked ⚠ Review. See [Capsule Subject Placement](CAPSULE_SUBJECT_PLACEMENT.md).
 
-- **Adobe Workflow / Capsule JSON**: click **Detect with Adobe Workflow** in step 3. The published Adobe Workflow detects the subject in the photos you already selected, through the team backend: no second upload and no copying. Each photo gets ✓ or ✗; paste or import the JSON for any that fail. Fallback: run **Detect Focal Point** in Adobe Capsule for each original photo. Click **Copy** on the workflow's Preview node, then **Paste Capsule JSON** in step 3: the JSON appears in the box under the button. Choose the photo it belongs to and click **Import for This Photo**. Or download the JSON files, name them like the photos (`car_01.jpg` → `car_01.json`) and click **Import JSON Files…**. Per product, use **⋯ → Paste Capsule JSON (Step 3)** or **⋯ → Import Capsule JSON File…**. Check or adjust the box and focal point with **⋯ → Edit Subject Placement…**. A product without a JSON is reported as **Missing Detection Data** before generating; you can import it or continue with the default placement (the product is then marked ⚠ Review). See [Capsule Subject Placement](CAPSULE_SUBJECT_PLACEMENT.md).
-
-Then pick one of two placement options:
+**Placement Mode.** Pick one of two options:
 
 - **Auto Placement** — nothing to do. Each product is found in its photo and put in the middle of the empty part of the picture, never under the text. A small product is enlarged to 70–80% of the picture. If the text takes up so much room that this isn't possible next to it, the product overlaps the text area a little — check those pages and move the text or the photo by hand if needed.
 - **Custom Subject Frames** — click **Add Default Frames**. The template opens with a red frame on every page. Move or resize the red frames to where the product should go, click **Save Frame Changes**, then click **Generate**. While a change isn't saved yet, the panel shows a yellow reminder. The red frames never appear in the final images. **Reset Frames** brings the default frames back.
 
-**Placement calculation** (TEST / development only):
-- **Local (plugin)** is the default and works as described above.
-- **Adobe Workflow plans (verified)**: first run **⋯ → Check Placement with Adobe Workflow**. Generate then uses the stored workflow plans, but only on pages where the plan matches your Capsule boxes and adjustments, the photo and the layout exactly.
-  - Every other page is placed locally, as are all Fill layouts. The reason is in `generation_log.csv`.
-  - If you change a box or an adjustment, run Check Placement again to use the workflow plans for that photo.
+**Advanced Options** (click to expand; it opens by itself for ⋯ → Paste Capsule JSON):
+- **Capsule JSON:** instead of detecting, paste the JSON copied from the workflow (**Paste Capsule JSON**, choose the photo, **Import for This Photo**). Or import downloaded files named like the photos (`car_01.jpg` → `car_01.json`) with **Import JSON Files…**.
+- **Placement Calculation:**
+  - **Local (plugin)** is the default and works as described above.
+  - **Creative Workflow plans (verified):** first click **Check Placement with Creative Workflow…**. Generate then uses the stored workflow plans, but only on pages where a plan matches your Capsule boxes and adjustments, the photo and the layout exactly.
+    - Every other page is placed locally, as are all Fill layouts. The reason is in `generation_log.csv`.
+    - If you change a box or an adjustment, run Check Placement again to use the workflow plans for that photo.
 
 Want to change just one product? Open its INDD, scale or move the photo by hand, then click **Commit**.
 

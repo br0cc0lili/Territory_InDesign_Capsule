@@ -1,5 +1,5 @@
 // Offline regression test (Node, no InDesign). Run: node tools/tests/run.js
-// PHASE G — applying verified Adobe Workflow placement plans in Generate.
+// PHASE G — applying verified Creative Workflow placement plans in Generate.
 //  1. render.js applyWorkflowPlan on a simulated InDesign frame places the photo EXACTLY
 //     where the original local placement (placeProductImage → placement.js) places it,
 //     and returns the same placement contract (mode, allowExtension, policy, subject,

@@ -97,6 +97,12 @@ const el = {
     framesUnsaved: document.getElementById("frames-unsaved"),
     framesSummary: document.getElementById("frames-summary"),
     btnPlacementSource: document.getElementById("btn-placement-source"),
+    btnCheckPlacement: document.getElementById("btn-check-placement"),
+    spBadge: document.getElementById("sp-badge"),
+    detectStatus: document.getElementById("detect-status"),
+    advancedToggle: document.getElementById("advanced-toggle"),
+    advancedChevron: document.getElementById("advanced-chevron"),
+    advancedBody: document.getElementById("advanced-body"),
     placementSourceHint: document.getElementById("placement-source-hint"),
     capsuleActions: document.getElementById("capsule-actions"),
     btnCapsuleImport: document.getElementById("btn-capsule-import"),
@@ -150,6 +156,42 @@ function placementMode() {
 //                (placement_plans.json) where they verify against the Capsule data,
 //                the photo, the plugin's own calculation and the live page; every
 //                other page — and every Fill layout — is placed locally as before.
+// Step 3 → Advanced Options (Capsule JSON paste / import, placement calculation):
+// collapsed by default; opened by the user, or when a paste needs the box.
+let advancedOpen = false; // tracked here: UXP may report a class change late
+function setAdvanced(open) {
+    if (!el.advancedBody) return;
+    advancedOpen = !!open;
+    setClass(el.advancedBody, "hidden", !open);
+    if (el.advancedChevron) el.advancedChevron.textContent = open ? "▾" : "▸";
+}
+
+// Header badge: the Creative Workflow connection (backend.config.json).
+async function showWorkflowBadge() {
+    if (!el.spBadge) return;
+    const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
+    el.spBadge.textContent = sc.config ? "Creative Workflow" : "Creative Workflow · not connected";
+    setClass(el.spBadge, "pill-green", !!sc.config);
+    if (!sc.config) el.spBadge.setAttribute("title", sc.reason);
+}
+
+// Subject Detection status pill: "Not detected" / "2/3 detected" / "3/3 detected" (+ changed photos).
+//   st: capsuleStatuses() Map, or null (not matched yet; stored = photos with data)
+function showDetectStatus(st, stored) {
+    if (!el.detectStatus) return;
+    let text = "Not detected", cls = "";
+    if (st && st.size) {
+        let ok = 0, stale = 0;
+        for (const v of st.values()) { if (v === "auto" || v === "manual") ok++; if (v === "stale") stale++; }
+        if (stale) { text = `${stale} photo${stale === 1 ? "" : "s"} changed`; cls = "pill-amber"; }
+        else if (ok === st.size) { text = `${ok}/${st.size} detected`; cls = "pill-green"; }
+        else if (ok) { text = `${ok}/${st.size} detected`; cls = "pill-amber"; }
+    } else if (stored) text = `${stored} photo${stored === 1 ? "" : "s"} with data`;
+    el.detectStatus.textContent = text;
+    setClass(el.detectStatus, "pill-green", cls === "pill-green");
+    setClass(el.detectStatus, "pill-amber", cls === "pill-amber");
+}
+
 function placementSource() {
     return recall(STORE.placementSource) === "workflow" ? "workflow" : "local";
 }
@@ -157,9 +199,9 @@ function placementSource() {
 function showPlacementSource() {
     if (!el.btnPlacementSource) return;
     const wf = placementSource() === "workflow";
-    el.btnPlacementSource.textContent = wf ? "Adobe Workflow plans (verified)" : "Local (plugin)";
+    el.btnPlacementSource.textContent = wf ? "Creative Workflow plans (verified)" : "Local (plugin)";
     el.placementSourceHint.textContent = wf
-        ? "Generate uses the stored Adobe Workflow plans (⋯ → Check Placement with Adobe Workflow) only where they match your Capsule boxes and adjustments, the photo and the layout exactly. Other pages and Fill layouts are placed locally as before."
+        ? "Generate uses the stored Creative Workflow plans (⋯ → Check Placement with Creative Workflow) only where they match your Capsule boxes and adjustments, the photo and the layout exactly. Other pages and Fill layouts are placed locally as before."
         : "";
 }
 
@@ -295,6 +337,7 @@ function committedRows() {
 }
 
 function updateButtons() {
+    if (el.btnCheckPlacement) el.btnCheckPlacement.disabled = busy || !templatePaths.length;
     if (el.btnAddFrames) {
         const noFrames = busy || !templatePaths.length || placementMode() !== "frames";
         el.btnAddFrames.disabled = noFrames;
@@ -557,6 +600,13 @@ function showDialog(title, message, buttons, options) {
 
 // ---------- step 3: Subject Placement handlers ----------
 
+if (el.advancedToggle) {
+    setAdvanced(false);
+    el.advancedToggle.addEventListener("click", () => setAdvanced(!advancedOpen));
+}
+if (el.btnCheckPlacement) el.btnCheckPlacement.addEventListener("click", () => checkPlacementWithWorkflow(null, null));
+showWorkflowBadge();
+
 if (el.btnPlacementSource) {
     showPlacementSource();
     el.btnPlacementSource.addEventListener("click", () => {
@@ -700,6 +750,7 @@ async function refreshCapsuleSummary() {
     if (capsuleStore && capsuleStore.error) { el.capsuleSummary.textContent = "⚠ " + capsuleStore.error; return; }
     const stored = capsuleStore ? Object.keys(capsuleStore.items).length : 0;
     if (!hasMatchedRows()) {
+        showDetectStatus(null, stored);
         fillPastePhotos(null);
         el.capsuleSummary.textContent = `Capsule data for ${stored} photo${stored === 1 ? "" : "s"} in this output folder — Match (step 4) to see which products still need it.`;
         return;
@@ -713,6 +764,7 @@ async function refreshCapsuleSummary() {
     if (n.missing) parts.push(`⚠ ${n.missing} Missing Detection Data`);
     if (n.stale) parts.push(`⚠ ${n.stale} photo${n.stale === 1 ? "" : "s"} changed since import`);
     el.capsuleSummary.textContent = parts.join(" · ");
+    showDetectStatus(st, stored);
     fillPastePhotos(st);
 }
 
@@ -751,7 +803,7 @@ async function confirmCapsuleCoverage(rows) {
     if (stale.length) lines.push(`${stale.length} photo${stale.length === 1 ? "" : "s"} changed after the Capsule JSON was imported:\n${list(stale)}`);
     lines.push("\nYou can continue with the original plugin's default placement (no subject box). These products are marked Review — Missing Detection Data. The backend API is not used.");
     const answer = await showDialog("Missing Detection Data", lines.join("\n\n"), [
-        { label: "Detect with Adobe Workflow…", value: "workflow" },
+        { label: "Detect with Creative Workflow…", value: "workflow" },
         { label: "Import Capsule JSON Files…", value: "import" },
         { label: "Continue with Default Placement", value: "go", danger: true },
     ]);
@@ -887,7 +939,7 @@ async function detectWithWorkflow(rec) {
     const paths = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!paths || !paths.length) return;
     const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
-    if (!sc.config) { say("Adobe Workflow detection needs the team backend connection (plugin/backend.config.json): " + sc.reason + ". You can still paste or import Capsule JSON."); return; }
+    if (!sc.config) { say("Creative Workflow detection needs the team backend connection (plugin/backend.config.json): " + sc.reason + ". You can still paste or import Capsule JSON."); return; }
     await loadCapsule();
     if (capsuleStore && capsuleStore.error) { say("⚠ " + capsuleStore.error + " — nothing detected."); return; }
 
@@ -904,16 +956,16 @@ async function detectWithWorkflow(rec) {
     const withData = unique.filter((p) => ["auto", "manual"].includes(statusOf.get(p)));
     const n = (k, w) => `${k} photo${k === 1 ? "" : "s"}${w ? " " + w : ""}`;
     const lines = [
-        "The photos are sent to the team backend and the published Adobe Workflow (Detect Focal Point) runs once per photo. Detection uses Adobe credits; the uploaded copies are deleted afterwards.",
+        "The photos are sent to the team backend and the published Creative Workflow (Detect Focal Point) runs once per photo. Detection uses Adobe credits; the uploaded copies are deleted afterwards.",
         [pending.length ? n(pending.length, "without data or changed") : "", withData.length ? n(withData.length, "already with Capsule data") : ""].filter(Boolean).join(" · "),
     ];
     const buttons = [];
     if (pending.length) buttons.push({ label: `Detect ${n(pending.length)}`, value: "pending" });
     if (withData.length) buttons.push({ label: rec ? "Re-detect This Photo" : `Re-detect All ${n(unique.length)}`, value: "all", danger: !pending.length });
     // Shadow mode: the workflow's placement plans, checked against the plugin's own (nothing in InDesign changes)
-    if (placementMod && templatePaths.length) buttons.push({ label: "Check Placement (Shadow)…", value: "placement" });
+    if (placementMod && templatePaths.length) buttons.push({ label: "Check Placement…", value: "placement" });
     if (unique.length > workflowMod.WORKFLOW_DETECT.maxPhotos) { say(`At most ${workflowMod.WORKFLOW_DETECT.maxPhotos} photos per detection — detect per product (⋯) or in smaller sets.`); return; }
-    const scope = await showDialog("Detect with Adobe Workflow", lines.join("\n\n"), buttons);
+    const scope = await showDialog("Detect with Creative Workflow", lines.join("\n\n"), buttons);
     if (scope === "placement") { await checkPlacementWithWorkflow(rec, sc); return; }
     if (scope !== "pending" && scope !== "all") return;
     const targets = scope === "all" ? unique : pending;
@@ -933,17 +985,17 @@ async function detectWithWorkflow(rec) {
         const deps = Object.assign(workflowMod.createDeps(sc.config, fetch, require("uxp").storage), {
             fingerprint: (p) => capsuleMod.photoFingerprint(p),
             onProgress: (pr) => {
-                if (pr.phase === "upload") say(`Adobe Workflow: uploading photo ${Math.min(pr.done + 1, pr.total)} of ${pr.total}…`);
+                if (pr.phase === "upload") say(`Creative Workflow: uploading photo ${Math.min(pr.done + 1, pr.total)} of ${pr.total}…`);
                 else {
                     const g = pr.progress || {};
-                    say(`Adobe Workflow: detecting — ${(g.completed || 0) + (g.failed || 0)} of ${pr.total} done${pr.status ? " (" + pr.status + ")" : ""}…`);
+                    say(`Creative Workflow: detecting — ${(g.completed || 0) + (g.failed || 0)} of ${pr.total} done${pr.status ? " (" + pr.status + ")" : ""}…`);
                 }
             },
         });
         run = await workflowMod.detectPhotos(targets, deps);
     } catch (e) {
         setBusy(false);
-        say("Adobe Workflow detection failed: " + errorText(e));
+        say("Creative Workflow detection failed: " + errorText(e));
         return;
     }
     setBusy(false);
@@ -972,7 +1024,7 @@ async function detectWithWorkflow(rec) {
             return;
         }
     }
-    const head = `Adobe Workflow: ✓ ${done.length} detected` + (failed.length ? ` · ✗ ${failed.length} not detected` : "") +
+    const head = `Creative Workflow: ✓ ${done.length} detected` + (failed.length ? ` · ✗ ${failed.length} not detected` : "") +
         (done.length ? " — ⋯ → Edit Subject Placement to check, Generate (or ⋯ → Regenerate .indd) to apply." : "") +
         (failed.length ? " Paste or import Capsule JSON for the photos that failed." : "");
     say([head].concat(done.slice(0, 12), failed.slice(0, 12), notes.slice(0, 6)).join("\n"));
@@ -994,7 +1046,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     if (!templatePaths.length) { say("Prepare the template in step 2 first — the placement needs its layouts."); return; }
     if (busy) return;
     if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
-    if (!sc.config) { say("Adobe Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
+    if (!sc.config) { say("Creative Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
     const photos = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!photos || !photos.length) return;
     const rows = manifestRows.filter((r) => r.status === "matched" && r.imagePath);
@@ -1002,7 +1054,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     setBusy(true);
     let runs, skipped, templates, planStore = null;
     try {
-        say("Adobe Workflow placement: measuring the layouts with each product's copy…");
+        say("Creative Workflow placement: measuring the layouts with each product's copy…");
         const cache = await loadProductGeometries();
         templates = await render.measureProductGeometry(rows, templatePaths, { cache, placementMode: placementMode() });
         for (const t of templates) cache[String(t.templatePath).toLowerCase()] = t.productGeometry;
@@ -1021,17 +1073,17 @@ async function checkPlacementWithWorkflow(rec, sc) {
         runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
     } catch (e) {
         setBusy(false);
-        say("Adobe Workflow placement: the geometry could not be measured — " + errorText(e));
+        say("Creative Workflow placement: the geometry could not be measured — " + errorText(e));
         return;
     }
     setBusy(false);
-    if (!runs.length) { say("Adobe Workflow placement: nothing to send" + (skipped.length ? " — " + skipped.map((s) => `${photoLabel(s.imagePath)}: ${s.reason}`).slice(0, 5).join("; ") : "")); return; }
+    if (!runs.length) { say("Creative Workflow placement: nothing to send" + (skipped.length ? " — " + skipped.map((s) => `${photoLabel(s.imagePath)}: ${s.reason}`).slice(0, 5).join("; ") : "")); return; }
     const nPhotos = new Set(runs.map((r) => String(r.imagePath).toLowerCase())).size;
-    const go = await showDialog("Check Placement with Adobe Workflow (Shadow)",
+    const go = await showDialog("Check Placement with Creative Workflow",
         `${nPhotos} photo${nPhotos === 1 ? "" : "s"} · ${runs.length} workflow run${runs.length === 1 ? "" : "s"} (photo × Template Set) · ` +
         `${runs.reduce((a, r) => a + r.request.products.reduce((b, p) => b + p.layouts.length, 0), 0)} product layouts\n\n` +
         "The published placement workflow computes the placement of every layout from your stored Capsule boxes and adjustments; the plugin compares each value with its own calculation and stores the plans. " +
-        "Nothing in InDesign changes now. With Placement calculation set to Adobe Workflow plans, Generate applies the verified plans. Uses Adobe credits; the uploaded copies are deleted afterwards.",
+        "Nothing in InDesign changes now. With Placement calculation set to Creative Workflow plans, Generate applies the verified plans. Uses Adobe credits; the uploaded copies are deleted afterwards.",
         [{ label: `Send ${runs.length} Run${runs.length === 1 ? "" : "s"}`, value: "go" }]);
     if (go !== "go") return;
     setBusy(true);
@@ -1039,13 +1091,13 @@ async function checkPlacementWithWorkflow(rec, sc) {
     try {
         const deps = Object.assign(workflowMod.createDeps(sc.config, fetch, require("uxp").storage), {
             fingerprint: (p) => capsuleMod.photoFingerprint(p),
-            onProgress: (pr) => say(pr.phase === "upload" ? `Adobe Workflow placement: uploading photo ${Math.min(pr.done + 1, pr.total)} of ${pr.total}…`
-                : `Adobe Workflow placement: ${pr.done} of ${pr.total} runs done${pr.status ? " (" + pr.status + ")" : ""}…`),
+            onProgress: (pr) => say(pr.phase === "upload" ? `Creative Workflow placement: uploading photo ${Math.min(pr.done + 1, pr.total)} of ${pr.total}…`
+                : `Creative Workflow placement: ${pr.done} of ${pr.total} runs done${pr.status ? " (" + pr.status + ")" : ""}…`),
         });
         results = await placementMod.runPlacement(runs, deps);
     } catch (e) {
         setBusy(false);
-        say("Adobe Workflow placement failed: " + errorText(e));
+        say("Creative Workflow placement failed: " + errorText(e));
         return;
     }
     setBusy(false);
@@ -1065,7 +1117,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
         else { n[sh.status === "failed" ? "failed" : "differs"]++; lines.push(`⚠ ${where}: ${sh.status === "failed" ? "plan not usable" : "differs from the plugin"} — ${sh.differences.slice(0, 3).join(", ")}`); }
     }
     try { await placementMod.saveStore(outputEntry.nativePath, store); } catch (e) { lines.push("Couldn't save placement_plans.json: " + errorText(e)); }
-    say([`Adobe Workflow placement (shadow): ✓ ${n.match} identical` + (n.differs ? ` · ⚠ ${n.differs} differ` : "") + (n.failed ? ` · ✗ ${n.failed} failed` : "") +
+    say([`Creative Workflow placement: ✓ ${n.match} identical` + (n.differs ? ` · ⚠ ${n.differs} differ` : "") + (n.failed ? ` · ✗ ${n.failed} failed` : "") +
         " — nothing placed yet" + (placementSource() === "workflow" ? "; Generate will apply the verified plans." : " (Placement calculation: Local).")].concat(lines.slice(0, 15), skipped.slice(0, 5).map((s) => `– ${photoLabel(s.imagePath)}: ${s.reason}`)).join("\n"));
 }
 
@@ -1131,6 +1183,7 @@ function updatePasteState(noMatch) {
 // Paste Capsule JSON: the clipboard into the box (⌘V in the box works too).
 async function pasteFromClipboard() {
     if (!capsulePaste || !el.capsulePasteText) return;
+    setAdvanced(true);
     let text = "";
     try { text = await capsulePaste.readClipboardText(); } catch (e) {
         setCapsuleMessage("Couldn't read the clipboard — click in the box below and press ⌘V.");
@@ -1180,6 +1233,7 @@ async function importPasted() {
 
 // ⋯ → Paste Capsule JSON: selects this product's photo in the step 3 box.
 async function pasteForRow(rec) {
+    setAdvanced(true);
     await refreshCapsuleSummary();
     try { el.capsulePastePhoto.value = rec.imagePath; } catch (e) {}
     updatePasteState(true);
@@ -1442,6 +1496,7 @@ function resetPanel() {
     showPlacementMode();
     capsuleStore = null;
     if (el.capsuleSummary) el.capsuleSummary.textContent = "";
+    showDetectStatus(null, 0);
     setCapsuleMessage("");
     updateButtons();
 }
@@ -2259,11 +2314,11 @@ el.btnGenerate.addEventListener("click", async () => {
     }
 });
 
-// " · Adobe Workflow plans: N page(s), M local" for the Generate summary ("" = Local).
+// " · Creative Workflow plans: N page(s), M local" for the Generate summary ("" = Local).
 function workflowPlacementText(wp) {
     if (!wp) return "";
-    if (!wp.active) return " · Adobe Workflow plans unavailable — local placement";
-    return ` · Adobe Workflow plans applied on ${wp.appliedPages} page(s), ${wp.localPages} placed locally (reasons in generation_log.csv)`;
+    if (!wp.active) return " · Creative Workflow plans unavailable — local placement";
+    return ` · Creative Workflow plans applied on ${wp.appliedPages} page(s), ${wp.localPages} placed locally (reasons in generation_log.csv)`;
 }
 
 // ---------- per-product actions ----------
@@ -2570,9 +2625,9 @@ async function productActions(rec) {
             manual: ["detail-muted", `Capsule ✓ ${entry && entry.auto.sourceFile ? entry.auto.sourceFile : "imported"} · adjusted`],
         }[cst];
         subjectGroup.push({ header: "Subject (Capsule)" }, { status: [text] },
-            { label: cst === "missing" || cst === "stale" ? "Detect with Adobe Workflow…" : "Re-detect with Adobe Workflow…", value: "capsule_workflow" },
+            { label: cst === "missing" || cst === "stale" ? "Detect with Creative Workflow…" : "Re-detect with Creative Workflow…", value: "capsule_workflow" },
             { label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" },
-            ...(placementMod && templatePaths.length ? [{ label: "Check Placement with Adobe Workflow (Shadow)…", value: "capsule_place" }] : []),
+            ...(placementMod && templatePaths.length ? [{ label: "Check Placement with Creative Workflow…", value: "capsule_place" }] : []),
             { label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" });
         if (cst === "auto" || cst === "manual") subjectGroup.push({ label: "Edit Subject Placement…", value: "capsule_edit" });
         if (cst === "stale") subjectGroup.push({ label: "Keep Capsule Data for Changed Photo…", value: "capsule_keep" });

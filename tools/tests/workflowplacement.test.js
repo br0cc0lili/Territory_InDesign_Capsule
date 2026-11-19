@@ -1,5 +1,5 @@
 // Offline regression test (Node, no network). Run: node tools/tests/run.js
-// plugin/js/workflowplacement.js — Adobe Workflow placement in SHADOW mode:
+// plugin/js/workflowplacement.js — Creative Workflow placement in SHADOW mode:
 // request assembly from template + product geometry, fingerprints / stale
 // detection, jobs, the client flow against a fake backend whose "cloud" runs the
 // REAL optimised Execute Script bundle, and the value-by-value shadow comparison.

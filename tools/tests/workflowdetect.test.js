@@ -1,5 +1,5 @@
 // Offline regression test (Node, no network). Run: node tools/tests/run.js
-// plugin/js/workflowdetect.js — "Detect with Adobe Workflow": upload, one
+// plugin/js/workflowdetect.js — "Detect with Creative Workflow": upload, one
 // batch, polling, results by position, failures. Fake backend, synthetic data.
 const path = require("path");
 const REPO = path.resolve(__dirname, "../..");
@@ -72,13 +72,13 @@ function fakeBackend(opts) {
     // start failure, transient status errors, persistent status errors, timeout
     fb = fakeBackend({ startError: "upload already used by another detection" });
     r = await wd.detectPhotos(["/p/a.jpg", "/p/b.png"], fb.deps);
-    ok(r.results.every((x) => /Adobe Workflow could not be started: upload already used/.test(x.error)) && fb.calls.status === 0, "capsule-detect refused → every photo failed with the reason, no polling");
+    ok(r.results.every((x) => /Creative Workflow could not be started: upload already used/.test(x.error)) && fb.calls.status === 0, "capsule-detect refused → every photo failed with the reason, no polling");
     fb = fakeBackend({ statusErrors: 2 });
     r = await wd.detectPhotos(["/p/a.jpg"], fb.deps);
     ok(r.results[0].ok && fb.calls.status === 4, "two failed status calls → polled again, then done");
     fb = fakeBackend({ statusErrors: 99 });
     r = await wd.detectPhotos(["/p/a.jpg"], fb.deps);
-    ok(/Adobe Workflow status unavailable/.test(r.results[0].error) && fb.calls.status === 5, "5 failed status calls in a row → stopped with an error");
+    ok(/Creative Workflow status unavailable/.test(r.results[0].error) && fb.calls.status === 5, "5 failed status calls in a row → stopped with an error");
     fb = fakeBackend({ runningPolls: 1e9 });
     let t = 0;
     fb.deps.now = () => (t += 60000);
@@ -101,7 +101,7 @@ function fakeBackend(opts) {
     try { await deps.post("capsule-detect", { storagePaths: ["a"] }); } catch (e) { err = e; }
     ok(err && err.status === 409 && err.message === "upload already used by another detection: SUB_x.png" && fetchCalls[0].init.headers["x-plugin-key"] === "KEY" && fetchCalls[0].url.endsWith("/capsule-detect"), "createDeps: POST with x-plugin-key; backend error message + status");
 
-    ok(/^Adobe Workflow · \d{4}-\d\d-\d\d \d\d:\d\d$/.test(wd.workflowLabel()), "source label 'Adobe Workflow · <date time>'");
+    ok(/^Creative Workflow · \d{4}-\d\d-\d\d \d\d:\d\d$/.test(wd.workflowLabel()), "source label 'Creative Workflow · <date time>'");
     ok(wd.sameFingerprint({ size: 5, modified: 10 }, { size: 5, modified: "10" }) && !wd.sameFingerprint({ size: 5, modified: 10 }, { size: 6, modified: 10 }) && !wd.sameFingerprint(null, { size: 1 }), "photo change check (size + modified)");
 
     console.log(f ? `${f} FAILED` : "all passed");

@@ -41,41 +41,34 @@
         <div id="dm-summary" class="summary"></div>
     </section>
     <section class="step">
-        <h2>3. Subject Placement</h2>
-        <!-- Subject detection: Adobe Workflow (Detect Focal Point) → Capsule data (+ the designer's adjustments). -->
-        <div id="capsule-actions" class="capsule-actions">
-            <div class="hint">Subject detection by Adobe Capsule (Detect Focal Point). Detect runs the published Adobe Workflow on the photos already selected here — no second upload. Fallbacks: paste the JSON copied in the workflow, or import downloaded files named like the photos (car_01.jpg → car_01.json). Check or adjust the box with ⋯ → Edit Subject Placement.</div>
-            <div class="capsule-buttons">
-                <button id="btn-capsule-workflow" class="btn-small btn-primary" title="Run the published Adobe Workflow on the matched photos through the team backend and store the boxes">Detect with Adobe Workflow</button>
+        <div class="sp-head">
+            <h2>3. Subject Placement</h2>
+            <span id="sp-badge" class="pill pill-green" title="Subject detection and placement plans run in the published Creative Workflow through the team backend">Creative Workflow</span>
+        </div>
+        <!-- Subject detection: Creative Workflow (Detect Focal Point) → Capsule data (+ the designer's adjustments). -->
+        <div id="capsule-actions" class="sp-card">
+            <div class="sp-card-head">
+                <div class="sp-card-title">Subject Detection</div>
+                <span id="detect-status" class="pill">Not detected</span>
             </div>
-            <div class="capsule-buttons">
-                <button id="btn-capsule-paste" class="btn-small" title="Paste the JSON copied from the Capsule workflow into the box below">Paste Capsule JSON</button>
-                <button id="btn-capsule-import" class="btn-small" title="Import downloaded Capsule JSON files, paired with the photos by file name">Import JSON Files…</button>
-            </div>
-            <div class="capsule-paste">
-                <textarea id="capsule-paste-text" class="paste-text" rows="3" placeholder="Paste the Capsule JSON here (⌘V) — {&quot;focalPoint&quot;: …, &quot;boundingBox&quot;: …}"></textarea>
-                <div id="capsule-paste-status" class="paste-status"></div>
-                <div class="capsule-paste-row">
-                    <span class="path-caption">For photo:</span>
-                    <select id="capsule-paste-photo" class="paste-photo-select"></select>
-                </div>
-                <button id="btn-capsule-paste-import" class="btn-small" disabled>Import for This Photo</button>
-            </div>
-            <div id="capsule-summary" class="summary"></div>
+            <button id="btn-capsule-workflow" class="sp-wide" title="Run the published Creative Workflow on the matched photos through the team backend and store the subject boxes. Check or adjust a box with ⋯ → Edit Subject Placement.">Detect with Creative Workflow</button>
+            <div class="sp-sub">Automatically detect subjects in your images.</div>
+            <div id="capsule-summary" class="summary sp-summary"></div>
             <div id="capsule-message" class="run-message"></div>
         </div>
-        <div id="mode-auto" class="mode-option mode-selected" data-mode="auto">
+        <div class="sp-label">Placement Mode</div>
+        <div id="mode-auto" class="mode-option mode-selected" data-mode="auto" title="Finds the product in each photo, centres it in the free area of the layout, clear of the text, and enlarges a small product to 70–80% of the image. If the text leaves too little room, the product may overlap the text area.">
             <div class="mode-radio"></div>
             <div class="mode-text">
-                <div class="mode-title">Auto Placement</div>
-                <div class="hint">Finds the product in each photo, centres it in the free area of the layout, clear of the text, and enlarges a small product to 70–80% of the image. If the text leaves too little room, the product may overlap the text area.</div>
+                <div class="sp-mode-head"><div class="mode-title">Auto Placement</div><span class="pill pill-green">Recommended</span></div>
+                <div class="hint">Automatically position subjects around text.</div>
             </div>
         </div>
-        <div id="mode-frames" class="mode-option" data-mode="frames">
+        <div id="mode-frames" class="mode-option" data-mode="frames" title="Adds a red frame to each layout of the template. Move or resize it, click Save Frame Changes, then generate — the product is placed inside it. The frame never appears in the JPGs.">
             <div class="mode-radio"></div>
             <div class="mode-text">
-                <div class="mode-title">Custom Subject Frames</div>
-                <div class="hint">Adds a red frame to each layout of the template. Move or resize it, click Save Frame Changes, then generate — the product is placed inside it. The frame never appears in the JPGs.</div>
+                <div class="sp-mode-head"><div class="mode-title">Custom Subject Frames</div></div>
+                <div class="hint">Manually control placement areas.</div>
             </div>
         </div>
         <div id="frames-actions" class="frames-actions hidden">
@@ -89,11 +82,31 @@
             <div class="actions"><button id="btn-reset-frames" class="btn-small btn-quiet">Reset Frames</button></div>
         </div>
         <div id="frames-summary" class="summary"></div>
-        <div class="placement-source">
-            <span class="path-caption">Placement calculation:</span>
-            <button id="btn-placement-source" class="btn-small" title="Switch between the plugin's own placement and verified Adobe Workflow placement plans">Local (plugin)</button>
+        <div class="sp-divider"></div>
+        <div id="advanced-toggle" class="sp-advanced-toggle"><span id="advanced-chevron" class="sp-chevron">▸</span>Advanced Options</div>
+        <div id="advanced-body" class="sp-advanced hidden">
+            <div class="sp-group-title">Capsule JSON</div>
+            <div class="hint">Instead of detecting: paste the JSON copied from the workflow, or import downloaded files named like the photos (car_01.jpg → car_01.json).</div>
+            <div class="capsule-buttons">
+                <button id="btn-capsule-paste" class="btn-small" title="Paste the JSON copied from the Capsule workflow into the box below">Paste Capsule JSON</button>
+                <button id="btn-capsule-import" class="btn-small" title="Import downloaded Capsule JSON files, paired with the photos by file name">Import JSON Files…</button>
+            </div>
+            <div class="capsule-paste">
+                <textarea id="capsule-paste-text" class="paste-text" rows="3" placeholder="Paste the Capsule JSON here (⌘V) — {&quot;focalPoint&quot;: …, &quot;boundingBox&quot;: …}"></textarea>
+                <div id="capsule-paste-status" class="paste-status"></div>
+                <div class="capsule-paste-row">
+                    <span class="path-caption">For photo:</span>
+                    <select id="capsule-paste-photo" class="paste-photo-select"></select>
+                </div>
+                <button id="btn-capsule-paste-import" class="btn-small" disabled>Import for This Photo</button>
+            </div>
+            <div class="sp-group-title">Placement Calculation</div>
+            <div class="placement-source">
+                <button id="btn-placement-source" class="btn-small" title="Switch between the plugin's own placement and verified Creative Workflow placement plans">Local (plugin)</button>
+                <button id="btn-check-placement" class="btn-small" title="Let the Creative Workflow compute the placement plans of every layout from your stored subject boxes and adjustments (stored for Generate)">Check Placement with Creative Workflow…</button>
+            </div>
+            <div id="placement-source-hint" class="hint"></div>
         </div>
-        <div id="placement-source-hint" class="hint"></div>
     </section>
     <section class="step step-last">
         <h2>4. Match, Generate &amp; Review</h2>
