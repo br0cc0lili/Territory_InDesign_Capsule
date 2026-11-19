@@ -31,12 +31,12 @@
  */
 
 const DEFAULT_CANVAS = { width: 2048, height: 2048 };
-const MAX_CANVAS_SIDE = 4096;
+const MAX_CANVAS_SIDE = 3999; // Firefly Expand: "The maximum size for the output images is 3999px by 3999px"
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const isSide = (n) => Number.isInteger(n) && n >= 64 && n <= MAX_CANVAS_SIDE;
 
-/** { width, height } if c is a usable canvas size, else null. */
+/** { width, height } if c is a usable canvas size (integer sides 64–3999 px), else null. */
 function validCanvas(c) {
     if (!c || !isSide(c.width) || !isSide(c.height)) return null;
     return { width: c.width, height: c.height };

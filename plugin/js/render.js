@@ -343,7 +343,7 @@ async function loadExtensionCanvas() {
         const c = cfg && cfg.imageExtension && cfg.imageExtension.canvas;
         if (c) {
             const v = xc.validCanvas(c);
-            if (!v) throw new Error("workflow.config.json: imageExtension.canvas needs integer width / height (64–4096 px)");
+            if (!v) throw new Error("workflow.config.json: imageExtension.canvas needs integer width / height (64–3999 px)");
             return v;
         }
     } catch (e) {

@@ -41,7 +41,7 @@ for (let i = 0; i < 3000; i++) {
 }
 ok(bad === 0, `fitCanvas: ${n} random working requests on 3 canvases — source rect / target inside the canvas, canvasWorking adds up, source on its inset (±1 px), uniform scale (rounding ≤ ${worstK.toFixed(3)} px)`);
 ok((() => { try { xc.fitCanvas({ source: { width: 10, height: 10 }, size: { width: 10, height: 12 }, inset: { top: 0, right: 0, bottom: 1, left: 0 } }, C2048); return false; } catch (e) { return /doesn't match/.test(e.message); } })(), "fitCanvas refuses a working request whose source + inset ≠ size");
-ok(xc.validCanvas({ width: 2048, height: 2048 }) && !xc.validCanvas({ width: 5000, height: 2048 }) && !xc.validCanvas({ width: 2048.5, height: 2048 }) && !xc.validCanvas(null), "validCanvas: integer sides 64–4096 only");
+ok(xc.validCanvas({ width: 2048, height: 2048 }) && xc.validCanvas({ width: 3999, height: 3999 }) && !xc.validCanvas({ width: 4000, height: 3999 }) && !xc.validCanvas({ width: 5000, height: 2048 }) && !xc.validCanvas({ width: 2048.5, height: 2048 }) && !xc.validCanvas(null), "validCanvas: integer sides 64–3999 only (Firefly Expand maximum 3999 × 3999)");
 
 // workingToCanvas: the source rectangle maps exactly onto working.inset
 {
@@ -148,7 +148,24 @@ const deps = { createMasterExtensionPlan: ext.createMasterExtensionPlan, require
     ok(/mode === "use_existing" \? null : \(options && options\.canvas\) \|\| await loadExtensionCanvas\(\)/.test(src) && /splitGroupsForCanvas\(grouped, canvas/.test(src) && /if \(u\.blocked\) throw new Error\(u\.blocked\)/.test(src),
         "render.js extendOpenProduct: canvas gate for Extend / Re-extend (Use existing keeps the normal grouping); a refused unit is not generated, its reason is the page's error");
     const cfg = JSON.parse(fs.readFileSync(REPO + "/plugin/workflow.config.json", "utf8"));
-    ok(xc.validCanvas(cfg.imageExtension && cfg.imageExtension.canvas) && cfg.imageExtension.canvas.width === 2048, "workflow.config.json: imageExtension.canvas = 2048×2048 (no keys / tokens in the file)");
+    ok(xc.validCanvas(cfg.imageExtension && cfg.imageExtension.canvas) && cfg.imageExtension.canvas.width === 3999 && cfg.imageExtension.canvas.height === 3999, "workflow.config.json: imageExtension.canvas = 3999×3999 (no keys / tokens in the file)");
+    // on the configured 3999 canvas: one generation per shared master, no downscaling, no tiling
+    const C = cfg.imageExtension.canvas;
+    let multi = 0, minScale = Infinity, n = 0;
+    for (let W = 64; W <= ext.CONFIG.fireflyMaxSide; W += 47) for (let H = 64; H <= ext.CONFIG.fireflyMaxSide; H += 53) {
+        n++;
+        const w = { source: { width: W, height: H - Math.min(H - 1, 30) }, size: { width: W, height: H }, inset: { top: 0, right: 0, bottom: Math.min(H - 1, 30), left: 0 } };
+        const tl = xc.planTiles(w, C); if (tl.length !== 1) multi++;
+        minScale = Math.min(minScale, xc.fitRegion(tl[0].width, tl[0].height, C).scale);
+    }
+    ok(multi === 0 && minScale >= 1.48, `3999² canvas: all ${n} working sizes the planner can produce (≤ ${ext.CONFIG.fireflyMaxSide} px/side) = ONE run, fit scale ≥ ${minScale.toFixed(2)} (never downscaled)`);
+    const g3999 = xc.splitGroupsForCanvas(groups, C, Object.assign({}, deps, { tiling: true }));
+    const g3999NoTiling = xc.splitGroupsForCanvas(groups, C, deps);
+    ok(g3999.length === 1 && g3999[0].master === groups[0].master && g3999[0].quality.runs === 1 && g3999[0].quality.generatedScale === 1 && g3999NoTiling.length === 1 && !g3999NoTiling[0].blocked,
+        "3999²: the Aerowischer shared master stays ONE master with ONE run, with or without backend tiling (planner + grouping unchanged)");
+    const refused = { working: { source: { width: 2688, height: 1793 }, size: { width: 2688, height: 2001 }, inset: { top: 0, right: 0, bottom: 208, left: 0 }, pxPerPt: 1.14 } };
+    const q = xc.canvasQuality(refused, C, 1);
+    ok(q.ok && q.runs === 1 && q.effectivePxPerPt === 1.14, "3999²: Ski service_bottom 1200 (refused on 2048) → one run at full resolution (1.14 px/pt)");
 }
 
 // 6. Step 4 → Open Workflow ↗ (under Extend All Images in Creative Workflow): the Image Extension workflow

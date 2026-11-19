@@ -284,3 +284,24 @@ three actions). `territory-app` is unaffected either way.
 * **Write files:** removed and republished (16:27 UTC); verified, no configuration change needed.
 * **Canvas:** 2048 × 2048 for the initial test, as agreed.
 * **Legacy `subject-mask` / `subject-status`:** unchanged, as agreed.
+
+## 6 · Fixed 3999 × 3999 canvas (2026-11-19)
+
+* **What allows it:**
+  * The Expand Image node's parameter schema allows Width and Height up to **3999** each.
+  * The Firefly Expand spec says "The maximum size for the output images is 3999px by 3999px". It names no separate megapixel cap.
+  * Uploaded images may be at most 15 MB.
+* **Workflow:** republished 17:30 UTC with Expand image **3999 × 3999**. The workflow ID, node IDs and connections are unchanged.
+* **One generation per shared master:** the planner caps working targets at 2688 px per side. Every plan it can produce therefore fits the canvas in **one run**, at fit scale ≥ 1.49 (never downscaled).
+  * Examples: the Ski service_bottom 1200 page, refused on 2048, and the Aerowischer master, which needed 2 runs on 2048, now take 1 run each.
+  * Tiling stays in the code as a fallback, used only if a target ever exceeds the canvas.
+* **Unchanged:** the planner, shared-master grouping, the Image / extendImage layers, and the plugin ↔ backend contract.
+* **Backend** (`territory-app-extension` only):
+  * `EXTENSION_CANVAS_*` = 3999, memory **2048 MB**. Measured peak per action: 0.5–0.86 GB, against 0.39–0.49 GB at 2048.
+  * Time per action: 4.7–6.7 s to start, 2.5–3.9 s to finish, well inside the 120 s limit.
+  * The shared `canvas.js` now caps the side at 3999.
+  * **Upload-size guard:** the base JPEG goes 95 → 90 → 85 → 80 → 75 until it is ≤ 9.5 MB, or is refused and not sent. A typical photo base at 3999² is about 2.5–5 MB at quality 95.
+* **Plugin:** `workflow.config.json` `imageExtension.canvas` = 3999 × 3999. The preflight stops any Extend while plugin and backend disagree.
+* **Open until the first live run:**
+  * whether Firefly generates real detail at 3999 or upsamples internally;
+  * whether credits depend on output size.
