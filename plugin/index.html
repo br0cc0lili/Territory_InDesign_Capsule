@@ -51,13 +51,13 @@
                 <div class="sp-card-title">Subject Detection</div>
                 <span id="detect-status" class="pill">Not detected</span>
             </div>
-            <button id="btn-capsule-workflow" class="sp-wide" title="Run the published Creative Workflow on the matched photos through the team backend and store the subject boxes. Check or adjust a box with ⋯ → Edit Subject Placement.">Detect with Creative Workflow</button>
-            <div class="sp-row">
-                <div id="capsule-summary" class="sp-sub sp-status-text">Automatically detect subjects in your images.</div>
-                <button id="btn-open-workflow" class="btn-outline" disabled title="Opens the published Subject Detection workflow in Workflow Builder (your browser). Runs nothing.">Open Workflow ↗</button>
+            <div class="sp-detect-row">
+                <button id="btn-capsule-workflow" class="sp-wide" title="Run the published Creative Workflow on the matched photos through the team backend and store the subject boxes. Check or adjust a box with ⋯ → Edit Subject Placement.">Detect with Creative Workflow</button>
+                <button id="btn-open-workflow" class="sp-icon-btn" disabled title="Open Workflow ↗ — the published Subject Detection workflow in Workflow Builder (your browser). Runs nothing.">↗</button>
             </div>
+            <div id="capsule-summary" class="sp-sub sp-status-text">Automatically detect subjects in your images.</div>
             <div id="capsule-headline" class="sp-headline"></div>
-            <div id="detect-details-toggle" class="sp-details-toggle hidden"><span id="detect-details-chevron" class="sp-chevron">▸</span><span id="detect-details-label">View detection details (0)</span></div>
+            <div id="detect-details-toggle" class="sp-details-toggle hidden"><span id="detect-details-label">View detection details (0)</span> <span id="detect-details-chevron" class="sp-chevron">▸</span></div>
             <div id="detect-details" class="sp-details hidden">
                 <div id="detect-details-list" class="sp-details-list"></div>
                 <div id="capsule-message" class="run-message"></div>
@@ -75,20 +75,25 @@
             <div class="mode-radio"></div>
             <div class="mode-text">
                 <div class="sp-mode-head"><div class="mode-title">Custom Subject Frames</div></div>
-                <div class="hint">Manually control placement areas.</div>
+                <div class="hint">Manually control placement areas in the template.</div>
             </div>
         </div>
         <div id="frames-actions" class="frames-actions hidden">
             <div class="frames-steps">
                 <div class="frames-step"><span class="frames-num">1</span><button id="btn-add-frames" class="btn-small">Add Default Frames</button></div>
-                <div class="frames-step"><span class="frames-num">2</span><span class="frames-text">Move or resize the red frames in the template</span></div>
+                <div class="frames-step"><span class="frames-num">2</span><span class="frames-text">Move or resize the red frames in InDesign</span></div>
                 <div class="frames-step"><span class="frames-num">3</span><button id="btn-save-frames" class="btn-small">Save Frame Changes</button></div>
-                <div class="frames-step"><span class="frames-num">4</span><span class="frames-text">Generate (step 4)</span></div>
             </div>
             <div id="frames-unsaved" class="frames-unsaved hidden">⚠ The red frames have unsaved changes — click Save Frame Changes.</div>
             <div class="actions"><button id="btn-reset-frames" class="btn-small btn-quiet">Reset Frames</button></div>
         </div>
         <div id="frames-summary" class="summary"></div>
+        <!-- Placement status (only when relevant): ready / needs updating / updating / updated / Local fallback -->
+        <div id="placement-status" class="sp-status hidden">
+            <div class="sp-status-head"><span id="placement-status-icon" class="sp-status-icon">↻</span><span id="placement-status-title" class="sp-status-title"></span></div>
+            <div id="placement-status-text" class="sp-status-body"></div>
+            <button id="btn-update-plan" class="sp-wide sp-status-btn hidden" title="Recompute the placement plans in the Creative Workflow from your saved subjects and the current frames (asks first; uses Adobe credits)">Update Placement Plan</button>
+        </div>
         <div class="sp-divider"></div>
         <div id="advanced-toggle" class="sp-advanced-toggle"><span id="advanced-chevron" class="sp-chevron">▸</span>Advanced Options</div>
         <div id="advanced-body" class="sp-advanced hidden">

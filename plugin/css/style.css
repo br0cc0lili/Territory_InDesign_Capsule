@@ -1354,3 +1354,110 @@ button.btn-outline:disabled {
 .sp-details .run-message {
     margin-top: 6px;
 }
+
+/* Subject Detection row: main button + compact Open Workflow ↗ */
+.sp-detect-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.sp-detect-row button.sp-wide {
+    flex: 1;
+    width: auto;
+    margin: 0 6px 0 0;
+}
+
+button.sp-icon-btn {
+    flex-shrink: 0;
+    width: 34px;
+    margin: 0;
+    padding: 6px 0;
+    border: 1px solid #555;
+    border-radius: 14px;
+    font-size: 13px;
+    color: #ccc;
+    background: transparent;
+}
+
+button.sp-icon-btn:disabled {
+    color: #6a6a6a;
+    border-color: #474747;
+}
+
+/* placement status card */
+.sp-status {
+    margin: 8px 0 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #3a3a3a;
+}
+
+.sp-status.hidden {
+    display: none;
+}
+
+.sp-status-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 2px;
+}
+
+.sp-status-icon {
+    width: 16px;
+    font-size: 12px;
+}
+
+.sp-status-title {
+    font-size: 12px;
+    font-weight: bold;
+}
+
+.sp-status-body {
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-status-body:empty {
+    display: none;
+}
+
+button.sp-status-btn {
+    margin: 8px 0 0;
+}
+
+button.sp-status-btn.hidden {
+    display: none;
+}
+
+.sp-status.st-ready, .sp-status.st-updated {
+    background: #2f3a31;
+}
+
+.sp-status.st-ready .sp-status-title, .sp-status.st-updated .sp-status-title,
+.sp-status.st-ready .sp-status-icon, .sp-status.st-updated .sp-status-icon {
+    color: #6fd37a;
+}
+
+.sp-status.st-outdated {
+    background: #463f30;
+}
+
+.sp-status.st-outdated .sp-status-title, .sp-status.st-outdated .sp-status-icon {
+    color: #f0c25a;
+}
+
+.sp-status.st-outdated button.sp-status-btn {
+    background: #504735;
+    color: #e8dcc0;
+}
+
+.sp-status.st-updating .sp-status-title, .sp-status.st-updating .sp-status-icon {
+    color: #8ab8ff;
+}
+
+.sp-status.st-fallback .sp-status-title, .sp-status.st-fallback .sp-status-icon {
+    color: #ddd;
+}

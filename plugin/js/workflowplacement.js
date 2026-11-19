@@ -90,6 +90,24 @@ function disclosures(request, terms) {
     return out;
 }
 
+// ---------- per-layout template signatures (plan freshness) ----------
+// What a stored plan was computed with, per template layout, split by what each placement
+// mode depends on:
+//   geo   — page size, image frame, template text frames (every mode)
+//   frame — the red subject frame (Custom Subject Frames only; Auto Placement ignores it)
+// Moving a red frame therefore outdates only the plans of the layouts whose frame moved,
+// and only for Custom Subject Frames — the stored subject detection is never touched.
+function layoutSignatures(templateGeometry) {
+    const out = {};
+    for (const l of (templateGeometry && templateGeometry.layouts) || []) {
+        out[l.layoutId] = {
+            geo: lg().fnv1a(lg().canonical({ canvas: l.canvas, image: l.imageFrame ? l.imageFrame.rect : null, text: (l.textFrames || []).map((t) => [t.role, t.rect]) })),
+            frame: lg().fnv1a(lg().canonical(l.subjectFrame ? l.subjectFrame.rect : null)),
+        };
+    }
+    return out;
+}
+
 // ---------- requests ----------
 
 // templates: [{ templatePath, templateGeometry, productGeometry }] (measureProductGeometry results)
@@ -143,6 +161,7 @@ function assembleRuns(templates, photos, options) {
                 .concat([base, base.replace(/\.[^.]+$/, ""), baseName(t.templatePath).replace(/\.indd$/i, "")], o.sensitiveTerms ? o.sensitiveTerms(g.imagePath) || [] : []));
             if (leaks.length) { skipped.push({ imagePath: g.imagePath, reason: "the request would contain product or file names — not sent (" + leaks.slice(0, 3).join(", ") + ")" }); continue; }
             runs.push({ imagePath: g.imagePath, templatePath: t.templatePath, subType: request.subType, request, ids, fingerprints,
+                templateLayouts: layoutSignatures(t.templateGeometry),
                 requestHash: lg().fnv1a(lg().canonical({ request, ids, fingerprints })), productIds: g.products.map((p) => p.productId) });
         }
     }
@@ -282,6 +301,59 @@ function verifyForApply(item, ctx) {
     return { ok: true, batchId: item.batchId || null, receivedAt: item.receivedAt || null, byProduct };
 }
 
+// ---------- placement plan status (no API, no InDesign) ----------
+// For the panel: which stored plans of one Template Set are still usable, and why not.
+//   store: placement_plans.json; ctx: { templatePath, templateGeometry (current, read from the
+//   saved template), placementMode, photos: [{ imagePath, capsuleEntry, capsuleStatus, fingerprint }] }
+// → { state: "ready" | "outdated" | "missing", photos: [{ imagePath, state, reasons, changedLayouts }],
+//     counts: { ready, outdated, missing }, changedLayouts: [layoutId], framesChanged, affected: [imagePath] }
+// A photo is "outdated" when verifyForApply rejects its plan (Capsule data, photo, mode, values) or
+// a layout it uses changed since the plan was made: page / image frame / text frames (any mode), its
+// red frame (Custom Subject Frames only), a removed layout, or a layout added to the Template Set.
+function planStatus(store, ctx) {
+    const c = ctx || {};
+    const frames = c.placementMode === "frames";
+    const cur = layoutSignatures(c.templateGeometry);
+    const out = { photos: [], counts: { ready: 0, outdated: 0, missing: 0 }, changedLayouts: [], framesChanged: false, affected: [] };
+    const changedAll = new Set();
+    for (const ph of c.photos || []) {
+        const item = store && store.items ? store.items[storeKey(ph.imagePath, c.templatePath)] : null;
+        const r = { imagePath: ph.imagePath, state: "ready", reasons: [], changedLayouts: [] };
+        if (!item || !item.plan || !item.request) { r.state = "missing"; r.reasons.push(item && item.lastError ? "the last placement run failed" : "no placement plan yet"); }
+        else {
+            const v = verifyForApply(item, { capsuleEntry: ph.capsuleEntry, capsuleStatus: ph.capsuleStatus, placementMode: c.placementMode, fingerprint: ph.fingerprint });
+            if (!v.ok) { r.state = v.code === "no-plan" ? "missing" : "outdated"; r.reasons.push(v.reason); }
+            // layouts: stored signatures, or (plans stored before) the request's own layout geometry
+            const stored = item.templateLayouts || null;
+            const used = new Set();
+            for (const p of item.request.products || []) for (const l of p.layouts || []) used.add(l.layoutId);
+            for (const id of used) {
+                const now = cur[id];
+                let changed = !now, frameOnly = false;
+                if (now && stored && stored[id]) {
+                    if (stored[id].geo !== now.geo) changed = true;
+                    else if (frames && stored[id].frame !== now.frame) { changed = true; frameOnly = true; }
+                } else if (now) {
+                    const rl = (item.request.products || []).map((p) => (p.layouts || []).find((l) => l.layoutId === id)).find(Boolean) || {};
+                    const tl = (c.templateGeometry.layouts || []).find((l) => l.layoutId === id) || {};
+                    if (lg().canonical(rl.canvas) !== lg().canonical(tl.canvas) || lg().canonical(rl.imageFrame && rl.imageFrame.rect) !== lg().canonical(tl.imageFrame && tl.imageFrame.rect)) changed = true;
+                    else if (frames && lg().canonical((rl.subjectFrame && rl.subjectFrame.rect) || null) !== lg().canonical((tl.subjectFrame && tl.subjectFrame.rect) || null)) { changed = true; frameOnly = true; }
+                }
+                if (changed) { r.changedLayouts.push(id); changedAll.add(id); if (frameOnly) out.framesChanged = true; }
+            }
+            const added = Object.keys(cur).filter((id) => !used.has(id) && stored && !stored[id]);
+            if (added.length) { r.changedLayouts.push(...added); added.forEach((id) => changedAll.add(id)); }
+            if (r.changedLayouts.length) { if (r.state === "ready") r.state = "outdated"; r.reasons.push("layout changed: " + r.changedLayouts.join(", ")); }
+        }
+        out.counts[r.state]++;
+        if (r.state !== "ready") out.affected.push(ph.imagePath);
+        out.photos.push(r);
+    }
+    out.changedLayouts = [...changedAll];
+    out.state = out.counts.outdated ? "outdated" : out.counts.missing ? "missing" : "ready";
+    return out;
+}
+
 // ---------- store ----------
 
 const storeKey = (imagePath, templatePath) => keyOf(imagePath) + "|" + keyOf(templatePath);
@@ -307,6 +379,7 @@ function recordResult(store, run, result, meta) {
     store.items[k] = {
         imagePath: run.imagePath, templatePath: run.templatePath, subType: run.subType, productIds: run.productIds,
         requestHash: run.requestHash, request: run.request, ids: run.ids || null, fingerprints: run.fingerprints || null,
+        templateLayouts: run.templateLayouts || null,
         plan: result.plan, batchId: meta.batchId || null, receivedAt: meta.now,
         shadow: Object.assign({ comparedAt: meta.now }, shadowCompare(result.plan, run.request)),
     };
@@ -434,4 +507,4 @@ async function runPlacement(runs, deps) {
     return results;
 }
 
-module.exports = { WORKFLOW_PLACEMENT, OPAQUE, disclosures, assembleRuns, chunkRuns, shadowCompare, capsuleInputs, verifyForApply, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };
+module.exports = { WORKFLOW_PLACEMENT, OPAQUE, disclosures, layoutSignatures, planStatus, assembleRuns, chunkRuns, shadowCompare, capsuleInputs, verifyForApply, storeKey, emptyStore, runStatus, recordResult, loadStore, saveStore, photoInfo, runPlacement };

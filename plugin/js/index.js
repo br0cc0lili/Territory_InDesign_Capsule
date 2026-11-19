@@ -101,6 +101,11 @@ const el = {
     spBadge: document.getElementById("sp-badge"),
     detectStatus: document.getElementById("detect-status"),
     btnOpenWorkflow: document.getElementById("btn-open-workflow"),
+    placementStatus: document.getElementById("placement-status"),
+    placementStatusIcon: document.getElementById("placement-status-icon"),
+    placementStatusTitle: document.getElementById("placement-status-title"),
+    placementStatusText: document.getElementById("placement-status-text"),
+    btnUpdatePlan: document.getElementById("btn-update-plan"),
     capsuleHeadline: document.getElementById("capsule-headline"),
     detailsToggle: document.getElementById("detect-details-toggle"),
     detailsChevron: document.getElementById("detect-details-chevron"),
@@ -163,6 +168,127 @@ function placementMode() {
 //                (placement_plans.json) where they verify against the Capsule data,
 //                the photo, the plugin's own calculation and the live page; every
 //                other page — and every Fill layout — is placed locally as before.
+// ---------- step 3: placement status (Creative Workflow plans) ----------
+// After Save Frame Changes (and Match, a mode / calculation switch, a subject change,
+// Check / Update, Generate): are the stored Creative Workflow plans of the current
+// Template Set still usable? workflowplacement.js planStatus — per layout and mode, from
+// the saved template's geometry; no API call, the subject detection is never touched.
+// States: ready · outdated (incl. no plan yet) · updating · updated · fallback (Generate
+// placed pages with Local Placement). Local (plugin): only "Placement ready" after
+// Save Frame Changes — Generate always uses the latest frames.
+let placementState = { state: "hidden" };
+let framesJustSaved = false;
+
+// The saved template's layout geometry, re-read only when the file changed (fingerprint).
+async function currentTemplateGeometry() {
+    const p = templatePaths[0];
+    if (!p || !render || typeof render.readLayoutGeometry !== "function") return null;
+    let fp = null;
+    try { fp = capsuleMod ? await capsuleMod.photoFingerprint(p) : null; } catch (e) {}
+    const k = String(p).toLowerCase();
+    const cached = layoutGeometries.get(k);
+    const cfp = cached && cached.template && cached.template.fingerprint;
+    if (cached && !cached.error && fp && cfp && cfp.size === fp.size && String(cfp.modified) === String(fp.modified)) return cached;
+    const g = await render.readLayoutGeometry(p, { placementMode: placementMode() });
+    if (g && !g.error) { layoutGeometries.set(k, g); try { await saveLayoutGeometries(); } catch (e) {} }
+    return g;
+}
+
+let statusRun = 0;
+async function refreshPlacementStatus() {
+    const run = ++statusRun;
+    if (placementSource() !== "workflow") {
+        placementState = framesJustSaved && placementMode() === "frames" ? { state: "ready", local: true } : { state: "hidden" };
+        showPlacementStatus();
+        return placementState;
+    }
+    if (!placementMod || !capsuleMod || !outputEntry || !templatePaths.length || !hasMatchedRows()) { placementState = { state: "hidden" }; showPlacementStatus(); return placementState; }
+    if (busy) return placementState;
+    let status = null;
+    try {
+        const tg = await currentTemplateGeometry();
+        if (!tg || tg.error) throw new Error((tg && tg.error) || "template geometry unavailable");
+        const store = await placementMod.loadStore(outputEntry.nativePath);
+        if (!capsuleStore) await loadCapsule();
+        const seen = new Set(), photos = [];
+        for (const r of manifestRows) {
+            if (r.status !== "matched" || !r.imagePath) continue;
+            const key = capsuleMod.storeKey(r.imagePath);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const entry = capsuleStore && capsuleStore.items ? capsuleStore.items[key] || null : null;
+            let fp = null;
+            try { fp = await capsuleMod.photoFingerprint(r.imagePath); } catch (e) {}
+            photos.push({ imagePath: r.imagePath, capsuleEntry: entry, capsuleStatus: capsuleMod.entryStatus(entry, fp), fingerprint: fp });
+        }
+        status = placementMod.planStatus(store, { templatePath: templatePaths[0], templateGeometry: tg, placementMode: placementMode(), photos });
+    } catch (e) {
+        if (run !== statusRun) return placementState;
+        placementState = { state: "unknown", reason: errorText(e) };
+        showPlacementStatus();
+        return placementState;
+    }
+    if (run !== statusRun) return placementState;
+    const prev = placementState.state;
+    placementState = { state: status.state === "ready" ? (prev === "updated" || prev === "updating" ? "updated" : "ready") : "outdated", status };
+    showPlacementStatus();
+    return placementState;
+}
+
+function showPlacementStatus() {
+    if (!el.placementStatus) return;
+    const st = placementState;
+    const set = (cls, icon, title, text, button) => {
+        for (const c of ["st-ready", "st-outdated", "st-updating", "st-updated", "st-fallback"]) setClass(el.placementStatus, c, c === cls);
+        setClass(el.placementStatus, "hidden", false);
+        el.placementStatusIcon.textContent = icon;
+        el.placementStatusTitle.textContent = title;
+        el.placementStatusText.textContent = text || "";
+        setClass(el.btnUpdatePlan, "hidden", !button);
+        el.btnUpdatePlan.disabled = busy;
+    };
+    if (st.state === "hidden" || st.state === "unknown") { setClass(el.placementStatus, "hidden", true); return; }
+    if (st.state === "updating") return set("st-updating", "↻", "Updating placement plan…", st.text || "", false);
+    if (st.state === "updated") return set("st-updated", "✓", "Placement plan updated", "", false);
+    if (st.state === "ready") return set("st-ready", "✓", "Placement ready", st.local ? "Generate uses your latest frames." : "", false);
+    if (st.state === "fallback") return set("st-fallback", "ⓘ", "Using Local Placement", st.text || "", true);
+    // outdated (or no plan yet)
+    const s = st.status || { counts: {}, photos: [] };
+    const n = (s.counts.outdated || 0) + (s.counts.missing || 0), total = s.photos.length;
+    const why = s.framesChanged ? "Your custom frames have changed. Subject detection is still valid."
+        : (s.counts.missing === n ? "No Creative Workflow plan yet." : "The layout or subject data changed. Subject detection is still valid.");
+    set("st-outdated", "↻", "Placement plan needs updating", `${why}${total > 1 ? ` (${n} of ${total} photos)` : ""}`, true);
+}
+
+// Update Placement Plan: only the photos whose plans are outdated or missing — from the saved
+// subjects and the current frames (asks first; uses Adobe credits).
+async function updatePlacementPlan() {
+    const st = await refreshPlacementStatus();
+    const affected = st.status ? st.status.affected : [];
+    if (!affected.length) return;
+    await checkPlacementWithWorkflow(null, null, { onlyPaths: affected, update: true });
+    await refreshPlacementStatus();
+}
+
+// Before Generate with Creative Workflow plans: outdated / missing plans are never applied —
+// the designer chooses: update them first, or generate with Local Placement for those photos.
+// Returns true to generate.
+async function confirmWorkflowPlans(rows) {
+    if (placementSource() !== "workflow") return true;
+    const st = await refreshPlacementStatus();
+    if (!st.status) return true; // status unknown: Generate still checks every page and falls back locally (logged)
+    const want = new Set((rows || []).filter((r) => r.imagePath).map((r) => String(r.imagePath).toLowerCase()));
+    const bad = st.status.photos.filter((p) => p.state !== "ready" && want.has(String(p.imagePath).toLowerCase()));
+    if (!bad.length) return true;
+    const answer = await showDialog("Placement plan needs updating",
+        `${bad.length} photo${bad.length === 1 ? " has" : "s have"} an outdated or missing Creative Workflow plan` +
+        (st.status.framesChanged ? " (your custom frames changed)" : "") + ". Outdated plans are never applied.\n\n" +
+        "Update the placement plan first (asks before sending), or generate now — those photos are placed with Local Placement, and the log and summary say so.",
+        [{ label: "Update Placement Plan…", value: "update" }, { label: "Generate with Local Placement", value: "local" }]);
+    if (answer === "update") { await updatePlacementPlan(); return false; }
+    return answer === "local";
+}
+
 // Step 3 → Advanced Options (Capsule JSON paste / import, placement calculation):
 // collapsed by default; opened by the user, or when a paste needs the box.
 let advancedOpen = false; // tracked here: UXP may report a class change late
@@ -233,8 +359,10 @@ function setPlacementMode(mode) {
     if (busy) return;
     remember(STORE.placementMode, mode === "frames" ? "frames" : "auto");
     el.framesSummary.textContent = "";
+    framesJustSaved = false;
     showPlacementMode();
     updateButtons();
+    refreshPlacementStatus();
 }
 
 // UXP Entry for a remembered path, or null if it's gone.
@@ -611,7 +739,8 @@ if (el.advancedToggle) {
     setAdvanced(false);
     el.advancedToggle.addEventListener("click", () => setAdvanced(!advancedOpen));
 }
-if (el.btnCheckPlacement) el.btnCheckPlacement.addEventListener("click", () => checkPlacementWithWorkflow(null, null));
+if (el.btnCheckPlacement) el.btnCheckPlacement.addEventListener("click", async () => { await checkPlacementWithWorkflow(null, null); refreshPlacementStatus(); });
+if (el.btnUpdatePlan) el.btnUpdatePlan.addEventListener("click", () => updatePlacementPlan());
 showWorkflowBadge();
 
 if (el.btnPlacementSource) {
@@ -620,6 +749,7 @@ if (el.btnPlacementSource) {
         if (busy) return;
         remember(STORE.placementSource, placementSource() === "workflow" ? "local" : "workflow");
         showPlacementSource();
+        refreshPlacementStatus();
     });
 }
 
@@ -653,7 +783,7 @@ async function addFrames(reset) {
         if (kept && added) lines.push(`${kept} layout${kept === 1 ? "" : "s"} kept ${kept === 1 ? "its" : "their"} frame`);
         const onParent = r.pages.filter((p) => p.onParent).length;
         if (onParent) lines.push(`⚠ ${onParent} frame${onParent === 1 ? " is" : "s are"} on a parent (master) page — change ${onParent === 1 ? "it" : "them"} there`);
-        lines.push("Now move or resize the red frames in the template (it's open in InDesign), then click Save Frame Changes.");
+        lines.push("Move or resize them in InDesign, then Save Frame Changes.");
         if (r.hadEdits) lines.push("The template had other unsaved changes, so it wasn't saved — check it, then click Save Frame Changes.");
         else if (!r.saved) lines.push("⚠ The template couldn't be saved — press Cmd+S in InDesign.");
         el.framesSummary.textContent = lines.join("\n");
@@ -675,15 +805,15 @@ async function saveFrames() {
         const name = templatePaths[0].split("/").pop();
         el.framesSummary.textContent = !r.open
             ? `${name} isn't open in InDesign — nothing to save. Click Add Default Frames to open it with its red frames.`
-            : r.saved
-                ? `✓ Frame changes saved in ${name}. Click Generate All (or ⋯ → Regenerate .indd) to apply them.`
-                : `✓ No unsaved changes in ${name} — the red frames are up to date. Click Generate All to apply them.`;
+            : r.saved ? "✓ Frame changes saved." : "✓ The red frames are up to date.";
+        if (r.open) framesJustSaved = true;
     } catch (e) {
         el.framesSummary.textContent = "Couldn't save the template: " + errorText(e) + " — press Cmd+S in InDesign.";
     } finally {
         setBusy(false);
         pollTemplateFrames();
     }
+    await refreshPlacementStatus(); // subject detection untouched; only plans of changed layouts become outdated
 }
 
 // Every second (Custom Subject Frames only): warn while the template has
@@ -799,11 +929,10 @@ async function refreshCapsuleSummary() {
     for (const v of st.values()) n[v]++;
     const ok = n.auto + n.manual;
     const attention = n.missing + n.stale;
-    const parts = [attention ? `${ok} of ${st.size} detected` : `${ok} subject${ok === 1 ? "" : "s"} detected successfully`];
-    if (n.manual) parts.push(`${n.manual} adjusted`);
-    if (n.missing) parts.push(`⚠ ${n.missing} Missing Detection Data`);
-    if (n.stale) parts.push(`⚠ ${n.stale} photo${n.stale === 1 ? "" : "s"} changed since detection`);
-    summary(parts.join(" · "), attention > 0);
+    // compact: details (which photo, why) are in "View detection details"
+    if (!ok && !n.stale) summary("No subjects detected yet.");
+    else if (attention) summary(`${attention} image${attention === 1 ? "" : "s"} may need review`, true);
+    else summary("Subjects are saved. No need to detect again.");
     detectLabel(st.size > 0 && ok === st.size);
     // details: one line per photo (warnings first), with the products using it
     const byKey = new Map();
@@ -819,6 +948,7 @@ async function refreshCapsuleSummary() {
     details(lines);
     showDetectStatus(st, stored);
     fillPastePhotos(st);
+    if (placementSource() === "workflow") refreshPlacementStatus(); // subject data changed → plans may be outdated
 }
 
 // Step 3 → Open Workflow ↗: the published Subject Detection workflow in Workflow Builder,
@@ -1133,7 +1263,8 @@ async function detectWithWorkflow(rec) {
 // InDesign placement is NOT changed — Generate keeps using placement.js.
 //   rec: one product (⋯ menu) → its photo; null → every matched photo
 //   sc: loadSubjectConfig() result (asked again when null)
-async function checkPlacementWithWorkflow(rec, sc) {
+async function checkPlacementWithWorkflow(rec, sc, opts) {
+    const o = opts || {};
     const say = (t) => workflowSay(rec, t);
     if (!placementMod || !workflowMod || !capsuleMod || !render || !render.measureProductGeometry) { say("workflowplacement.js / render.js failed to load — see the banner above."); return; }
     if (!outputEntry) { say("Select the output folder (step 1) first."); return; }
@@ -1141,7 +1272,7 @@ async function checkPlacementWithWorkflow(rec, sc) {
     if (busy) return;
     if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
     if (!sc.config) { say("Creative Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
-    const photos = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
+    const photos = o.onlyPaths ? o.onlyPaths.slice() : rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!photos || !photos.length) return;
     const rows = manifestRows.filter((r) => r.status === "matched" && r.imagePath);
     await loadCapsule();
@@ -1173,13 +1304,16 @@ async function checkPlacementWithWorkflow(rec, sc) {
     setBusy(false);
     if (!runs.length) { say("Creative Workflow placement: nothing to send" + (skipped.length ? " — " + skipped.map((s) => `${photoLabel(s.imagePath)}: ${s.reason}`).slice(0, 5).join("; ") : "")); return; }
     const nPhotos = new Set(runs.map((r) => String(r.imagePath).toLowerCase())).size;
-    const go = await showDialog("Check Placement with Creative Workflow",
+    const go = await showDialog(o.update ? "Update Placement Plan" : "Check Placement with Creative Workflow",
         `${nPhotos} photo${nPhotos === 1 ? "" : "s"} · ${runs.length} workflow run${runs.length === 1 ? "" : "s"} (photo × Template Set) · ` +
         `${runs.reduce((a, r) => a + r.request.products.reduce((b, p) => b + p.layouts.length, 0), 0)} product layouts\n\n` +
+        (o.update ? "The placement is recalculated from your saved subjects (boxes, focal points, adjustments) and the current frames — no new subject detection is stored. " : "") +
         "The published placement workflow computes the placement of every layout from your stored Capsule boxes and adjustments; the plugin compares each value with its own calculation and stores the plans. " +
-        "Nothing in InDesign changes now. With Placement calculation set to Creative Workflow plans, Generate applies the verified plans. Uses Adobe credits; the uploaded copies are deleted afterwards.",
+        "Nothing in InDesign changes now. With Placement calculation set to Creative Workflow plans, Generate applies the verified plans. " +
+        "Uses Adobe credits (the published workflow still runs its own detection step internally; its result is not used); the uploaded copies are deleted afterwards.",
         [{ label: `Send ${runs.length} Run${runs.length === 1 ? "" : "s"}`, value: "go" }]);
     if (go !== "go") return;
+    if (o.update) { placementState = { state: "updating", text: `${runs.length} run${runs.length === 1 ? "" : "s"}` }; showPlacementStatus(); }
     setBusy(true);
     let results;
     try {
@@ -2363,6 +2497,8 @@ async function runGenerate(rows, title) {
                 placementSource: placementSource() });
         recordGeneration(result);
         await refreshProducts();
+        const wp = result.workflowPlacement;
+        if (wp && wp.active && wp.fallbackPages) { placementState = { state: "fallback", text: `${wp.fallbackPages} page${wp.fallbackPages === 1 ? "" : "s"} placed with Local Placement (plan outdated or missing).` }; showPlacementStatus(); }
         return result;
     } finally {
         setBusy(false);
@@ -2378,6 +2514,7 @@ el.btnGenerate.addEventListener("click", async () => {
     await refreshProducts();
     // Capsule mode: photos without Capsule data only with an explicit OK.
     if (!(await confirmCapsuleCoverage(manifestRows))) return;
+    if (!(await confirmWorkflowPlans(manifestRows))) return;
     const existing = [...products.values()].filter((p) => p.exists).length;
     if (existing) {
         const go = await showDialog("Generate All .indd",
@@ -2415,7 +2552,8 @@ el.btnGenerate.addEventListener("click", async () => {
 function workflowPlacementText(wp) {
     if (!wp) return "";
     if (!wp.active) return " · Creative Workflow plans unavailable — local placement";
-    return ` · Creative Workflow plans applied on ${wp.appliedPages} page(s), ${wp.localPages} placed locally (reasons in generation_log.csv)`;
+    return ` · Creative Workflow plans: ${wp.appliedPages} page(s)` + (wp.fillPages ? ` · ${wp.fillPages} Fill (Content-Aware Fit)` : "") +
+        (wp.fallbackPages ? ` · ⚠ ${wp.fallbackPages} with Local Placement (plan outdated or missing — see generation_log.csv)` : "");
 }
 
 // ---------- per-product actions ----------
@@ -2799,6 +2937,7 @@ async function regenerateRow(rec) {
     const p = products.get(rec);
     if (p.exists && !(await stopIfUnsaved([rec]))) return;
     if (!(await confirmCapsuleCoverage([rec]))) return;
+    if (!(await confirmWorkflowPlans([rec]))) return;
     const open = p.exists && (await render.inddOpenState(p.inddPath)).open;
     if (p.exists) {
         const go = await showDialog("Regenerate .indd?",

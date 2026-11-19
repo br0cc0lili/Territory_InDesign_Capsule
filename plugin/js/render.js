@@ -1677,12 +1677,15 @@ function populateDocument(doc, t, rec, subject, options) {
                     r = { ok: false, reason: "could not apply the plan (" + String((e && e.message) || e).replace(/,/g, ";") + ")" };
                 }
                 if (r.ok) { placed = r.placed; reports.push(`${where} placement: Creative Workflow plan applied (${lp.decision})`); }
-                else reports.push(`${where} placement: ${r.local ? r.reason : "Creative Workflow plan not used — " + r.reason + "; local placement used"}`);
+                else reports.push(`${where} placement: ${r.local ? r.reason : "Creative Workflow plan not used — " + r.reason + "; Local Placement used"}`);
+                if (!r.ok) wf.lastKind = r.local ? "fill" : "fallback";
             }
             if (!placed) {
                 placed = placeProductImage(imageFrame, rec.imagePath, pg.layout, usableBox || (subject && subject.box),
                     avoid, zone && usableBox ? zone.bounds : null);
-                if (wf) placed.source = "local";
+                // with workflow plans: "fill" = the plan itself says Fill (Content-Aware Fit, local by design),
+                // "local" = the plan was not used for this page (Local Placement fallback)
+                if (wf) placed.source = wf.lastKind === "fill" ? "fill" : "local";
             }
             for (const w of placed.warnings || []) reports.push(`WARNING ${where}: ${w}`);
             for (const n of placed.notes || []) reports.push(`${where} subject: ${n}`);
@@ -2107,7 +2110,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
     const wfm = options && options.placementSource === "workflow" ? workflowPlacementModule() : null;
     let wfStore = null;
     const wfVerified = new Map();
-    const wfCount = { applied: 0, local: 0 };
+    const wfCount = { applied: 0, local: 0, fill: 0, fallback: 0 };
     if (options && options.placementSource === "workflow") {
         if (!wfm || !capsuleModule()) run.line("", "workflow placement", "", "warning", "workflowplacement.js failed to load — local placement used");
         else {
@@ -2179,7 +2182,14 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 const wf = await workflowFor(rec, t, inddName);
                 if (wf && !wf.byPage) run.line(headline, "workflow placement", "", "info", `${t.name}: Creative Workflow plan not used — ${wf.reason}; local placement`);
                 const result = populateDocument(doc, t, rec, subject, { placementMode, workflow: wf && wf.byPage ? wf : null });
-                if (wf) for (const pg of result.plan ? result.plan.pages : []) if (pg.placement) wfCount[pg.placement.source === "workflow" ? "applied" : "local"]++;
+                if (wf) for (const pg of result.plan ? result.plan.pages : []) {
+                    if (!pg.placement) continue;
+                    const src = pg.placement.source;
+                    // no verified plan for this product: its Fill pages are Fill anyway; every other page is a fallback
+                    const kind = src === "workflow" ? "applied" : src === "fill" || (!src && pg.placement.mode === "fill" && !pg.placement.zone) ? "fill" : "fallback";
+                    wfCount[kind]++;
+                    if (kind !== "applied") wfCount.local++;
+                }
                 for (const r of result.reports) run.line(headline, `${t.name} check`, "", "info", r);
                 if (result.errors.length) {
                     throw new Error("not saved — " + result.errors.join(" / "));
@@ -2244,8 +2254,8 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         planText = imageExt().formatPlanSummary(imagePlanSummary);
     } catch (e) {}
     const divider = "\n\n" + "-".repeat(60) + "\n\n";
-    const workflowPlacement = options && options.placementSource === "workflow" ? { requested: true, active: !!wfStore, appliedPages: wfCount.applied, localPages: wfCount.local } : null;
-    if (workflowPlacement) run.line("", "workflow placement", "", "info", `Creative Workflow plans applied on ${wfCount.applied} page(s); ${wfCount.local} page(s) placed locally`);
+    const workflowPlacement = options && options.placementSource === "workflow" ? { requested: true, active: !!wfStore, appliedPages: wfCount.applied, localPages: wfCount.local, fillPages: wfCount.fill, fallbackPages: wfCount.fallback } : null;
+    if (workflowPlacement) run.line("", "workflow placement", "", "info", `Creative Workflow plans applied on ${wfCount.applied} page(s); ${wfCount.fill} Fill page(s) (Content-Aware Fit); ${wfCount.fallback} page(s) with Local Placement (plan outdated, missing or not matching)`);
     return run.result({
         generated, failed, imageChecks, imagePlanSummary, workflowPlacement,
         templates: templates.map((t) => ({ name: t.name, subType: t.subType, detected: t.detected, layouts: t.layouts, notes: t.notes })),

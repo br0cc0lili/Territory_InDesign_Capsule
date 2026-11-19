@@ -259,7 +259,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(P.rows().length === 4 && dialogs[dialogs.length - 1].title === "Import Capsule JSON" && /unrelated\.json — no matched photo/.test(dialogs[dialogs.length - 1].message),
         "Import before Match → products matched automatically, then the files are paired");
     await nodes["btn-match"].fire("click");
-    ok(/^0 of 3 detected · ⚠ 3 Missing Detection Data$/.test(text("capsule-summary")) && nodes["capsule-summary"].classList.contains("sp-warn"), "after Match (compact warning summary, amber): " + text("capsule-summary"));
+    ok(text("capsule-summary") === "No subjects detected yet." && !nodes["capsule-summary"].classList.contains("sp-warn"), "after Match, nothing detected yet: " + text("capsule-summary"));
     ok(text("detect-details-label") === "View detection details (3)" && nodes["detect-details"].classList.contains("hidden") && /⚠ Missing Detection Data — /.test(text("detect-details-list")),
         "detection details collapsed by default: 'View detection details (3)', one line per photo (warnings first)");
 
@@ -273,7 +273,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const s1 = readStore();
     ok(Object.keys(s1.items).length === 1 && s1.items[P1.toLowerCase()].auto.sourceFile === "car_01.json", "only car_01 stored (capsule_subjects.json in the output folder)");
     ok(s1.items[P1.toLowerCase()].pixelSize.width === 6000 && s1.items[P1.toLowerCase()].manual === null, "pixel size recorded, no edit");
-    ok(/^1 of 3 detected · ⚠ 2 Missing Detection Data$/.test(text("capsule-summary")), "summary after import: " + text("capsule-summary"));
+    ok(text("capsule-summary") === "2 images may need review" && nodes["capsule-summary"].classList.contains("sp-warn"), "compact warning summary after import (amber): " + text("capsule-summary"));
+    ok((text("detect-details-list").match(/⚠ Missing Detection Data/g) || []).length === 2, "… the two photos and why are listed in the detection details");
     ok(text("btn-capsule-workflow") === "Detect with Creative Workflow", "main button: Detect (not every photo has data)");
     ok(text("detect-status") === "1/3 detected" && nodes["detect-status"].classList.contains("pill-amber"), "Subject Detection status pill: " + text("detect-status") + " (amber)");
     ok(/✓ Imported 1 Capsule JSON file/.test(text("capsule-message")), "import message: " + text("capsule-message").split("\n")[0]);
@@ -493,7 +494,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         "A6 stored via capsule.js with source 'Creative Workflow · <date> · <batch>', current photo fingerprint, pixel size");
     ok(/^Creative Workflow: ✓ 1 detected — /.test(text("capsule-message")) && /✓ A6 Avant — A6\/car_01\.jpg/.test(text("capsule-message")) && !/SECRET|files\.example|sig=/.test(text("capsule-message")),
         "per-photo result shown; no upload URL in the message: " + text("capsule-message").split("\n")[0]);
-    ok(/^3 subjects detected successfully/.test(text("capsule-summary")) && !/changed since detection/.test(text("capsule-summary")) && !nodes["capsule-summary"].classList.contains("sp-warn"), "summary: no longer stale: " + text("capsule-summary"));
+    ok(text("capsule-summary") === "Subjects are saved. No need to detect again." && !nodes["capsule-summary"].classList.contains("sp-warn"), "summary: no longer stale: " + text("capsule-summary"));
     ok(text("btn-capsule-workflow") === "Re-detect Subjects", "every photo has data → main button 'Re-detect Subjects'");
     ok(text("detect-status") === "3/3 detected" && nodes["detect-status"].classList.contains("pill-green"), "status pill when every photo has data: " + text("detect-status") + " (green)");
 
@@ -524,7 +525,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push({ pick: /^Re-detect All 3 photos$/ });
     await nodes["btn-capsule-workflow"].fire("click");
     wfb.onDone = null;
-    ok(readStore().items[P3.toLowerCase()].auto.boundingBox.x === before10 && /✗ A3 — A3\/hero\.jpg: the photo changed during detection — detect it again/.test(text("capsule-message")) && /changed since detection/.test(text("capsule-summary")),
+    ok(readStore().items[P3.toLowerCase()].auto.boundingBox.x === before10 && /✗ A3 — A3\/hero\.jpg: the photo changed during detection — detect it again/.test(text("capsule-message")) && text("capsule-summary") === "1 image may need review" && /⚠ photo changed since detection/.test(text("detect-details-list")),
         "photo changed during the run → not stored, reported, marked stale");
     // invalid detection from the backend → rejected by capsule.js
     wfb.results = (paths) => paths.map((sp, i) => ({ index: i, ok: true, focalPoint: { x: 0.5, y: 0.5, normalized: true }, boundingBox: { x: 0.7, y: 0.1, width: 0.6, height: 0.3, normalized: true } }));
