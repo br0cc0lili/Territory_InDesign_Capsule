@@ -426,3 +426,16 @@ The Stage actions (`subject-upload-url`, `subject-mask`, `subject-status`) are n
   - Local Generate changed exactly the 2 footer pages (new frame), with zero network calls;
   - Generate with plans: 8 pages from plans and 2 Local fallbacks, identical 10/10 to Local with the same frames;
   - the Capsule file was unchanged throughout.
+
+### Live Update Placement Plan test (2026-11-19, approved, synthetic only)
+- **Before the live call (real panel):** the geometry-cache fix (`886cda9`) was verified with the footer frame moved original → modified → restored → modified. The card read ready (3/3) → needs updating (2 of 3, `danis/1200x1200/footer` only) → ready → needs updating, each straight after Save Frame Changes, with no network call.
+- **Live update (Adobe API):** batch `batch-0af4149c-…-20261119-e8cb260a`.
+  - 2 runs, 1 batch, no retries: 2 uploads, 1 `capsule-place` call (2 runs), 4 status polls, 0 Subject Detection calls.
+  - Workflow `executionCount` 9 → 11. Uploads deleted (404).
+  - Live plans: `fahrradträger_übersicht.png` and `felgen_winter.png`. Both were computed from the stored subject with the saved edits and carry the new footer frame `[161,360,699,1320]`.
+  - Simulated locally (no API): the `dachbox_ß.png` baseline plan, unchanged; its product has no footer page.
+- **Generate:** with Workflow plans, 10/10 pages came from plans and 0 fell back. The footer pages of both photos used the live plans and the new frame.
+  - Identical to Local with the same frame: 10/10 pages (bounds, scale, crop, frame, label, ppi);
+  - Review warnings, product status and Image Extension records identical;
+  - 10 JPGs byte-identical.
+- **Restored:** the synthetic template (hash identical to before), the Capsule data (unchanged), the panel settings and network. The Stage actions and workflows are unchanged.

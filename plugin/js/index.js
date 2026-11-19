@@ -1305,6 +1305,8 @@ async function checkPlacementWithWorkflow(rec, sc, opts) {
             overridesFor: (p) => inputs(p).overrides, subjectFor: (p) => inputs(p).subject, sensitiveTerms: headlinesOf, idSalt: planStore.salt }));
         const wanted = new Set(photos.map((p) => String(p).toLowerCase()));
         runs = runs.filter((r) => wanted.has(String(r.imagePath).toLowerCase()));
+        // only the photos this run is about (an update of some photos doesn't read the others' sizes)
+        skipped = skipped.filter((s) => !s.imagePath || wanted.has(String(s.imagePath).toLowerCase()));
     } catch (e) {
         setBusy(false);
         say("Creative Workflow placement: the geometry could not be measured — " + errorText(e));
