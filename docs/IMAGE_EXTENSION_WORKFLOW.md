@@ -305,3 +305,38 @@ three actions). `territory-app` is unaffected either way.
 * **Open until the first live run:**
   * whether Firefly generates real detail at 3999 or upsamples internally;
   * whether credits depend on output size.
+
+## 7 · Seam at the photo edge — root cause and fix (2026-11-26, branch `dev/extension-seam-fix`)
+
+* **Symptom:** a faint horizontal line where the photo meets the generated area. Ski v11 (3999 canvas):
+  −5.0 / −4.6 / −5.0 levels (R/G/B).
+* **Root cause:**
+  * The Expand Image node re-renders the protected photo area with a small tonal drift, and the new pixels
+    continue *that* version.
+  * Measured on all 12 workflow generations so far: −5 … +15 levels per edge, varying per image. Because it
+    varies, it is not a colour-profile issue.
+  * The backend deliberately puts the exact original photo back, which turns the drift into a hard step at the
+    edge.
+* **Not the cause:**
+  * the mask boundary — there is no 1–3 row stripe;
+  * image scaling — the detail is continuous and resampling doesn't shift means;
+  * extendImage clipping — the strip is aligned within 0.0005 pt, and its 1 pt overlap shows pixels identical to
+    the Image layer.
+* **Why an InDesign overlap can't fix it:** above the edge the strip shows the original photo itself.
+* **Fix (backend, deterministic, no new generation):** `matchSeams()` runs in expand-status before the result is
+  encoded.
+  * Per photo edge and per position along it, it measures the step between photo and generated pixels. Each
+    side's trend is extrapolated to the edge, so the image's own gradient isn't mistaken for a step.
+  * The step is smoothed along the edge (±48 px) and clamped to ±24 levels.
+  * It is added to the **generated pixels only**, fading out with a cosine over half the extension depth
+    (24–160 px).
+  * Photo pixels are never changed. Where two edges meet, the corrections are averaged.
+  * The per-edge corrections are logged and kept in the job record.
+* **Results:**
+  * Ski v11 offline: step −5.0/−4.6/−5.0 → −0.1/−0.1/−0.2; 0 photo pixels changed; 48 ms.
+  * All 12 workflow generations: largest step 15.0 → 1.4 levels.
+  * Disposable InDesign copy, page 1 export (Image + extendImage only): row step at the edge 3.4 → 1.4
+    (typical 0.2–0.3); band step 6.3 → 1.6.
+* **Unchanged:** the planner, master reuse, the 3999 workflow, the plugin, the Image layer.
+* **Deployment:** the same two actions. Existing generated assets stay as they are until re-extended, or until a
+  separately approved post-processing step.

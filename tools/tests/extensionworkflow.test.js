@@ -162,7 +162,9 @@ global.fetch = async (url, opts) => {
     // the result applied with the EXISTING apply math: every page's strips lie in the generated area
     const img = await Jimp.read(Buffer.from(dl.bytes));
     const px = (x, y) => Jimp.intToRGBA(img.getPixelColor(Math.max(0, Math.min(img.bitmap.width - 1, Math.round(x))), Math.max(0, Math.min(img.bitmap.height - 1, Math.round(y)))));
-    const isGen = (c) => Math.abs(c.r - GENERATED.r) < 25 && Math.abs(c.g - GENERATED.g) < 25 && Math.abs(c.b - GENERATED.b) < 25;
+    // generated = the simulated green; near the photo edge the backend's seam matching may shift it by up to
+    // SEAM.maxOffset (24) levels towards the photo, so classify by colour dominance, not by exact value
+    const isGen = (c) => c.g > 120 && c.g - c.r > 40 && c.g - c.b > 40;
     const isSrc = (c) => c.r > 190 && c.b < 70;
     for (const p of pages) {
         const canvas = ext.computeExtensionCanvasBounds(p.graphicBounds, M.working);
