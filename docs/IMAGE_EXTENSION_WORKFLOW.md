@@ -354,3 +354,22 @@ three actions). `territory-app` is unaffected either way.
   * 0 new generations, no network calls;
   * the strip sits at exactly the v11 position, and the Image layer is identical;
   * the edge step in the export dropped from 3.4 to 1.4 levels.
+
+## 8 · Final validation (2026-11-26) — Stage v0.0.4, TEST plugin `dev/extension-seam-fix`
+
+* **One paid generation** on the synthetic DANIS Dachbox product, Workflow run count 12 → 13.
+  * Master `EXT_79cb031a` serves **two layouts**, `danis_up 1200x1200` (left / right) and `danis_bottom 1080x1920` (bottom).
+  * Engine creative-workflow, batch `batch-6a7d8472-…`, canvas 3999², 1 run, 66 s.
+  * Seam steps at the three photo edges are ≤ 1.0 level; earlier generations without seam matching had 2–15.
+* **Applied:** strips on extendImage (p1 left + right, p2 bottom), all from v001. The Image layer is identical on both pages.
+* **Re-extend:** with the zero-generation limit — preflight only, then the same master planned and stopped before any AI call; the INDD was unchanged.
+  * A full Re-extend is a new paid generation, covered by the offline e2e test.
+  * Minor, pre-existing: the image status then reads "Re-extended" although nothing was generated.
+* **Use Existing:** on a second identical INDD — 0 generations, no network, both layouts applied from v001, strips identical.
+* **JPG export:** pixel changes lie only inside the strip frames, and the reused INDD's exports are pixel-identical to the extended one's.
+* **Regression, network blocked:**
+  * SERVICE (Auto Placement) vs its baseline: 8/8 pages, JPGs byte-identical 8/8, extension analysis identical.
+  * DANIS (Custom Subject Frames) vs `frames-live`: 8/10 pages and JPGs byte-identical. The 2 footer pages differ because the template's footer red frame on disk is not the unsaved position used in that live test; the plugin correctly refuses the outdated plan.
+  * Local ≡ Workflow in every round.
+* **Offline suites:** plugin 33/33, backend 159/159. Stage and the published workflows are unchanged.
+* **Backups:** `Territory_Backups/2026-11-26/*.bundle` (verified), plus the dev-tool scripts.
