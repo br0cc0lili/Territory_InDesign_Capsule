@@ -224,9 +224,16 @@ const PREFER = { maxRgbDistance: 24, nearTie: { apca: 5, wcag2: 0.3 } };
 const rgbDistance = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
 
 // PURE. The selected swatch that matches the template colour (nearest within
-// PREFER.maxRgbDistance), or null.
+// PREFER.maxRgbDistance), or null. `rgb` may also be a LIST of template colours
+// (e.g. [headline, subline]): the first one that matches a selected swatch wins.
+// null / undefined / unknown entries are skipped — an unknown template colour
+// never matches anything.
 function matchingSwatch(candidates, rgb) {
-    if (!Array.isArray(rgb) || rgb.length < 3) return null;
+    if (Array.isArray(rgb) && rgb.length && (Array.isArray(rgb[0]) || rgb[0] === null || rgb[0] === undefined)) {
+        for (const one of rgb) { const s = matchingSwatch(candidates, one); if (s) return s; }
+        return null;
+    }
+    if (!Array.isArray(rgb) || rgb.length < 3 || !rgb.slice(0, 3).every((v) => Number.isFinite(Number(v)))) return null;
     let best = null;
     for (const s of candidates || []) {
         if (!s || !s.rgb) continue;
@@ -268,7 +275,14 @@ function chooseTextColorByZones(zones, candidates, threshold, options) {
 // colour — team decision, 19 Nov 2026).
 //   roles: [{ role, zones, threshold }] — each role keeps its OWN minimum
 //     (a small subline needs more contrast than a big headline)
-//   options: { method, preferred } as chooseTextColorByZones
+//   options: { method, preferred } as chooseTextColorByZones (preferred may be a
+//     list — headline's template colour first, then the subline's)
+//   options.fallback — what to do when NO colour is readable for every role:
+//     "none" (default, the team rule): the best margin wins (template near-tie as below)
+//     "template-headline": keep the template colour when it is readable on the
+//       headline role — the subline gets the Review warning instead
+//       of the headline switching to a colour that is less readable there
+//     (a per-role "separate" fallback is handled by the caller: render.js)
 // A colour's margin = min over roles of (score − threshold): how far its
 // WEAKEST role is above (≥ 0, readable everywhere) or below its minimum.
 // The best margin wins (ties: higher summed score). Template colour: kept
@@ -295,10 +309,14 @@ function chooseTextColorForRoles(roles, candidates, options) {
     }).sort((a, b) => b.margin - a.margin || b.total - a.total);
     const tmpl = matchingSwatch(swatches, options && options.preferred);
     const tr = tmpl && ranked.find((r) => r.swatch === tmpl);
-    const kept = tr && (tr.margin >= 0 || (ranked[0].margin < 0 && ranked[0].margin - tr.margin <= PREFER.nearTie[method])) ? tr : null;
+    const fallback = (options && options.fallback) || "none";
+    const nothingReadable = ranked[0].margin < 0;
+    const headlineOk = (r) => !!(r && r.roles.find((x) => x.role === "headline" && x.readable));
+    const kept = tr && (tr.margin >= 0 || (nothingReadable && ranked[0].margin - tr.margin <= PREFER.nearTie[method]) ||
+        (nothingReadable && fallback === "template-headline" && headlineOk(tr))) ? tr : null;
     const pick = kept || ranked[0];
     return { swatch: pick.swatch, method, margin: pick.margin, readable: pick.margin >= 0,
-        keptTemplate: !!kept && pick !== ranked[0], roles: pick.roles,
+        keptTemplate: !!kept && pick !== ranked[0], fallback: kept && pick !== ranked[0] && nothingReadable && fallback === "template-headline" && ranked[0].margin - tr.margin > PREFER.nearTie[method] ? fallback : undefined, roles: pick.roles,
         ranking: ranked.map((r) => ({ swatch: r.swatch, margin: r.margin, total: r.total })) };
 }
 

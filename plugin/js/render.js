@@ -2018,7 +2018,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 const tcSwatches = options && options.textColor && options.textColor.swatches;
                 if (tcSwatches && tcSwatches.length) {
                     const waitForExtension = pagesAwaitingExtension(image.records);
-                    const tc = await autoTextColorForDocument(doc, result.plan, tcSwatches, { waitForExtension });
+                    const tc = await autoTextColorForDocument(doc, result.plan, tcSwatches, { waitForExtension, templatePaths: options.textColor.templatePaths || templatePaths });
                     for (const r of tc) run.line(headline, `${t.name} text colour`, "", "info", textColorLogLine(r));
                     textColor = summarizeTextColors(tc);
                     // Below the readability threshold: applied, but Review.
@@ -2604,7 +2604,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
     if (appliedAny && tcSwatches && tcSwatches.length) {
         const waitForExtension = pagesAwaitingExtension(pages.filter((p) => !p.applied).map((p) => p.record));
         let tc = [];
-        try { tc = await autoTextColorForDocument(doc, plan, tcSwatches, { waitForExtension }); }
+        try { tc = await autoTextColorForDocument(doc, plan, tcSwatches, { waitForExtension, templatePaths: options.textColor.templatePaths }); }
         catch (e) { tc = [{ layout: "all pages", error: String((e && e.message) || e) }]; } // never fails the extension
         textColor = summarizeTextColors(tc);
         for (const r of tc) textColorLog.push(JSON.stringify({ product: headline, kind: "textColor", layout: r.layout, line: textColorLogLine(r) }));
@@ -2685,7 +2685,12 @@ const TEXT_COLOR_LABEL = "posterBatch.textColor";
 // sameColorForRoles: Headline and Subline always get the SAME colour, chosen
 // for both together (textcolor.js chooseTextColorForRoles). false = each
 // role chooses on its own (the behaviour before 19 Nov 2026).
-const TEXT_COLOR_CONFIG = { sameColorForRoles: true };
+// sharedFallback — only when NO selected colour is readable for headline AND
+// subline together (default "none" = the team rule: the best margin wins):
+//   "template-headline": keep the template colour if it is readable on the
+//     headline (the subline gets the Review warning instead)
+//   "separate": choose headline and subline colours separately for that page
+const TEXT_COLOR_CONFIG = { sameColorForRoles: true, sharedFallback: "none" };
 const TEXT_COLOR_RESOLUTION = 36; // dpi of the analysis render
 
 let _textColorMods = null;
@@ -2791,8 +2796,11 @@ function applyTextColor(doc, frame, paraIndex, swatch) {
 // `template` is the template's ORIGINAL text colour, captured the first time
 // the page is coloured, so later runs (after Extend) still prefer the
 // designer's colour rather than whatever Auto Text Color applied before.
-function writeTextColorLabel(frame, roles, template, method, templateNotes) {
-    const label = { v: 2, method: method || undefined, template: template || undefined, templateNotes: templateNotes || undefined };
+//   templateSource: { role: "paragraph" | "template file" | "label" } — how the
+//     template colour was obtained; templateNotes: { role: why it is unknown }
+function writeTextColorLabel(frame, roles, template, method, templateNotes, templateSource) {
+    const label = { v: 2, method: method || undefined, template: template || undefined, templateNotes: templateNotes || undefined,
+        templateSource: templateSource || undefined };
     for (const r of roles) {
         if (r.swatch) label[r.role] = { swatch: r.swatchId, name: r.swatch, score: r.score, threshold: r.threshold, readable: r.readable,
             keptTemplate: r.keptTemplate || undefined };
@@ -2874,6 +2882,129 @@ function paragraphColorRgb(para) {
     }
 }
 
+// ---------- the template's ORIGINAL text colour (migration-safe) ----------
+//
+// The designer's colour must never be confused with a colour Auto Text Color
+// applied earlier. Per role:
+//   1. the label already holds it (label.template[role]) → kept, never overwritten
+//   2. no posterBatch.textColor label at all → the page was never coloured: the
+//      paragraph's colour NOW is the template's colour
+//   3. a label WITHOUT that template colour (INDDs coloured by an earlier plugin
+//      version, or a colour that couldn't be read the first time) → the text may
+//      already carry an automatic colour, so it is NOT used; the colour is
+//      recovered from the corresponding page of the template (opened as an
+//      independent copy), else it stays UNKNOWN with the reason (no preference:
+//      the best-scoring colour wins, as before the template rule existed).
+const isRgb = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((x) => Number.isFinite(Number(x)));
+
+// PURE. → { template: { role: rgb }, notes: { role: reason }, source: { role: "label" | "paragraph" | "template file" | "unknown" } }
+//   label: the frame's existing posterBatch.textColor label, or null (never coloured)
+//   roleNames: roles present on the page, e.g. ["headline", "subline"]
+//   readCurrent(role) → { rgb } | { rgb: null, note }   (only called when there is no label)
+//   recovered: { headline?: rgb, subline?: rgb, notes?: { role: reason } } | { error } | null
+function resolveTemplateColors(label, roleNames, readCurrent, recovered) {
+    const known = (label && label.template) || {};
+    const knownSource = (label && label.templateSource) || {};
+    const out = { template: {}, notes: {}, source: {} };
+    for (const role of roleNames) {
+        if (isRgb(known[role])) {
+            out.template[role] = known[role].slice(0, 3).map(Number);
+            out.source[role] = knownSource[role] || "label";
+            continue;
+        }
+        if (!label) {
+            const c = readCurrent ? readCurrent(role) : null;
+            if (c && isRgb(c.rgb)) { out.template[role] = c.rgb.slice(0, 3).map(Number); out.source[role] = "paragraph"; }
+            else { out.notes[role] = "template colour not readable: " + ((c && c.note) || "unknown"); out.source[role] = "unknown"; }
+            continue;
+        }
+        if (recovered && !recovered.error && isRgb(recovered[role])) {
+            out.template[role] = recovered[role].slice(0, 3).map(Number);
+            out.source[role] = "template file";
+            continue;
+        }
+        const why = label.template
+            ? (label.templateNotes && label.templateNotes[role] ? `not readable when first coloured (${label.templateNotes[role]})` : "not recorded when first coloured")
+            : "coloured by an earlier plugin version (no template colour in the label)";
+        const rec = !recovered ? "template not available"
+            : recovered.error || (recovered.notes && (recovered.notes[role] || recovered.notes.all)) || "not found in the template";
+        out.notes[role] = `original template colour unknown — ${why}; template lookup: ${rec}`;
+        out.source[role] = "unknown";
+    }
+    return out;
+}
+
+// PURE. Does this page need the template file? Only when it already carries a
+// label (coloured before) that lacks the template colour of a role present now.
+function needsTemplateLookup(label, roleNames) {
+    if (!label) return false;
+    const known = label.template || {};
+    return roleNames.some((role) => !isRgb(known[role]));
+}
+
+// PURE. Product page index → template page index, by layout (key, size, position)
+// and occurrence (the 2nd "1200x1200 up" maps to the 2nd one in the template).
+//   productPages / templatePages: planPages().pages
+function matchTemplatePages(productPages, templatePages) {
+    const k = (l) => `${l.key}|${l.size}|${l.position}`;
+    const pool = {};
+    for (const tp of templatePages || []) (pool[k(tp.layout)] = pool[k(tp.layout)] || []).push(tp.index);
+    const used = {};
+    const map = new Map();
+    for (const pg of productPages || []) {
+        const key = k(pg.layout);
+        const n = used[key] || 0;
+        if (pool[key] && pool[key][n] !== undefined) map.set(pg.index, pool[key][n]);
+        used[key] = n + 1;
+    }
+    return map;
+}
+
+// The template's headline / subline colours for the product's pages, read from
+// an INDEPENDENT COPY of the template (OpenOptions.OPEN_COPY: untitled, no link
+// back to the file, closed without saving) — the template file and any window
+// of it that is open in InDesign are never touched. Without OPEN_COPY nothing
+// is opened (no safe way), the colours stay unknown.
+// → { pages: { productIndex: { headline?, subline?, notes } } } | { error }
+//   io: tests only — replaces the InDesign calls ({ canOpenCopy, exists, open, plan, close, color })
+async function recoverTemplateColors(templatePath, subType, productPages, io) {
+    const x = Object.assign({
+        canOpenCopy: () => { const { OpenOptions } = indesign(); return !!(OpenOptions && OpenOptions.OPEN_COPY); },
+        exists: pathExists,
+        open: async (p) => { const d = await openTemplateCopy(p); usePoints(d); return d; },
+        plan: planPages, close: closeWithoutSaving, color: paragraphColorRgb,
+    }, io || {});
+    if (!templatePath) return { error: "no template of this type is selected in the panel" };
+    if (!x.canOpenCopy()) return { error: "this InDesign version can't open a template copy safely" };
+    if (!(await x.exists(templatePath))) return { error: "template file not found" };
+    let copy = null;
+    try {
+        copy = await x.open(templatePath);
+        const map = matchTemplatePages(productPages, x.plan(copy, subType).pages);
+        const pages = {};
+        for (const pg of productPages) {
+            const ti = map.get(pg.index);
+            if (ti === undefined) { pages[pg.index] = { notes: { all: "layout not found in the template" } }; continue; }
+            const frame = findHeadlineFrame(copy.pages.item(ti));
+            if (!frame) { pages[pg.index] = { notes: { all: "no headline frame on the template page" } }; continue; }
+            const story = frame.parentStory;
+            const idx = nonEmptyParagraphs(story);
+            const r = { notes: {} };
+            for (const [role, i] of [["headline", idx[0]], ["subline", idx[1]]]) {
+                if (i === undefined) { r.notes[role] = "no such paragraph on the template page"; continue; }
+                const c = x.color(story.paragraphs.item(i));
+                if (c.rgb) r[role] = c.rgb; else r.notes[role] = c.note;
+            }
+            pages[pg.index] = r;
+        }
+        return { pages };
+    } catch (e) {
+        return { error: "template could not be read: " + String((e && e.message) || e).slice(0, 160) };
+    } finally {
+        if (copy) x.close(copy);
+    }
+}
+
 // Auto Text Color for every planned page of an open document. Headline (1st
 // non-empty paragraph) and subline (2nd) are decided SEPARATELY, each on its
 // own visible glyph lines (roleLineBoxes), weakest-zone scoring
@@ -2884,8 +3015,10 @@ function paragraphColorRgb(para) {
 //   options.waitForExtension: page indices (0-based) whose image still needs
 //     Image Extension — skipped here; they get their colour after Extend
 //   options.method: contrast model, "apca" (default) | "wcag2" (textcolor.js)
-// The template's own colour per role (stored in the label on first run) is
-// passed as the preferred colour: kept while readable (keptTemplate).
+//   options.templatePaths: the panel's templates — used ONLY to recover the
+//     original colour of pages coloured by an earlier version (see above)
+// The template's own colour per role (resolveTemplateColors) is passed as the
+// preferred colour: kept while readable (keptTemplate). Unknown → no preference.
 // Returns [{ layout, roles: [{ role, swatch, score, overall, threshold,
 //   readable, keptTemplate, method, weakest, ranking, error }], error,
 //   pending }] — never throws. A module that failed to load is reported as
@@ -2897,6 +3030,24 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
     const mods = textColorModules();
     if (!mods) return [{ layout: "all pages", error: "colorpalette.js / textcolor.js failed to load" }];
     const method = (options && options.method) || mods.color.DEFAULT_METHOD;
+    // Pages whose label lacks a template colour need the template file — read
+    // it once, before any page is coloured (only then; most runs never open it).
+    let recovered = null;
+    const needsTemplate = plan.pages.some((pg) => {
+        if (waiting.has(pg.index)) return false;
+        try {
+            const f = findHeadlineFrame(doc.pages.item(pg.index));
+            if (!f) return false;
+            const n = nonEmptyParagraphs(f.parentStory).length;
+            return needsTemplateLookup(readTextColorLabel(f), ["headline", "subline"].slice(0, Math.min(n, 2)));
+        } catch (e) { return false; }
+    });
+    if (needsTemplate) {
+        const subType = plan.pages.length ? plan.pages[0].layout.subType : null;
+        const paths = (options && options.templatePaths) || [];
+        const tp = paths.find((x) => { try { return subTypeFromPath(x) === subType; } catch (e) { return false; } });
+        try { recovered = await recoverTemplateColors(tp, subType, plan.pages); } catch (e) { recovered = { error: String((e && e.message) || e) }; }
+    }
     for (const pg of plan.pages) {
         const page = doc.pages.item(pg.index);
         const frame = findHeadlineFrame(page);
@@ -2911,51 +3062,18 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
             const { image, pageBounds } = await renderPageBehindText(doc, page, [frame]);
             const sx = image.width / (pageBounds[3] - pageBounds[1]), sy = image.height / (pageBounds[2] - pageBounds[0]);
             const toPx = (b) => ({ x: (b[1] - pageBounds[1]) * sx, y: (b[0] - pageBounds[0]) * sy, width: (b[3] - b[1]) * sx, height: (b[2] - b[0]) * sy });
-            // The template's original colour per role: from an earlier run's
-            // label, else the paragraph's colour now (before anything is applied).
+            // The template's ORIGINAL colour per role — never a colour applied
+            // by an earlier run (resolveTemplateColors: label → never-coloured
+            // paragraph → template file → unknown).
             const previous = readTextColorLabel(frame);
-            const template = Object.assign({}, previous && previous.template);
-            const templateNotes = {};
-            for (const [role, pi] of roleDefs) {
-                if (!template[role]) {
-                    const read = paragraphColorRgb(story.paragraphs.item(pi));
-                    if (read.rgb) template[role] = read.rgb;
-                    else templateNotes[role] = read.note;
-                }
-            }
+            const resolved = resolveTemplateColors(previous, roleDefs.map(([r]) => r),
+                (role) => paragraphColorRgb(story.paragraphs.item(roleDefs.find(([r]) => r === role)[1])),
+                recovered && (recovered.error ? recovered : (recovered.pages && recovered.pages[pg.index]) || { error: "page not mapped to the template" }));
+            const template = resolved.template;
+            const templateNotes = resolved.notes;
+            const templateInfo = (role) => ({ templateSource: resolved.source[role], templateNote: resolved.notes[role] || undefined });
             const roles = [];
-            if (TEXT_COLOR_CONFIG.sameColorForRoles) {
-                // ONE colour for headline + subline (team decision): measure
-                // every role, choose jointly, apply the same swatch to all.
-                const measured = [];
-                for (const [role, pi] of roleDefs) {
-                    try {
-                        const zones = mods.color.sampleZones(image, roleLineBoxes(frame, pi).map(toPx));
-                        let size = 0;
-                        try { size = Number(story.paragraphs.item(pi).characters.item(0).pointSize); } catch (e) {}
-                        if (!zones.length) { roles.push({ role, error: "no visible text lines" }); continue; }
-                        measured.push({ role, pi, zones, threshold: mods.color.readabilityThreshold(size, method) });
-                    } catch (e) {
-                        roles.push({ role, error: String((e && e.message) || e) }); // template colour stays for this role
-                    }
-                }
-                const pick = mods.color.chooseTextColorForRoles(measured, swatches,
-                    { method, preferred: template.headline || template.subline });
-                if (pick) {
-                    const ranking = pick.ranking.slice(0, 3).map((x) => `${x.swatch.name} margin ${x.margin}`);
-                    for (const m of measured) {
-                        const s = pick.roles.find((x) => x.role === m.role);
-                        try {
-                            applyTextColor(doc, frame, m.pi, pick.swatch);
-                            roles.push({ role: m.role, swatch: pick.swatch.name, swatchId: pick.swatch.id, score: s.score, overall: s.overall,
-                                threshold: s.threshold, readable: s.readable, keptTemplate: pick.keptTemplate, method: pick.method,
-                                weakest: s.weakest, zones: m.zones.length, shared: true, ranking });
-                        } catch (e) {
-                            roles.push({ role: m.role, error: String((e && e.message) || e) });
-                        }
-                    }
-                }
-            } else {
+            const chooseSeparately = (asFallback) => {
                 for (const [role, pi] of roleDefs) {
                     try {
                         const zones = mods.color.sampleZones(image, roleLineBoxes(frame, pi).map(toPx));
@@ -2963,19 +3081,70 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
                         try { size = Number(story.paragraphs.item(pi).characters.item(0).pointSize); } catch (e) {}
                         const best = mods.color.chooseTextColorByZones(zones, swatches, mods.color.readabilityThreshold(size, method),
                             { method, preferred: template[role] });
-                        if (!best) { roles.push({ role, error: "no visible text lines" }); continue; }
+                        if (!best) { roles.push(Object.assign({ role, error: "no visible text lines" }, templateInfo(role))); continue; }
                         applyTextColor(doc, frame, pi, best.swatch);
-                        roles.push({ role, swatch: best.swatch.name, swatchId: best.swatch.id, score: best.score, overall: best.overall,
+                        roles.push(Object.assign({ role, swatch: best.swatch.name, swatchId: best.swatch.id, score: best.score, overall: best.overall,
                             threshold: best.threshold, readable: best.readable, keptTemplate: best.keptTemplate, method: best.method,
-                            weakest: best.weakest, zones: zones.length,
-                            ranking: best.ranking.slice(0, 3).map((x) => `${x.swatch.name} ${x.score}`) });
+                            weakest: best.weakest, zones: zones.length, separateFallback: asFallback ? true : undefined,
+                            ranking: best.ranking.slice(0, 3).map((x) => `${x.swatch.name} ${x.score}`) }, templateInfo(role)));
                     } catch (e) {
-                        roles.push({ role, error: String((e && e.message) || e) }); // template colour stays for this role
+                        roles.push(Object.assign({ role, error: String((e && e.message) || e) }, templateInfo(role))); // template colour stays for this role
                     }
                 }
+            };
+            if (TEXT_COLOR_CONFIG.sameColorForRoles) {
+                // ONE colour for headline + subline (team decision): measure
+                // every role, choose jointly, apply the same swatch to ALL roles —
+                // also to a role whose lines couldn't be measured (consistency;
+                // its readability is then reported as not measured).
+                const measured = [];
+                const unmeasured = [];
+                for (const [role, pi] of roleDefs) {
+                    try {
+                        const zones = mods.color.sampleZones(image, roleLineBoxes(frame, pi).map(toPx));
+                        let size = 0;
+                        try { size = Number(story.paragraphs.item(pi).characters.item(0).pointSize); } catch (e) {}
+                        if (!zones.length) { unmeasured.push({ role, pi, error: "no visible text lines" }); continue; }
+                        measured.push({ role, pi, zones, threshold: mods.color.readabilityThreshold(size, method) });
+                    } catch (e) {
+                        unmeasured.push({ role, pi, error: String((e && e.message) || e) });
+                    }
+                }
+                const fallback = TEXT_COLOR_CONFIG.sharedFallback;
+                const pick = mods.color.chooseTextColorForRoles(measured, swatches,
+                    { method, preferred: [template.headline, template.subline], fallback: fallback === "template-headline" ? fallback : "none" });
+                if (pick && !pick.readable && fallback === "separate" && measured.length > 1) {
+                    chooseSeparately(true); // opt-in: no shared colour is readable on both lines
+                } else if (pick) {
+                    const ranking = pick.ranking.slice(0, 3).map((x) => `${x.swatch.name} margin ${x.margin}`);
+                    for (const m of measured) {
+                        const s = pick.roles.find((x) => x.role === m.role);
+                        try {
+                            applyTextColor(doc, frame, m.pi, pick.swatch);
+                            roles.push(Object.assign({ role: m.role, swatch: pick.swatch.name, swatchId: pick.swatch.id, score: s.score, overall: s.overall,
+                                threshold: s.threshold, readable: s.readable, keptTemplate: pick.keptTemplate, fallback: pick.fallback, method: pick.method,
+                                weakest: s.weakest, zones: m.zones.length, shared: true, ranking }, templateInfo(m.role)));
+                        } catch (e) {
+                            roles.push(Object.assign({ role: m.role, error: String((e && e.message) || e) }, templateInfo(m.role)));
+                        }
+                    }
+                    for (const u of unmeasured) {
+                        try {
+                            applyTextColor(doc, frame, u.pi, pick.swatch);
+                            roles.push(Object.assign({ role: u.role, swatch: pick.swatch.name, swatchId: pick.swatch.id, readable: null, method: pick.method,
+                                shared: true, notMeasured: u.error, ranking }, templateInfo(u.role)));
+                        } catch (e) {
+                            roles.push(Object.assign({ role: u.role, error: String((e && e.message) || e) }, templateInfo(u.role)));
+                        }
+                    }
+                } else {
+                    for (const u of unmeasured) roles.push(Object.assign({ role: u.role, error: u.error }, templateInfo(u.role)));
+                }
+            } else {
+                chooseSeparately();
             }
             writeTextColorLabel(frame, roles, Object.keys(template).length ? template : null, method,
-                Object.keys(templateNotes).length ? templateNotes : null);
+                Object.keys(templateNotes).length ? templateNotes : null, Object.keys(resolved.source).length ? resolved.source : null);
             results.push({ layout, roles });
         } catch (e) {
             results.push({ layout, error: String((e && e.message) || e) }); // template colour stays
@@ -2988,8 +3157,11 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
 function textColorLogLine(r) {
     if (r.pending) return `${r.layout}: waits for Image Extension`;
     if (r.error) return `${r.layout}: kept template colour (${r.error})`;
-    return `${r.layout}: ` + r.roles.map((x) => x.error ? `${x.role} kept template colour (${x.error})`
-        : `${x.role} ${x.swatch}${x.shared ? " [same colour for headline + subline]" : ""}${x.keptTemplate ? (x.readable ? " (template colour, readable)" : " (template colour, near-tie — nothing readable)") : ""} (${x.method === "apca" ? "APCA" : "WCAG 2"} ` +
+    const tmpl = (x) => x.templateNote ? ` {${x.templateNote}}` : x.templateSource === "template file" ? " {template colour recovered from the template file}" : "";
+    return `${r.layout}: ` + r.roles.map((x) => x.error ? `${x.role} kept template colour (${x.error})${tmpl(x)}`
+        : x.notMeasured ? `${x.role} ${x.swatch} [same colour for headline + subline] (readability not measured: ${x.notMeasured})${tmpl(x)}`
+        : `${x.role} ${x.swatch}${x.shared ? " [same colour for headline + subline]" : ""}${x.separateFallback ? " [separate colours: no shared colour readable on both lines]" : ""}` +
+            `${x.keptTemplate ? (x.readable ? " (template colour, readable)" : x.fallback === "template-headline" ? " (template colour, readable on the headline)" : " (template colour, near-tie — nothing readable)") : ""}${tmpl(x)} (${x.method === "apca" ? "APCA" : "WCAG 2"} ` +
             `weakest-zone contrast ${contrastText(x.score, x.method)}; overall P10 ${x.overall}; needs ${contrastText(x.threshold, x.method)}` +
             `${x.readable ? "" : " — LOW"}; ranking ${x.ranking.join(" · ")})`).join(" | ");
 }
@@ -2999,7 +3171,7 @@ function textColorWarnings(results) {
     const out = [];
     for (const r of results || []) {
         for (const x of r.roles || []) {
-            if (x.swatch && !x.readable) out.push(`WARNING ${r.layout}: ${lowContrastWarnings({ v: 2, method: x.method, [x.role]: { name: x.swatch, score: x.score, threshold: x.threshold, readable: false } })[0]}`);
+            if (x.swatch && x.readable === false) out.push(`WARNING ${r.layout}: ${lowContrastWarnings({ v: 2, method: x.method, [x.role]: { name: x.swatch, score: x.score, threshold: x.threshold, readable: false } })[0]}`);
         }
     }
     return out;
@@ -3021,7 +3193,7 @@ function summarizeTextColors(results) {
     if (!coloured.length && !pending) return null;
     const roles = coloured.flatMap((r) => r.roles.filter((x) => x.swatch));
     return { names: [...new Set(roles.map((x) => x.swatch))], pages: coloured.length,
-        lowContrast: roles.filter((x) => !x.readable).length, waitingForExtension: pending };
+        lowContrast: roles.filter((x) => x.readable === false).length, waitingForExtension: pending };
 }
 
 // "danis" / "service" for a prepared template path (same rule as Render).
@@ -3292,7 +3464,7 @@ module.exports = {
     addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds,
     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
-    lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb,
+    lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb, resolveTemplateColors, matchTemplatePages, needsTemplateLookup, recoverTemplateColors, TEXT_COLOR_CONFIG,
     csvCell, newRunId, tagRunLines, planGenerationLogAppend, historyLine, recordGenerationRun, GENERATION_LOG,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry,
 };
