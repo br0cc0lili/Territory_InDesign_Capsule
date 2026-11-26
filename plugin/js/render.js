@@ -1970,6 +1970,13 @@ async function inspectTemplates(templatePaths) {
 
 // ---------- run bookkeeping (log lines, counts, progress) ----------
 
+// PURE. One CSV cell for the plugin's simple logs: commas become ";" (as
+// before) and line breaks become " · " — a message with a line break used
+// to split its row in two (e.g. "Template detected … \n· Red subject frame").
+function csvCell(v) {
+    return String(v == null ? "" : v).replace(/,/g, ";").replace(/\s*[\r\n\u2028\u2029]+\s*(?:·\s*)?/g, " · ");
+}
+
 function makeRun(totalOps, onProgress) {
     const run = {
         logLines: ["timestamp,headline,page_label,output_file,status,message"],
@@ -1979,7 +1986,7 @@ function makeRun(totalOps, onProgress) {
         done: 0,
         total: totalOps,
     };
-    const csv = (v) => String(v == null ? "" : v).replace(/,/g, ";");
+    const csv = csvCell;
     run.line = (headline, label, outPath, status, message) => {
         run.logLines.push([new Date().toISOString(), csv(headline), csv(label), csv(outPath), status, csv(message)].join(","));
     };
@@ -2265,6 +2272,9 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 }
                 usePoints(doc);
                 unlockAll(doc);
+                // The template's ORIGINAL text colours — recorded now, before any
+                // text is replaced or coloured (Auto Text Color's preference).
+                recordTemplateColors(doc, basename(t.path));
 
                 const wf = await workflowFor(rec, t, inddName);
                 if (wf && !wf.byPage) run.line(headline, "workflow placement", "", "info", `${t.name}: Creative Workflow plan not used — ${wf.reason}; local placement`);
@@ -2917,10 +2927,15 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
     // Extension for the pages that waited at Generate. A page that is still
     // not covered (its extension failed / wasn't possible) keeps waiting.
     let textColor = null;
+    const textColorLog = []; // one JSON line per page, written with the other log lines below
     const tcSwatches = options && options.textColor && options.textColor.swatches;
     if (appliedAny && tcSwatches && tcSwatches.length) {
         const waitForExtension = pagesAwaitingExtension(pages.filter((p) => !p.applied).map((p) => p.record));
-        try { textColor = summarizeTextColors(await autoTextColorForDocument(doc, plan, tcSwatches, { waitForExtension })); } catch (e) {}
+        let tc = [];
+        try { tc = await autoTextColorForDocument(doc, plan, tcSwatches, { waitForExtension }); }
+        catch (e) { tc = [{ layout: "all pages", error: String((e && e.message) || e) }]; } // never fails the extension
+        textColor = summarizeTextColors(tc);
+        for (const r of tc) textColorLog.push(JSON.stringify({ product: headline, kind: "textColor", layout: r.layout, line: textColorLogLine(r) }));
         // The new colours (and any low-contrast warning) are part of the check.
         if (textColor) check = checkProductPages(doc, plan);
     }
@@ -2948,7 +2963,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
         originalWorkingTarget: p.meta ? (p.meta.originalWorkingTarget || p.meta.fullResolutionTarget || null) : null,
         fireflyWorkingTarget: p.meta ? p.meta.target : null, workingScale: p.meta ? p.meta.workingScale : null,
         cacheHit: p.cacheHit, applied: p.applied, error: p.error || "",
-    }));
+    })).concat(textColorLog);
     return {
         pages: pages.map((p) => ({ layout: p.record.layout, status: p.record.status, applied: p.applied, error: p.error })),
         generations: todo.map((p) => ({ layout: p.record.layout, planId: p.plan.id, generationPlan: p.meta ? p.meta.planId : null,
@@ -2995,6 +3010,12 @@ async function setExtensionVisible(item, visible) {
 // only choice is which swatches are allowed (Step 1).
 
 const TEXT_COLOR_LABEL = "posterBatch.textColor";
+// Strict team rule (fixed, not configurable): Headline and Subline ALWAYS get
+// exactly the SAME colour, chosen for both together (textcolor.js
+// chooseTextColorForRoles). No fallback to different colours: when no
+// selected colour passes both minimums, the best shared colour is applied and
+// the page goes to Review (planSharedTextColor).
+const TEXT_COLOR_CONFIG = Object.freeze({ sameColorForRoles: true, sharedFallback: "none" });
 const TEXT_COLOR_RESOLUTION = 36; // dpi of the analysis render
 
 let _textColorMods = null;
@@ -3095,38 +3116,226 @@ function applyTextColor(doc, frame, paraIndex, swatch) {
 
 // The choice per role is recorded on the frame (script label): traceability,
 // and pageWarnings() keeps flagging low contrast at Preview / Commit.
-//   { v: 2, headline: { swatch, name, score, threshold, readable }, subline: … }
-function writeTextColorLabel(frame, roles) {
-    const label = { v: 2 };
+//   { v: 2, method, template: { headline: rgb, subline: rgb },
+//     headline: { swatch, name, score, threshold, readable, keptTemplate }, subline: … }
+// `template` is the template's ORIGINAL text colour, recorded when the INDD
+// is created from the template (recordTemplateColors), so later runs (after
+// Extend) still prefer the designer's colour rather than whatever Auto Text
+// Color applied before. templateSource: { role: "template" | "label" };
+// templateNotes: { role: why it is unknown }; templateFile: the template's name.
+function writeTextColorLabel(frame, roles, template, method, templateNotes, templateSource, templateFile) {
+    const label = { v: 2, method: method || undefined, template: template || undefined, templateNotes: templateNotes || undefined,
+        templateSource: templateSource || undefined, templateFile: templateFile || undefined };
     for (const r of roles) {
-        if (r.swatch) label[r.role] = { swatch: r.swatchId, name: r.swatch, score: r.score, threshold: r.threshold, readable: r.readable };
+        if (r.swatch) label[r.role] = { swatch: r.swatchId, name: r.swatch, score: r.score, threshold: r.threshold, readable: r.readable,
+            keptTemplate: r.keptTemplate || undefined };
     }
     try { frame.insertLabel(TEXT_COLOR_LABEL, JSON.stringify(label)); } catch (e) {}
+}
+
+function readTextColorLabel(frame) {
+    try { return JSON.parse(frame.extractLabel(TEXT_COLOR_LABEL) || "null"); } catch (e) { return null; }
+}
+
+// PURE. A score with its unit: "Lc 52" (APCA) or "4.2:1" (WCAG 2).
+function contrastText(score, method) {
+    return method === "apca" ? `Lc ${score}` : `${score}:1`;
 }
 
 // PURE. "low text contrast" warnings from a stored label (v2), [] otherwise.
 function lowContrastWarnings(label) {
     if (!label || label.v !== 2) return [];
     return ["headline", "subline"].filter((k) => label[k] && label[k].readable === false)
-        .map((k) => `low text contrast — ${k} ${label[k].name} reaches ${label[k].score}:1 in its weakest part (needs ${label[k].threshold}:1); best of the selected colours`);
+        .map((k) => `low text contrast — ${k} ${label[k].name} reaches ${contrastText(label[k].score, label.method)} in its weakest part (needs ${contrastText(label[k].threshold, label.method)}); best of the selected colours`);
+}
+
+// PURE. sRGB (0–255) for an InDesign colour's space + colorValue, or null.
+// `space` is matched by name as well as by enum value: UXP returns enums in
+// different shapes across InDesign builds (object, number, string), so an
+// `===` against ColorSpace.RGB alone is not reliable.
+function colorValueToRgb(space, values, enums, toRgb) {
+    const v = Array.from(values || [], Number);
+    if (!v.length || !v.every(isFinite)) return null;
+    // A primitive (number / string) form of an enum, or null for a plain
+    // object — String() of any two objects is the same "[object Object]".
+    const prim = (x) => {
+        if (x === null || x === undefined) return null;
+        const p = typeof x === "object" && typeof x.valueOf === "function" ? x.valueOf() : x;
+        return typeof p === "object" ? null : String(p);
+    };
+    const is = (k) => {
+        const e = enums && enums[k];
+        if (e !== undefined) {
+            if (space === e) return true;
+            const a = prim(space), b = prim(e);
+            if (a !== null && a === b) return true;
+        }
+        const p = prim(space);
+        return p !== null && new RegExp("(^|[^A-Z])" + k + "([^A-Z]|$)", "i").test(p);
+    };
+    if (is("CMYK") || (!is("RGB") && !is("LAB") && v.length === 4)) return toRgb("CMYK", v.map((x) => x / 100));
+    if (is("LAB")) return toRgb("LAB", [v[0] / 100, v[1], v[2]]);
+    if (is("RGB") || (v.length === 3 && v.every((x) => x >= 0 && x <= 255))) return v.slice(0, 3);
+    return null;
+}
+
+// The paragraph's CURRENT fill colour as sRGB (0–255): { rgb } or
+// { rgb: null, note } saying why not (None, gradient, unknown space, error),
+// so a failure shows up in the label instead of disappearing.
+// Paper → white; a tint is mixed with white.
+function paragraphColorRgb(para) {
+    try {
+        let c = para.fillColor;
+        if (!c || c.isValid === false) return { rgb: null, note: "no fill colour" };
+        let tint = Number(para.fillTint);
+        const kind = String((c.constructor && c.constructor.name) || "");
+        if (kind === "Tint") { tint = Number(c.tintValue); c = c.baseColor; }
+        if (kind === "Gradient") return { rgb: null, note: "gradient fill" };
+        const name = String(c.name || "");
+        if (name === "None") return { rgb: null, note: "fill None" };
+        let rgb = null;
+        if (name === "Paper") rgb = [255, 255, 255];
+        else {
+            const { ColorSpace } = indesign();
+            rgb = colorValueToRgb(c.space, c.colorValue, ColorSpace, textColorModules().palette.toRgb);
+            if (!rgb) return { rgb: null, note: `unreadable colour "${name}" (${kind}, space ${String(c.space)}, values ${JSON.stringify(Array.from(c.colorValue || []))})` };
+        }
+        if (tint >= 0 && tint < 100) rgb = rgb.map((x) => 255 - (255 - x) * (tint / 100));
+        return { rgb: rgb.map((x) => Math.round(Math.max(0, Math.min(255, x)))) };
+    } catch (e) {
+        return { rgb: null, note: "error: " + String((e && e.message) || e) };
+    }
+}
+
+// ---------- the template's ORIGINAL text colour ----------
+//
+// Recorded ONCE, when the INDD is created from the template (Generate /
+// Regenerate / Apply: recordTemplateColors on the freshly opened template
+// copy, BEFORE any text is replaced or coloured) — the only moment the source
+// template is certain. Every later run (Extend, re-colouring) reads it from
+// the label only, and a known colour is never overwritten.
+// INDDs generated before that (no label, or a label without a template
+// colour) don't record which template file — or which version of it — they
+// came from, and their current text colour may already be an automatic one.
+// Their original colour is therefore UNKNOWN (reason in the label + log; no
+// template preference: the best-scoring shared colour wins). Neither the
+// current text colour nor the template selected in the panel is used to guess.
+const isRgb = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((x) => Number.isFinite(Number(x)));
+const TEMPLATE_UNKNOWN = "original template colour unknown — ";
+
+// PURE. From the frame's label ONLY → { template: { role: rgb }, notes: { role: reason }, source: { role } }.
+// Known colours of every role in the label are kept (also of a role not on the
+// page right now), so rewriting the label never drops one.
+//   label: the frame's posterBatch.textColor label, or null
+//   roleNames: roles present on the page, e.g. ["headline", "subline"]
+function resolveTemplateColors(label, roleNames) {
+    const known = (label && label.template) || {};
+    const knownSource = (label && label.templateSource) || {};
+    const knownNotes = (label && label.templateNotes) || {};
+    const out = { template: {}, notes: {}, source: {} };
+    for (const role of Object.keys(known)) {
+        if (isRgb(known[role])) { out.template[role] = known[role].slice(0, 3).map(Number); out.source[role] = knownSource[role] || "label"; }
+    }
+    for (const role of roleNames) {
+        if (out.template[role]) continue;
+        const note = knownNotes[role] ? String(knownNotes[role]) : "";
+        out.notes[role] = note.indexOf(TEMPLATE_UNKNOWN) === 0 ? note
+            : note ? TEMPLATE_UNKNOWN + `not readable in the template (${note})`
+            : !label ? TEMPLATE_UNKNOWN + "no text-colour label (INDD from an earlier plugin version): its current colour may already be automatic and its source template is not recorded"
+            : label.template ? TEMPLATE_UNKNOWN + "not recorded for this line when the INDD was created"
+            : TEMPLATE_UNKNOWN + "label from an earlier plugin version has no template colour, and its source template is not recorded";
+        out.source[role] = "unknown";
+    }
+    return out;
+}
+
+// Generate: records the template's text colour (headline = 1st non-empty
+// paragraph, subline = 2nd) on every headline frame of the FRESHLY OPENED
+// template copy — before populateDocument() or Auto Text Color change it.
+// A label the template itself already carries keeps its known colours (only
+// missing ones are added); its per-role results are dropped (they belong to
+// another image). Never throws.
+//   readColor: tests only (default paragraphColorRgb)
+// → number of frames labelled
+function recordTemplateColors(doc, templateName, readColor) {
+    const read = readColor || paragraphColorRgb;
+    let n = 0;
+    for (let p = 0; p < doc.pages.length; p++) {
+        try {
+            const frame = findHeadlineFrame(doc.pages.item(p));
+            if (!frame) continue;
+            const story = frame.parentStory;
+            const idx = nonEmptyParagraphs(story);
+            const prev = readTextColorLabel(frame);
+            const kept = resolveTemplateColors(prev, []);
+            const template = kept.template, source = kept.source;
+            const notes = Object.assign({}, prev && prev.templateNotes);
+            for (const [role, i] of [["headline", idx[0]], ["subline", idx[1]]]) {
+                if (i === undefined || template[role]) continue;
+                const c = read(story.paragraphs.item(i));
+                if (c && isRgb(c.rgb)) { template[role] = c.rgb.slice(0, 3).map(Number); source[role] = "template"; delete notes[role]; }
+                else notes[role] = (c && c.note) || "unreadable";
+            }
+            frame.insertLabel(TEXT_COLOR_LABEL, JSON.stringify({ v: 2, template: Object.keys(template).length ? template : undefined,
+                templateSource: Object.keys(source).length ? source : undefined, templateNotes: Object.keys(notes).length ? notes : undefined,
+                templateFile: templateName || (prev && prev.templateFile) || undefined }));
+            n++;
+        } catch (e) {}
+    }
+    return n;
+}
+
+// PURE. ONE colour for headline + subline — never different colours. Chosen
+// jointly on the roles that could be measured (textcolor.js
+// chooseTextColorForRoles, each role with its own APCA minimum) and given to
+// EVERY role, also to one whose lines couldn't be measured (readable: null,
+// logged as not measured). No colour readable on both → the best shared colour
+// anyway (readable: false → Review warning). Nothing measurable → no colour
+// (both lines unchanged, Review warning).
+//   color: textcolor.js; measured: [{ role, pi, zones, threshold }]; unmeasured: [{ role, pi, error }]
+// → { swatch | null, entries: [{ role, pi, … log fields }] } in headline, subline order
+function planSharedTextColor(color, measured, unmeasured, swatches, method, template) {
+    const order = (a, b) => a.pi - b.pi;
+    const pick = measured.length ? color.chooseTextColorForRoles(measured, swatches, { method, preferred: [template.headline, template.subline] }) : null;
+    if (!pick) {
+        return { swatch: null, entries: unmeasured.concat(measured).sort(order)
+            .map((u) => ({ role: u.role, pi: u.pi, error: u.error || "no selected colour", noneMeasured: true })) };
+    }
+    const ranking = pick.ranking.slice(0, 3).map((x) => `${x.swatch.name} margin ${x.margin}`);
+    const entries = measured.map((m) => {
+        const s = pick.roles.find((x) => x.role === m.role);
+        return { role: m.role, pi: m.pi, swatch: pick.swatch.name, swatchId: pick.swatch.id, score: s.score, overall: s.overall,
+            threshold: s.threshold, readable: s.readable, keptTemplate: pick.keptTemplate, method: pick.method,
+            weakest: s.weakest, zones: m.zones.length, shared: true, ranking };
+    }).concat(unmeasured.map((u) => ({ role: u.role, pi: u.pi, swatch: pick.swatch.name, swatchId: pick.swatch.id, readable: null,
+        method: pick.method, shared: true, notMeasured: u.error, ranking })));
+    return { swatch: pick.swatch, entries: entries.sort(order) };
 }
 
 // Auto Text Color for every planned page of an open document. Headline (1st
-// non-empty paragraph) and subline (2nd) are decided SEPARATELY, each on its
-// own visible glyph lines (roleLineBoxes), weakest-zone scoring
-// (textcolor.js chooseTextColorByZones). The best selected colour is always
-// applied; below the readability threshold it is ALSO reported (readable:
+// non-empty paragraph) and subline (2nd) are measured on their own visible
+// glyph lines (roleLineBoxes), weakest-zone scoring, each against its own
+// minimum — and get ONE shared colour (planSharedTextColor). The best shared
+// colour is always applied; below a minimum it is ALSO reported (readable:
 // false → a Review warning).
 //   swatches: the designer's selected palette swatches (colorpalette.js)
 //   options.waitForExtension: page indices (0-based) whose image still needs
 //     Image Extension — skipped here; they get their colour after Extend
+//   options.method: contrast model, "apca" (default) | "wcag2" (textcolor.js)
+// The template's original colour (label only, resolveTemplateColors) is the
+// preferred colour: kept while readable (keptTemplate). Unknown → no preference.
 // Returns [{ layout, roles: [{ role, swatch, score, overall, threshold,
-//   readable, weakest, ranking, error }], error, pending }] — never throws.
+//   readable, keptTemplate, method, weakest, ranking, notMeasured, error,
+//   templateSource, templateNote }], error, pending }] — never throws. A
+//   module that failed to load is reported as one { error } entry instead of
+//   an empty list, so it shows in the log.
 async function autoTextColorForDocument(doc, plan, swatches, options) {
     const waiting = (options && options.waitForExtension) || new Set();
     const results = [];
+    if (!swatches || !swatches.length) return results;
     const mods = textColorModules();
-    if (!mods || !swatches || !swatches.length) return results;
+    if (!mods) return [{ layout: "all pages", error: "colorpalette.js / textcolor.js failed to load" }];
+    const method = (options && options.method) || mods.color.DEFAULT_METHOD;
     for (const pg of plan.pages) {
         const page = doc.pages.item(pg.index);
         const frame = findHeadlineFrame(page);
@@ -3141,23 +3350,36 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
             const { image, pageBounds } = await renderPageBehindText(doc, page, [frame]);
             const sx = image.width / (pageBounds[3] - pageBounds[1]), sy = image.height / (pageBounds[2] - pageBounds[0]);
             const toPx = (b) => ({ x: (b[1] - pageBounds[1]) * sx, y: (b[0] - pageBounds[0]) * sy, width: (b[3] - b[1]) * sx, height: (b[2] - b[0]) * sy });
-            const roles = [];
+            // The template's ORIGINAL colour per role — from the label only.
+            const previous = readTextColorLabel(frame);
+            const resolved = resolveTemplateColors(previous, roleDefs.map(([r]) => r));
+            const templateInfo = (role) => ({ templateSource: resolved.source[role], templateNote: resolved.notes[role] || undefined });
+            const measured = [];
+            const unmeasured = [];
             for (const [role, pi] of roleDefs) {
                 try {
                     const zones = mods.color.sampleZones(image, roleLineBoxes(frame, pi).map(toPx));
                     let size = 0;
                     try { size = Number(story.paragraphs.item(pi).characters.item(0).pointSize); } catch (e) {}
-                    const best = mods.color.chooseTextColorByZones(zones, swatches, mods.color.readabilityThreshold(size));
-                    if (!best) { roles.push({ role, error: "no visible text lines" }); continue; }
-                    applyTextColor(doc, frame, pi, best.swatch);
-                    roles.push({ role, swatch: best.swatch.name, swatchId: best.swatch.id, score: best.score, overall: best.overall,
-                        threshold: best.threshold, readable: best.readable, weakest: best.weakest, zones: zones.length,
-                        ranking: best.ranking.slice(0, 3).map((x) => `${x.swatch.name} ${x.score}`) });
+                    if (!zones.length) { unmeasured.push({ role, pi, error: "no visible text lines" }); continue; }
+                    measured.push({ role, pi, zones, threshold: mods.color.readabilityThreshold(size, method) });
                 } catch (e) {
-                    roles.push({ role, error: String((e && e.message) || e) }); // template colour stays for this role
+                    unmeasured.push({ role, pi, error: String((e && e.message) || e) });
                 }
             }
-            writeTextColorLabel(frame, roles);
+            const shared = planSharedTextColor(mods.color, measured, unmeasured, swatches, method, resolved.template);
+            const roles = [];
+            for (const e of shared.entries) {
+                let entry = Object.assign({}, e);
+                delete entry.pi;
+                if (shared.swatch && !e.error) {
+                    try { applyTextColor(doc, frame, e.pi, shared.swatch); } catch (err) { entry = { role: e.role, error: String((err && err.message) || err) }; }
+                }
+                roles.push(Object.assign(entry, templateInfo(e.role)));
+            }
+            writeTextColorLabel(frame, roles, Object.keys(resolved.template).length ? resolved.template : null, method,
+                Object.keys(resolved.notes).length ? resolved.notes : null, Object.keys(resolved.source).length ? resolved.source : null,
+                previous && previous.templateFile);
             results.push({ layout, roles });
         } catch (e) {
             results.push({ layout, error: String((e && e.message) || e) }); // template colour stays
@@ -3170,8 +3392,11 @@ async function autoTextColorForDocument(doc, plan, swatches, options) {
 function textColorLogLine(r) {
     if (r.pending) return `${r.layout}: waits for Image Extension`;
     if (r.error) return `${r.layout}: kept template colour (${r.error})`;
-    return `${r.layout}: ` + r.roles.map((x) => x.error ? `${x.role} kept template colour (${x.error})`
-        : `${x.role} ${x.swatch} (weakest-zone contrast ${x.score}; overall P10 ${x.overall}; needs ${x.threshold}` +
+    const tmpl = (x) => x.templateNote ? ` {${x.templateNote}}` : "";
+    return `${r.layout}: ` + r.roles.map((x) => x.error ? `${x.role} colour unchanged (${x.error})${tmpl(x)}`
+        : x.notMeasured ? `${x.role} ${x.swatch} [same colour for headline + subline] (readability not measured: ${x.notMeasured})${tmpl(x)}`
+        : `${x.role} ${x.swatch}${x.shared ? " [same colour for headline + subline]" : ""}${x.keptTemplate ? (x.readable ? " (template colour, readable)" : " (template colour, near-tie — nothing readable)") : ""}${tmpl(x)} (${x.method === "apca" ? "APCA" : "WCAG 2"} ` +
+            `weakest-zone contrast ${contrastText(x.score, x.method)}; overall P10 ${x.overall}; needs ${contrastText(x.threshold, x.method)}` +
             `${x.readable ? "" : " — LOW"}; ranking ${x.ranking.join(" · ")})`).join(" | ");
 }
 
@@ -3180,8 +3405,12 @@ function textColorWarnings(results) {
     const out = [];
     for (const r of results || []) {
         for (const x of r.roles || []) {
-            if (x.swatch && !x.readable) out.push(`WARNING ${r.layout}: ${lowContrastWarnings({ v: 2, [x.role]: { name: x.swatch, score: x.score, threshold: x.threshold, readable: false } })[0]}`);
+            if (x.swatch && x.readable === false) out.push(`WARNING ${r.layout}: ${lowContrastWarnings({ v: 2, method: x.method, [x.role]: { name: x.swatch, score: x.score, threshold: x.threshold, readable: false } })[0]}`);
         }
+        const coloured = (r.roles || []).filter((x) => x.swatch), failed = (r.roles || []).filter((x) => x.error);
+        const why = failed.map((x) => `${x.role}: ${x.error}`).join("; ");
+        if (coloured.length && failed.length) out.push(`WARNING ${r.layout}: headline and subline may not have the same colour — ${coloured[0].swatch} could not be applied to ${why}`);
+        else if (!coloured.length && failed.length) out.push(`WARNING ${r.layout}: text colour not checked — ${why}; colours unchanged`);
     }
     return out;
 }
@@ -3202,7 +3431,7 @@ function summarizeTextColors(results) {
     if (!coloured.length && !pending) return null;
     const roles = coloured.flatMap((r) => r.roles.filter((x) => x.swatch));
     return { names: [...new Set(roles.map((x) => x.swatch))], pages: coloured.length,
-        lowContrast: roles.filter((x) => !x.readable).length, waitingForExtension: pending };
+        lowContrast: roles.filter((x) => x.readable === false).length, waitingForExtension: pending };
 }
 
 // "danis" / "service" for a prepared template path (same rule as Render).
@@ -3607,13 +3836,112 @@ async function writeLog(logLines, logPath) {
     await fileEntry.write(logLines.join("\n") + "\n");
 }
 
+// ---------- generation history (generation_log.csv + generation_history.csv) ----------
+//
+// Every Generate / Regenerate / Apply is ADDED to generation_log.csv — same
+// six columns as before, plus run_id and run_type at the end. So the file
+// keeps the full history, and each row says which run it came from.
+// Size: when the file would grow past GENERATION_LOG.maxBytes, the existing
+// rows are moved to logs/generation_log_<first run>_to_<last run>.csv and a
+// new generation_log.csv starts. Nothing is deleted.
+// Catalogue: generation_history.csv has ONE row per run (time, type,
+// products, counts) — the short overview; run_id finds the detail rows.
+const GENERATION_LOG = {
+    file: "generation_log.csv",
+    history: "generation_history.csv",
+    archiveFolder: "logs",
+    maxBytes: 5 * 1024 * 1024,
+    runColumns: ["run_id", "run_type"],
+    historyHeader: "run_id,started,run_type,products,generated,failed,with_warnings,log_rows",
+};
+
+// PURE. "20261119-161532-042" (local time, to the millisecond) — sorts by time.
+function newRunId(date) {
+    const d = date || new Date();
+    const p = (n, w) => String(n).padStart(w || 2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
+}
+
+// PURE. A run's log lines (logLines[0] = header) with run_id + run_type
+// added to every line: { header, rows: [string] }.
+function tagRunLines(logLines, runId, runType) {
+    const lines = logLines || [];
+    return {
+        header: (lines[0] || "timestamp,headline,page_label,output_file,status,message") + "," + GENERATION_LOG.runColumns.join(","),
+        rows: lines.slice(1).filter((l) => String(l).length).map((l) => `${l},${csvCell(runId)},${csvCell(runType)}`),
+    };
+}
+
+// PURE. How to add `rows` to the existing log text (null = no file yet):
+// { text, archive: null | { text, name, reason } }. The existing rows are
+// archived when the header differs (a file from before this change) or the
+// file would grow past maxBytes.
+function planGenerationLogAppend(existing, header, rows, newRunIdValue, maxBytes) {
+    const add = rows.length ? rows.join("\n") + "\n" : "";
+    if (existing === null || existing === undefined || !String(existing).trim()) return { text: header + "\n" + add, archive: null };
+    const old = String(existing).replace(/\n?$/, "\n");
+    const lines = old.split("\n").filter((l) => l.length);
+    const limit = maxBytes || GENERATION_LOG.maxBytes;
+    let reason = "";
+    if (lines[0] !== header) reason = "older log format";
+    else if (old.length + add.length > limit) reason = `over ${Math.round(limit / 1024 / 1024)} MB`;
+    if (!reason) return { text: old + add, archive: null };
+    // run ids of the archived rows (the next-to-last column), for the file name
+    const ids = reason === "older log format" ? [] : lines.slice(1).map((l) => l.split(",").slice(-2)[0]).filter(Boolean);
+    const name = ids.length ? `generation_log_${ids[0]}_to_${ids[ids.length - 1]}.csv` : `generation_log_before_${newRunIdValue}.csv`;
+    return { text: header + "\n" + add, archive: { text: old, name, reason } };
+}
+
+// PURE. The generation_history.csv row of one run.
+function historyLine(runId, started, runType, products, result, logRows) {
+    const generated = (result && result.generated) || [];
+    const failed = result && Array.isArray(result.failed) ? result.failed.length : Number((result && result.errorCount) || 0);
+    const withWarnings = generated.filter((g) => g && g.warnings && g.warnings.length).length;
+    return [runId, started, runType, (products || []).map(csvCell).join(" | "), generated.length, failed, withWarnings, logRows]
+        .map(csvCell).join(",");
+}
+
+async function readTextIfExists(path) {
+    try {
+        const entry = await require("uxp").storage.localFileSystem.getEntryWithUrl(fileUrl(path));
+        return String(await entry.read());
+    } catch (e) {
+        return null;
+    }
+}
+
+// Adds one run to generation_log.csv and generation_history.csv in the
+// output folder. Returns { runId, rows, archived: name | null, reason }.
+// Throws only if a file can't be written (the caller reports it).
+async function recordGenerationRun(outputRoot, result, runType, products) {
+    const root = String(outputRoot).replace(/\/+$/, "");
+    const runId = newRunId();
+    const started = new Date().toISOString();
+    const { header, rows } = tagRunLines(result && result.logLines, runId, runType);
+    const logPath = `${root}/${GENERATION_LOG.file}`;
+    const plan = planGenerationLogAppend(await readTextIfExists(logPath), header, rows, runId);
+    if (plan.archive) {
+        // Archive first: if this fails, the existing log is left untouched.
+        await ensureFolder(`${root}/${GENERATION_LOG.archiveFolder}`);
+        await writeLog([plan.archive.text.replace(/\n$/, "")], `${root}/${GENERATION_LOG.archiveFolder}/${plan.archive.name}`);
+    }
+    await writeLog([plan.text.replace(/\n$/, "")], logPath);
+    const histPath = `${root}/${GENERATION_LOG.history}`;
+    const hist = await readTextIfExists(histPath);
+    const line = historyLine(runId, started, runType, products, result, rows.length);
+    const histText = hist && hist.trim() ? hist.replace(/\n?$/, "\n") + line : GENERATION_LOG.historyHeader + "\n" + line;
+    await writeLog([histText], histPath);
+    return { runId, rows: rows.length, archived: plan.archive ? plan.archive.name : null, reason: plan.archive ? plan.archive.reason : "" };
+}
+
 module.exports = {
     checkAudiFont, generateIndds, exportFromIndds, openIndd, inddPathFor, pathExists,
     isInddOpen, inddOpenState, closeIndd, backupIndds, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
     addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds,
     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
-    lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine,
+    lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb, resolveTemplateColors, recordTemplateColors, planSharedTextColor, TEXT_COLOR_CONFIG,
+    csvCell, newRunId, tagRunLines, planGenerationLogAppend, historyLine, recordGenerationRun, GENERATION_LOG,
     capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
     checkExtensionBackend, EXTENSION_ENGINE, extensionBackendConfig,
