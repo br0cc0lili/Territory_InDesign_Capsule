@@ -296,11 +296,115 @@ async function applyTileOutput (compositeBytes, outputBytes, working, tiles, ind
   return { composite: await comp.deflateLevel(1).getBufferAsync(Jimp.MIME_PNG), outputSize: { width: W, height: H }, outputScale: Math.round(sx * 10000) / 10000 }
 }
 
-/** The finished composite as the result JPEG (exactly working.size). */
-async function finalImage (compositeBytes, working) {
+// ---------- seam matching ----------
+//
+// The Expand Image node re-renders the protected photo area with a small tonal
+// drift (measured −5 … +14 levels per edge, varying per image), and the generated
+// pixels continue THAT version. The composite deliberately keeps the exact original
+// photo, so the drift shows as a straight line at the photo edge. matchSeams()
+// removes it deterministically, without a new generation:
+//   per photo edge, per position along the edge: offset = mean(photo band) − mean(generated band)
+//   (SEAM.sample px on each side), smoothed along the edge (SEAM.smooth px), clamped
+//   (SEAM.maxOffset levels); added to the GENERATED pixels only, fading out with a cosine
+//   over SEAM.fade px (half the extension depth, within [minFade, maxFade]).
+// Photo pixels are never changed (so nothing changes under the original Image layer's
+// edge either); where two edges meet the corrections are averaged by weight.
+const SEAM = { sample: 8, smooth: 48, maxOffset: 24, minFade: 24, maxFade: 160 }
+
+/** In-place seam correction of an RGBA bitmap at working size. Returns per-edge stats. */
+function matchSeams (bitmap, working) {
+  const W = bitmap.width; const H = bitmap.height; const d = bitmap.data
+  const i0 = working.inset; const sx = i0.left; const sy = i0.top; const sw = working.source.width; const sh = working.source.height
+  const corr = new Float32Array(W * H * 3)
+  const wsum = new Float32Array(W * H)
+  const stats = []
+  const px = (x, y) => (y * W + x) * 4
+  // one edge: positions along it, photo / generated sample bands, then a fade into the generated side
+  const edge = (side, len, at, depth) => {
+    if (depth <= 0) return
+    // each side's value AT the edge: the near and far halves of its band give the local
+    // trend, extrapolated to the edge (so the image's own gradient is not mistaken for a step)
+    const K = Math.max(2, Math.min(SEAM.sample, depth) & ~1); const h = K / 2
+    const off = new Float32Array(len * 3)
+    for (let p = 0; p < len; p++) {
+      const pn = [0, 0, 0]; const pf = [0, 0, 0]; const gn = [0, 0, 0]; const gf = [0, 0, 0]
+      for (let k = 0; k < K; k++) {
+        const a = px(...at(p, -1 - k)); const b = px(...at(p, k))
+        const P = k < h ? pn : pf; const G = k < h ? gn : gf
+        for (let c = 0; c < 3; c++) { P[c] += d[a + c]; G[c] += d[b + c] }
+      }
+      for (let c = 0; c < 3; c++) {
+        const p0 = (1.5 * pn[c] - 0.5 * pf[c]) / h; const g0 = (1.5 * gn[c] - 0.5 * gf[c]) / h
+        off[p * 3 + c] = p0 - g0
+      }
+    }
+    // smooth along the edge (box filter via prefix sums) and clamp
+    const R = SEAM.smooth; const sm = new Float32Array(len * 3); const pre = new Float64Array((len + 1) * 3)
+    for (let p = 0; p < len; p++) for (let c = 0; c < 3; c++) pre[(p + 1) * 3 + c] = pre[p * 3 + c] + off[p * 3 + c]
+    const mean = [0, 0, 0]
+    for (let p = 0; p < len; p++) {
+      const a = Math.max(0, p - R); const b = Math.min(len, p + R + 1)
+      for (let c = 0; c < 3; c++) {
+        const v = Math.max(-SEAM.maxOffset, Math.min(SEAM.maxOffset, (pre[b * 3 + c] - pre[a * 3 + c]) / (b - a)))
+        sm[p * 3 + c] = v; mean[c] += v / len
+      }
+    }
+    const fade = Math.min(depth, Math.max(SEAM.minFade, Math.min(SEAM.maxFade, Math.round(depth / 2))))
+    for (let t = 0; t < fade; t++) {
+      const w = 0.5 * (1 + Math.cos(Math.PI * t / fade))
+      for (const [x, y, p] of side(t)) {
+        const q = y * W + x
+        wsum[q] += w
+        for (let c = 0; c < 3; c++) corr[q * 3 + c] += sm[p * 3 + c] * w
+      }
+    }
+    stats.push({ edge: edgeName, meanOffset: mean.map((v) => Math.round(v * 10) / 10), fade })
+  }
+  let edgeName = ''
+  const clampX = (x) => Math.max(sx, Math.min(sx + sw - 1, x))
+  const clampY = (y) => Math.max(sy, Math.min(sy + sh - 1, y))
+  // rows / columns of generated pixels at distance t from each photo edge (with the edge position they take their offset from)
+  const row = (y, x0, x1, toP) => { const out = []; for (let x = x0; x < x1; x++) out.push([x, y, toP(x)]); return out }
+  const col = (x, y0, y1, toP) => { const out = []; for (let y = y0; y < y1; y++) out.push([x, y, toP(y)]); return out }
+  if (i0.bottom > 0) {
+    edgeName = 'bottom'
+    edge((t) => row(sy + sh + t, 0, W, (x) => clampX(x) - sx), sw, (p, k) => [sx + p, sy + sh + k], i0.bottom)
+  }
+  if (i0.top > 0) {
+    edgeName = 'top'
+    edge((t) => row(sy - 1 - t, 0, W, (x) => clampX(x) - sx), sw, (p, k) => [sx + p, sy - 1 - k], i0.top)
+  }
+  if (i0.right > 0) {
+    edgeName = 'right'
+    edge((t) => col(sx + sw + t, 0, H, (y) => clampY(y) - sy), sh, (p, k) => [sx + sw + k, sy + p], i0.right)
+  }
+  if (i0.left > 0) {
+    edgeName = 'left'
+    edge((t) => col(sx - 1 - t, 0, H, (y) => clampY(y) - sy), sh, (p, k) => [sx - 1 - k, sy + p], i0.left)
+  }
+  // apply to generated pixels only (the photo rectangle is never written)
+  for (let y = 0; y < H; y++) {
+    const inRows = y >= sy && y < sy + sh
+    for (let x = 0; x < W; x++) {
+      const q = y * W + x
+      if (!wsum[q] || (inRows && x >= sx && x < sx + sw)) continue
+      const n = Math.max(1, wsum[q]); const o = q * 4
+      for (let c = 0; c < 3; c++) d[o + c] = Math.max(0, Math.min(255, Math.round(d[o + c] + corr[q * 3 + c] / n)))
+    }
+  }
+  return stats
+}
+
+/**
+ * The finished composite as the result JPEG (exactly working.size), seams matched.
+ * Returns the JPEG bytes; options.stats (an array) receives the per-edge corrections.
+ */
+async function finalImage (compositeBytes, working, options) {
   const Jimp = jimp()
   const comp = await Jimp.read(Buffer.from(compositeBytes))
   if (comp.bitmap.width !== working.size.width || comp.bitmap.height !== working.size.height) throw new Error('composite has the wrong size')
+  const stats = matchSeams(comp.bitmap, working)
+  if (options && Array.isArray(options.stats)) options.stats.push(...stats)
   return comp.quality(JPEG_QUALITY).getBufferAsync(Jimp.MIME_JPEG)
 }
 
@@ -365,6 +469,6 @@ module.exports = {
   JOB_ID, JOB_PREFIX, WORK_PREFIX, RESULT_PREFIX, READ_URL_SECONDS, RESULT_URL_SECONDS, KEEP_HOURS, MAX_JOB_MINUTES, MAX_FINISH_ATTEMPTS, ENGINE,
   DEFAULT_OUTPUT_HOSTS, canvasMath,
   newJobId, jobPath, workPath, resultPath, extensionConfig, buildExtensionBatch, allowedOutputUrl, outputUrlFromView,
-  MAX_TILES, MAX_INPUT_BYTES, knownRects, initialComposite, encodeInputJpeg, composeTile, applyTileOutput, finalImage, startTile,
+  MAX_TILES, MAX_INPUT_BYTES, SEAM, knownRects, initialComposite, encodeInputJpeg, composeTile, applyTileOutput, matchSeams, finalImage, startTile,
   downloadOutput, cleanupOld
 }

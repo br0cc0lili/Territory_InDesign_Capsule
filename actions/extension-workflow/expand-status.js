@@ -183,15 +183,16 @@ async function main (params, deps) {
 
   // 3. all tiles done: the composite is the result
   const path = xw.resultPath(jobId)
+  const seams = []
   try {
-    await files.write(path, await xw.finalImage(await files.read(record.composite), record.working))
+    await files.write(path, await xw.finalImage(await files.read(record.composite), record.working, { stats: seams }))
   } catch (e) {
     return retry(`could not store the result: ${clean(e && e.message)}`)
   }
   await removeAll(files, record.workFiles, logger)
-  const done = Object.assign({}, record, { state: 'done', status: 'completed', result: path, finishedAt: new Date(now).toISOString() })
+  const done = Object.assign({}, record, { state: 'done', status: 'completed', result: path, seams, finishedAt: new Date(now).toISOString() })
   await save(done)
-  logger.info(`expand-status: job ${jobId} done: ${tiles.length} run(s) (${(done.batches || []).join(', ')}) -> ${record.working.size.width}x${record.working.size.height}`)
+  logger.info(`expand-status: job ${jobId} done: ${tiles.length} run(s) (${(done.batches || []).join(', ')}) -> ${record.working.size.width}x${record.working.size.height}, seams ${JSON.stringify(seams)}`)
   try { return await succeeded(done) } catch (e) { return errorResponse(502, 'result URL unavailable — try again', logger) }
 }
 

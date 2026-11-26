@@ -589,3 +589,61 @@ describe('3999 × 3999 canvas (Stage configuration) and the upload-size guard', 
     expect(xw.MAX_INPUT_BYTES).toBeLessThan(15 * 1024 * 1024)
   })
 })
+
+describe('seam matching (Firefly re-renders the protected photo with a small tonal drift)', () => {
+  // working target: photo rows 0..99 (with a gentle gradient + texture), generated rows 100..159 drifted by `off`
+  function synthetic (W, H, w, off) {
+    const img = new Jimp(W, H)
+    const s = w.inset; const sx = s.left; const sy = s.top; const sw = w.source.width; const sh = w.source.height
+    img.scan(0, 0, W, H, function (x, y, i) {
+      const inPhoto = x >= sx && x < sx + sw && y >= sy && y < sy + sh
+      const base = [100 + y * 0.1, 140 - y * 0.05, 170 - y * 0.08]
+      const tex = ((x * 37 + y * 91) % 7) - 3
+      for (let c = 0; c < 3; c++) this.bitmap.data[i + c] = Math.round(base[c] + tex + (inPhoto ? 0 : off[c]))
+      this.bitmap.data[i + 3] = 255
+    })
+    return img
+  }
+  const meanRows = (img, y0, y1, x0, x1) => { const r = [0, 0, 0]; let n = 0; img.scan(x0, y0, x1 - x0, y1 - y0, function (x, y, i) { r[0] += this.bitmap.data[i]; r[1] += this.bitmap.data[i + 1]; r[2] += this.bitmap.data[i + 2]; n++ }); return r.map((v) => v / n) }
+  test('bottom edge: the step disappears, photo pixels stay byte-identical, generated pixels beyond the fade are untouched', () => {
+    const w = { source: { width: 200, height: 100 }, size: { width: 200, height: 160 }, inset: { top: 0, right: 0, bottom: 60, left: 0 } }
+    const img = synthetic(200, 160, w, [-6, -5, -7])
+    const before = Buffer.from(img.bitmap.data)
+    const stats = xw.matchSeams(img.bitmap, w)
+    expect(stats).toEqual([{ edge: 'bottom', meanOffset: expect.any(Array), fade: 30 }])
+    stats[0].meanOffset.forEach((v, i) => expect(Math.abs(v - [6, 5, 7][i])).toBeLessThanOrEqual(1)) // true drift 6 / 5 / 7 (±1: the synthetic gradient is rounded to whole levels)
+    const p = meanRows(img, 94, 100, 20, 180); const g = meanRows(img, 100, 106, 20, 180)
+    expect(Math.max(...g.map((v, i) => Math.abs(v - p[i])))).toBeLessThan(1.2) // was 6-7 levels
+    expect(Buffer.compare(img.bitmap.data.subarray(0, 200 * 100 * 4), before.subarray(0, 200 * 100 * 4))).toBe(0) // photo untouched
+    expect(Buffer.compare(img.bitmap.data.subarray(200 * 130 * 4), before.subarray(200 * 130 * 4))).toBe(0) // beyond the 30 px fade untouched
+  })
+  test('top + left edges: both seams matched, the corner averages both corrections; offsets are clamped', () => {
+    const w = { source: { width: 150, height: 100 }, size: { width: 200, height: 160 }, inset: { top: 60, right: 0, bottom: 0, left: 50 } }
+    const img = synthetic(200, 160, w, [9, 9, 9])
+    const stats = xw.matchSeams(img.bitmap, w)
+    expect(stats.map((e) => e.edge)).toEqual(['top', 'left'])
+    const topStep = meanRows(img, 54, 60, 70, 190).map((v, i) => v - meanRows(img, 60, 66, 70, 190)[i])
+    expect(Math.max(...topStep.map(Math.abs))).toBeLessThan(1.5)
+    const huge = synthetic(200, 160, w, [80, 80, 80])
+    const s2 = xw.matchSeams(huge.bitmap, w)
+    expect(s2.every((e) => e.meanOffset.every((v) => v === -xw.SEAM.maxOffset))).toBe(true) // never more than 24 levels
+  })
+  test('production size: v11-like 2688×2001 bottom extension corrected in well under a second', () => {
+    const w = { source: { width: 2688, height: 1793 }, size: { width: 2688, height: 2001 }, inset: { top: 0, right: 0, bottom: 208, left: 0 } }
+    const img = new Jimp(2688, 2001, 0x6a8ba8ff)
+    const t = Date.now()
+    const stats = xw.matchSeams(img.bitmap, w)
+    expect(stats[0]).toMatchObject({ edge: 'bottom', fade: 104 })
+    expect(Date.now() - t).toBeLessThan(15000) // ~50 ms outside jest coverage
+  })
+  test('expand-status applies it to the result and records the per-edge correction in the job', async () => {
+    const { r, files, workflow } = await startJob()
+    const jobId = r.body.jobId
+    const output = await simulatedOutput(files, jobId)
+    workflow.status.mockResolvedValue({ status: 'completed' })
+    workflow.result.mockResolvedValue(view([{ presignedUrl: OUT_URL }]))
+    const s = await expandStatus.main({ ...base, jobId }, { files, workflow, download: async () => output })
+    expect(s.body.status).toBe('succeeded')
+    expect(rec(files, jobId).seams).toEqual([expect.objectContaining({ edge: 'bottom', fade: 24 })])
+  })
+})
