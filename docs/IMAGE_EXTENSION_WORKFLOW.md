@@ -340,3 +340,17 @@ three actions). `territory-app` is unaffected either way.
 * **Unchanged:** the planner, master reuse, the 3999 workflow, the plugin, the Image layer.
 * **Deployment:** the same two actions. Existing generated assets stay as they are until re-extended, or until a
   separately approved post-processing step.
+
+### 7a · Deployed and verified (2026-11-26)
+* **Stage:** `territory-app-extension/expand-image` and `expand-status` are now **v0.0.4**, deployed from `dev/extension-seam-fix` at `d4fac74` (= `e12a65f` + the seam fix).
+  * The other 17 actions are unchanged.
+  * Non-generating smoke tests: probe = 3999 canvas, configured, tiling; 401 without the key; 400 for a malformed job or plan; 404 for an unknown job.
+  * The deployed status action calls `matchSeams` before the result is stored. The deployed code contains no direct AI endpoints.
+* **Non-AI version of an existing generation** (`tools/dev/make-seam-version.js`):
+  * Writes `…_v012.jpg` + `.json` next to v11: the same pixels with the seam matching applied, plus the same plan, readable name and geometry.
+  * Metadata: `aiGeneration: false`, `generationMode: "seam_match"`, `derivedFrom` (v11 and its checksums), `postProcess` (function, commit, per-edge correction). The AI provenance stays the original Creative Workflow run.
+  * It never overwrites a file, and v11 stays byte-identical.
+* **"Use Existing Extension"** picks v12, because it is the newest valid version of the plan. On a disposable copy of the Ski INDD, the plugin's `extendProductImage(…, "use_existing")` applied v12:
+  * 0 new generations, no network calls;
+  * the strip sits at exactly the v11 position, and the Image layer is identical;
+  * the edge step in the export dropped from 3.4 to 1.4 levels.
