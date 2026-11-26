@@ -1423,9 +1423,7 @@ function rememberPalette() {
 function textColorOptions() {
     if (!palette || !colorpalette) return null;
     const swatches = colorpalette.selectedSwatches(palette, paletteSelected);
-    // templatePaths: lets Auto Text Color recover the ORIGINAL template colour of
-    // INDDs coloured by an earlier plugin version (render.js resolveTemplateColors)
-    return swatches.length ? { swatches, templatePaths: templatePaths.slice() } : null;
+    return swatches.length ? { swatches } : null;
 }
 
 function renderPalette() {

@@ -277,12 +277,8 @@ function chooseTextColorByZones(zones, candidates, threshold, options) {
 //     (a small subline needs more contrast than a big headline)
 //   options: { method, preferred } as chooseTextColorByZones (preferred may be a
 //     list — headline's template colour first, then the subline's)
-//   options.fallback — what to do when NO colour is readable for every role:
-//     "none" (default, the team rule): the best margin wins (template near-tie as below)
-//     "template-headline": keep the template colour when it is readable on the
-//       headline role — the subline gets the Review warning instead
-//       of the headline switching to a colour that is less readable there
-//     (a per-role "separate" fallback is handled by the caller: render.js)
+// There is NO per-role fallback: when no colour is readable for every role the
+// best shared colour is still returned (readable: false → Review warning).
 // A colour's margin = min over roles of (score − threshold): how far its
 // WEAKEST role is above (≥ 0, readable everywhere) or below its minimum.
 // The best margin wins (ties: higher summed score). Template colour: kept
@@ -309,14 +305,10 @@ function chooseTextColorForRoles(roles, candidates, options) {
     }).sort((a, b) => b.margin - a.margin || b.total - a.total);
     const tmpl = matchingSwatch(swatches, options && options.preferred);
     const tr = tmpl && ranked.find((r) => r.swatch === tmpl);
-    const fallback = (options && options.fallback) || "none";
-    const nothingReadable = ranked[0].margin < 0;
-    const headlineOk = (r) => !!(r && r.roles.find((x) => x.role === "headline" && x.readable));
-    const kept = tr && (tr.margin >= 0 || (nothingReadable && ranked[0].margin - tr.margin <= PREFER.nearTie[method]) ||
-        (nothingReadable && fallback === "template-headline" && headlineOk(tr))) ? tr : null;
+    const kept = tr && (tr.margin >= 0 || (ranked[0].margin < 0 && ranked[0].margin - tr.margin <= PREFER.nearTie[method])) ? tr : null;
     const pick = kept || ranked[0];
     return { swatch: pick.swatch, method, margin: pick.margin, readable: pick.margin >= 0,
-        keptTemplate: !!kept && pick !== ranked[0], fallback: kept && pick !== ranked[0] && nothingReadable && fallback === "template-headline" && ranked[0].margin - tr.margin > PREFER.nearTie[method] ? fallback : undefined, roles: pick.roles,
+        keptTemplate: !!kept && pick !== ranked[0], roles: pick.roles,
         ranking: ranked.map((r) => ({ swatch: r.swatch, margin: r.margin, total: r.total })) };
 }
 
