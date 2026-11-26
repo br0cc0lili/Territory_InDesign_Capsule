@@ -633,13 +633,19 @@ const DIALOG_WIDTH = 440;
 function dialogSize(message, buttonCount, hasInput, entries) {
     const lines = String(message || "").split("\n")
         .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 46)), 0);
-    // Product-actions entries: headings, status lines, prompt box, details toggle.
+    // Product-actions entries: headings, status lines, prompt box, details toggle;
+    // compact entries (section, row, more, footer — collapsed groups count
+    // closed: the body scrolls when one is opened).
     let extra = 0, plainButtons = buttonCount;
     for (const e of entries || []) {
         if (e.header) { extra += 24; plainButtons--; }
         else if (e.status) { extra += e.status.length * 18 + 6; plainButtons--; }
         else if (e.prompt) { extra += 70; plainButtons--; }
         else if (e.details) { extra += 34; plainButtons--; }
+        else if (e.section) { extra += 26; plainButtons--; }
+        else if (e.row) { extra += 32; plainButtons--; }
+        else if (e.more) { extra += 22; plainButtons--; }
+        else if (e.footer) { extra += 34; plainButtons -= 2; } // + the close button, which sits in the footer
     }
     const height = (message ? 70 + lines * 18 : 60) + plainButtons * 34 + extra + (hasInput ? 96 : 0);
     return { width: DIALOG_WIDTH, height: Math.min(780, height) };
@@ -688,7 +694,112 @@ function showDialog(title, message, buttons, options) {
         };
         let inlineBox = null; // an inline prompt box (Product actions)
         const closeLabel = (options && options.closeLabel) || "Cancel";
-        for (const b of buttons.concat([{ label: closeLabel, value: null }])) {
+        // One button (full-width in the plain list, compact in rows / groups).
+        //   b.cw: runs a Creative Workflow (may use credits) → marked + tooltip
+        //   b.primary: the section's main action (filled)
+        const makeButton = (b, compact) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.textContent = b.label;
+            const cls = [];
+            if (b.danger) cls.push("danger");
+            if (compact) cls.push("dialog-compact");
+            if (b.primary) cls.push("dialog-primary");
+            if (b.cw) cls.push("dialog-cw");
+            if (cls.length) btn.className = cls.join(" ");
+            if (b.title || b.cw) btn.setAttribute("title", b.title || "Runs a Creative Workflow — may use credits");
+            btn.addEventListener("click", () => {
+                chosen = b.value;
+                if (textBox) text = String(textBox.value || "").trim();
+                if (inlineBox) text = String(inlineBox.value || "").trim();
+                try { dlg.close(b.value || "cancel"); } catch (e) { settle(); }
+            });
+            if (!b.cw) return btn;
+            const wrap = document.createElement("div"); // button + "Creative Workflow · credits" tag
+            wrap.className = "dialog-cw-wrap";
+            const tag = document.createElement("span");
+            tag.className = "dialog-cw-tag";
+            tag.textContent = "Creative Workflow · uses credits";
+            wrap.appendChild(btn);
+            wrap.appendChild(tag);
+            return wrap;
+        };
+        const detailsToggle = (textValue, into) => { // collapsed details; toggling doesn't close the dialog
+            const box = document.createElement("div");
+            box.className = "dialog-details";
+            box.textContent = textValue;
+            box.style.display = "none";
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.className = "dialog-details-toggle";
+            toggle.textContent = "View details ▸";
+            toggle.addEventListener("click", () => {
+                const open = box.style.display === "none";
+                box.style.display = open ? "" : "none";
+                toggle.textContent = open ? "Hide details ▾" : "View details ▸";
+            });
+            into.appendChild(toggle);
+            return box;
+        };
+        const footerClose = (buttons || []).some((b) => b && b.footer);
+        for (const b of buttons.concat(footerClose ? [] : [{ label: closeLabel, value: null }])) {
+            if (b.section) { // compact section heading with an optional note on the right
+                const h = document.createElement("div");
+                h.className = "dialog-section";
+                const name = document.createElement("span");
+                name.className = "dialog-section-name";
+                name.textContent = b.section;
+                h.appendChild(name);
+                if (b.note) {
+                    const note = document.createElement("span");
+                    note.className = "dialog-section-note " + (b.noteClass || "");
+                    note.textContent = b.note;
+                    h.appendChild(note);
+                }
+                buttonBox.appendChild(h);
+                continue;
+            }
+            if (b.row) { // compact buttons side by side (wrap on narrow windows)
+                const row = document.createElement("div");
+                row.className = "dialog-row";
+                for (const x of b.row) row.appendChild(makeButton(x, true));
+                buttonBox.appendChild(row);
+                continue;
+            }
+            if (b.more) { // collapsed group of compact buttons ("Advanced ▸", "More ▸")
+                const box = document.createElement("div");
+                box.className = "dialog-row dialog-more-body";
+                box.style.display = b.more.open ? "" : "none";
+                for (const x of b.more.items) box.appendChild(makeButton(x, true));
+                const toggle = document.createElement("button");
+                toggle.type = "button";
+                toggle.className = "dialog-details-toggle dialog-more-toggle";
+                const label = () => `${b.more.label} ${box.style.display === "none" ? "▸" : "▾"}` + (b.more.hint ? ` · ${b.more.hint}` : "");
+                toggle.textContent = label();
+                toggle.addEventListener("click", () => { box.style.display = box.style.display === "none" ? "" : "none"; toggle.textContent = label(); });
+                buttonBox.appendChild(toggle);
+                buttonBox.appendChild(box);
+                continue;
+            }
+            if (b.footer) { // footer: links on the left, details toggle + Close on the right
+                const foot = document.createElement("div");
+                foot.className = "dialog-footer";
+                for (const x of b.footer) {
+                    const link = makeButton(x, true);
+                    link.classList.add("dialog-link");
+                    foot.appendChild(link);
+                }
+                const spacer = document.createElement("span");
+                spacer.className = "dialog-footer-spacer";
+                foot.appendChild(spacer);
+                const details = b.details ? detailsToggle(b.details, foot) : null;
+                const close = makeButton({ label: closeLabel, value: null }, true);
+                close.classList.add("dialog-link");
+                foot.appendChild(close);
+                buttonBox.appendChild(foot);
+                if (details) buttonBox.appendChild(details);
+                continue;
+            }
             if (b.header) { // a small group heading, not a button (⋯ More actions)
                 const h = document.createElement("div");
                 h.className = "dialog-group";
@@ -719,34 +830,10 @@ function showDialog(title, message, buttons, options) {
                 continue;
             }
             if (b.details) { // collapsed by default; toggling doesn't close the dialog
-                const box = document.createElement("div");
-                box.className = "dialog-details";
-                box.textContent = b.details;
-                box.style.display = "none";
-                const toggle = document.createElement("button");
-                toggle.type = "button";
-                toggle.className = "dialog-details-toggle";
-                toggle.textContent = "View details ▸";
-                toggle.addEventListener("click", () => {
-                    const open = box.style.display === "none";
-                    box.style.display = open ? "" : "none";
-                    toggle.textContent = open ? "Hide details ▾" : "View details ▸";
-                });
-                buttonBox.appendChild(toggle);
-                buttonBox.appendChild(box);
+                buttonBox.appendChild(detailsToggle(b.details, buttonBox));
                 continue;
             }
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.textContent = b.label;
-            if (b.danger) btn.className = "danger";
-            btn.addEventListener("click", () => {
-                chosen = b.value;
-                if (textBox) text = String(textBox.value || "").trim();
-                if (inlineBox) text = String(inlineBox.value || "").trim();
-                try { dlg.close(b.value || "cancel"); } catch (e) { settle(); }
-            });
-            buttonBox.appendChild(btn);
+            buttonBox.appendChild(makeButton(b, false));
         }
         dlg.addEventListener("close", settle, { once: true });
         try {
@@ -2448,7 +2535,7 @@ function renderActiveProduct() {
             : div(...imageLine(s.image)));
     }
     // Inline: the one image action that applies now; the rest is in ⋯.
-    if (c.extend) el.activeActions.appendChild(button(LABEL.extend, () => productActions(rec))); // prompt + Extend live there
+    if (c.extend) el.activeActions.appendChild(button(LABEL.extend, () => extendWithPrompt(rec, "extend"))); // prompt + confirmation, then extendRow
     if (c.hide) el.activeActions.appendChild(button(LABEL.hide, () => toggleExtension(rec, false), "Turn the extension off to see the original layout"));
     if (c.show) el.activeActions.appendChild(button(LABEL.show, () => toggleExtension(rec, true)));
     el.activeActions.appendChild(button(LABEL.more, () => moreMenu(rec), "More actions"));
@@ -2746,7 +2833,7 @@ async function commitRow(rec) {
 //   mode: "extend" (Extend Image) · "regenerate" (Re-extend Image) ·
 //         "use_existing" (Use Existing Extension, no Firefly call)
 //   prompt: optional Firefly prompt, typed in the Product actions dialog
-// No dialog of its own — the choice and the prompt come from productActions().
+// The prompt comes from extendWithPrompt() (Extend / Re-extend); Use Existing has none.
 async function extendRow(rec, mode, prompt) {
     const p = products.get(rec);
     const s = getStatus(p.inddPath) || {};
@@ -2897,15 +2984,76 @@ async function toggleExtension(rec, visible) {
     }
 }
 
-// ⋯ Product actions — ONE dialog for a product:
-//   status (Subject / Image, short), then the groups that apply now —
-//   IMAGE EXTENSION: optional prompt + Extend / Re-extend / Use Existing /
-//                    Show-Hide (the prompt is read from this dialog; no
-//                    second dialog)
-//   DOCUMENT:        Preview · Regenerate .indd · Open Output Folder
-//   (Image Extension first once an extension exists) and a collapsed
-//   "View details" with page-level information. Plan ids and pixel numbers
-//   stay in the logs.
+// ⋯ Product actions — ONE compact dialog for a product (productDialogEntries):
+//   status (always visible) · Preview / Regenerate .indd ·
+//   SUBJECT: Edit Subject Placement + "Advanced ▸" (detect, check, paste, import) ·
+//   IMAGE EXTENSION: Re-extend / Extend Image + "More ▸" (Use Existing, Hide/Show) ·
+//   footer: Open Output Folder · View details · Close.
+// Creative Workflow actions are marked — they may use credits. Extend /
+// Re-extend open the prompt + confirmation dialog directly (extendWithPrompt).
+
+// PURE. The dialog's entries (showDialog) for one product.
+//   x.exists: the product INDD exists
+//   x.statusLines: productStatusLines() — subject, image, Review warnings, errors (always shown)
+//   x.capsule: null | { status: "missing"|"stale"|"auto"|"manual", sourceFile, canCheckPlacement }
+//   x.image: null | { controls: extensionControls(s), stored, status }
+//   x.details: productDetailText()
+function productDialogEntries(x) {
+    const entries = [];
+    if (x.statusLines && x.statusLines.length) entries.push({ status: x.statusLines });
+    entries.push({ row: x.exists
+        ? [{ label: "Preview", value: "preview" }, { label: "Regenerate .indd", value: "regenerate" }]
+        : [{ label: "Generate .indd", value: "regenerate", primary: true }] });
+    const cap = x.capsule;
+    if (cap) {
+        const cst = cap.status;
+        const note = {
+            missing: ["detail-warning", "⚠ Missing Detection Data — detect, paste or import it"],
+            stale: ["detail-warning", "⚠ The photo changed after the import"],
+            auto: ["detail-muted", `Capsule ✓ ${cap.sourceFile || "imported"}`],
+            manual: ["detail-muted", `Capsule ✓ ${cap.sourceFile || "imported"} · adjusted`],
+        }[cst] || ["detail-muted", ""];
+        entries.push({ section: "Subject", note: note[1], noteClass: note[0] });
+        const detect = { label: cst === "missing" || cst === "stale" ? "Detect with Creative Workflow…" : "Re-detect with Creative Workflow…", value: "capsule_workflow", cw: true };
+        let main;
+        if (cst === "auto" || cst === "manual") main = { label: "Edit Subject Placement…", value: "capsule_edit", primary: true };
+        else if (cst === "stale") main = { label: "Keep Capsule Data for Changed Photo…", value: "capsule_keep", primary: true };
+        else main = Object.assign({}, detect, { primary: true }); // no data yet: detection is the way forward
+        const advanced = [];
+        if (main.value !== "capsule_workflow") advanced.push(detect);
+        if (cap.canCheckPlacement) advanced.push({ label: "Check Placement with Creative Workflow…", value: "capsule_place", cw: true });
+        advanced.push({ label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" });
+        advanced.push({ label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" });
+        entries.push({ row: [main] }, { more: { label: "Advanced", items: advanced } });
+    }
+    const img = x.image;
+    if (img) {
+        const c = img.controls || {};
+        if (img.status === "extending") {
+            entries.push({ section: "Image extension", note: "Extending… — wait for the run to finish", noteClass: "detail-muted" });
+        } else {
+            let main = null;
+            if (c.extend) main = { label: LABEL.extend + "…", value: "extend", cw: true, primary: true };
+            else if (img.stored) main = { label: LABEL.reextend + "…", value: "reextend", cw: true, primary: true };
+            const more = [];
+            if (img.stored) more.push({ label: LABEL.useExisting, value: "use_existing" });
+            if (c.hide) more.push({ label: LABEL.hide, value: "hide" });
+            if (c.show) more.push({ label: LABEL.show, value: "show" });
+            if (main || more.length) {
+                entries.push({ section: "Image extension" });
+                if (main) {
+                    entries.push({ row: [main] });
+                    if (more.length) entries.push({ more: { label: "More", items: more } });
+                } else {
+                    entries.push({ row: more });
+                }
+            }
+        }
+    }
+    entries.push({ footer: [{ label: "Open Output Folder", value: "output" }], details: x.details });
+    return entries;
+}
+
 async function productActions(rec) {
     const p = products.get(rec);
     const s = getStatus(p.inddPath);
@@ -2913,52 +3061,20 @@ async function productActions(rec) {
     const image = (s && s.image) || {};
     const stored = (image.plans || []).some((x) => x.cachedVersion) || EXTENDED.indexOf(image.status) !== -1 ||
         image.status === "extension_hidden" || !!image.extension;
-    const subjectGroup = [];
-    // Import / edit this photo's Capsule data (live status).
+    // This photo's Capsule data (live status).
+    let capsule = null;
     if (capsuleMod && rec.imagePath && outputEntry) {
         await loadCapsule();
         const entry = capsuleEntryFor(rec);
         const cst = capsuleMod.entryStatus(entry, entry ? await capsuleMod.photoFingerprint(rec.imagePath) : null);
-        const text = {
-            missing: ["detail-warning", "Capsule ⚠ Missing Detection Data — detect, paste or import it"],
-            stale: ["detail-warning", "Capsule ⚠ The photo changed after the import"],
-            auto: ["detail-muted", `Capsule ✓ ${entry && entry.auto.sourceFile ? entry.auto.sourceFile : "imported"}`],
-            manual: ["detail-muted", `Capsule ✓ ${entry && entry.auto.sourceFile ? entry.auto.sourceFile : "imported"} · adjusted`],
-        }[cst];
-        subjectGroup.push({ header: "Subject (Capsule)" }, { status: [text] },
-            { label: cst === "missing" || cst === "stale" ? "Detect with Creative Workflow…" : "Re-detect with Creative Workflow…", value: "capsule_workflow" },
-            { label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" },
-            ...(placementMod && templatePaths.length ? [{ label: "Check Placement with Creative Workflow…", value: "capsule_place" }] : []),
-            { label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" });
-        if (cst === "auto" || cst === "manual") subjectGroup.push({ label: "Edit Subject Placement…", value: "capsule_edit" });
-        if (cst === "stale") subjectGroup.push({ label: "Keep Capsule Data for Changed Photo…", value: "capsule_keep" });
+        capsule = { status: cst, sourceFile: entry && entry.auto ? entry.auto.sourceFile : null, canCheckPlacement: !!(placementMod && templatePaths.length) };
     }
-    const doc = [{ header: "Document" }];
-    if (p.exists) doc.push({ label: "Preview", value: "preview" });
-    doc.push({ label: p.exists ? "Regenerate .indd" : "Generate .indd", value: "regenerate", danger: p.exists });
-    doc.push({ label: "Open Output Folder", value: "output" });
-    const ext = [];
-    if (p.exists && s && s.image) {
-        const firefly = [];
-        if (c.extend) firefly.push({ label: LABEL.extend, value: "extend" });
-        if (stored && !c.extend) firefly.push({ label: LABEL.reextend, value: "reextend" });
-        const other = [];
-        if (stored) other.push({ label: LABEL.useExisting, value: "use_existing" });
-        if (c.hide) other.push({ label: LABEL.hide, value: "hide" });
-        if (c.show) other.push({ label: LABEL.show, value: "show" });
-        if (firefly.length || other.length) {
-            ext.push({ header: "Image extension" });
-            if (firefly.length) ext.push({ prompt: { label: "Prompt (optional)", placeholder: "e.g. wet asphalt road, evening light" } }, ...firefly);
-            ext.push(...other);
-        }
-    }
-    const status = productStatusLines(s);
-    const entries = (status.length ? [{ status }] : [])
-        .concat(subjectGroup)
-        .concat(stored && ext.length ? ext.concat(doc) : doc.concat(ext))
-        .concat([{ details: productDetailText(rec, p, s) }]);
-    const answer = await showDialog(rec.headline, "", entries, { withText: true, closeLabel: stored ? "Close" : "Cancel" });
-    const choice = answer.value;
+    const entries = productDialogEntries({
+        exists: p.exists, statusLines: productStatusLines(s), capsule,
+        image: p.exists && s && s.image ? { controls: c, stored, status: image.status } : null,
+        details: productDetailText(rec, p, s),
+    });
+    const choice = await showDialog(rec.headline, "", entries, { closeLabel: stored ? "Close" : "Cancel" });
     if (choice === "capsule_workflow") await detectWithWorkflow(rec);
     if (choice === "capsule_place") await checkPlacementWithWorkflow(rec, null);
     if (choice === "capsule_paste") await pasteForRow(rec);
@@ -2968,11 +3084,25 @@ async function productActions(rec) {
     if (choice === "preview") await previewRow(rec);
     if (choice === "regenerate") await regenerateRow(rec);
     if (choice === "output") await openOutputFolder(p.subType);
-    if (choice === "extend") await extendRow(rec, "extend", answer.text);
-    if (choice === "reextend") await extendRow(rec, "regenerate", answer.text);
+    if (choice === "extend") await extendWithPrompt(rec, "extend");
+    if (choice === "reextend") await extendWithPrompt(rec, "regenerate");
     if (choice === "use_existing") await extendRow(rec, "use_existing");
     if (choice === "hide") await toggleExtension(rec, false);
     if (choice === "show") await toggleExtension(rec, true);
+}
+
+// Extend / Re-extend Image: the optional prompt + confirmation (a Creative
+// Workflow run that may use credits), then extendRow() — unchanged.
+async function extendWithPrompt(rec, mode) {
+    const again = mode === "regenerate";
+    const answer = await showDialog(again ? LABEL.reextend : LABEL.extend,
+        `${rec.headline}\n\n` + (again
+            ? "Generates a NEW extension with the Creative Workflow — this may use credits. Earlier extensions stay stored (More → Use Existing Extension)."
+            : "Generates the image extension with the Creative Workflow — this may use credits."),
+        [{ label: again ? "Generate New Extension" : "Generate Extension", value: "go", cw: true }],
+        { input: { label: "Prompt (optional)", placeholder: "e.g. wet asphalt road, evening light" } });
+    if (!answer || answer.value !== "go") return;
+    await extendRow(rec, mode, answer.text);
 }
 
 // Kept name for the ⋯ buttons.

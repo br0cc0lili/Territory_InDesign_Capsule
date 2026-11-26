@@ -204,10 +204,15 @@ const sandbox = {
     require: sandboxRequire, document, localStorage, location: { reload() {} }, console, fetch: fakeFetch,
     setTimeout, clearTimeout, setInterval: () => 0, Promise, Date, JSON, Math, Array, Object, Map, Set, String, Number, Error, RegExp, isNaN, Uint8Array,
     __dialog: async (title, message, buttons, options) => {
-        dialogs.push({ title, message, buttons: (buttons || []).filter((b) => b.label).map((b) => b.label), entries: buttons });
+        // every clickable button, also inside compact rows, collapsed groups and the footer
+        const flat = [];
+        for (const b of buttons || []) {
+            if (b.row) flat.push(...b.row); else if (b.more) flat.push(...b.more.items); else if (b.footer) flat.push(...b.footer); else if (b.label) flat.push(b);
+        }
+        dialogs.push({ title, message, buttons: flat.map((b) => b.label), entries: buttons, options });
         const a = answers.shift();
-        const btn = a && a.pick ? (buttons || []).find((b) => b.label && a.pick.test(b.label)) : null;
-        if (a && a.pick && !btn) throw new Error(`dialog "${title}": no button ${a.pick} in ${(buttons || []).map((b) => b.label).join(" | ")}`);
+        const btn = a && a.pick ? flat.find((b) => a.pick.test(b.label)) : null;
+        if (a && a.pick && !btn) throw new Error(`dialog "${title}": no button ${a.pick} in ${flat.map((b) => b.label).join(" | ")}`);
         const value = btn ? btn.value : null;
         return options && (options.withText || options.input) ? { value, text: "" } : value;
     },
@@ -341,7 +346,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await P.productActions(rowOf("A3"));
     const menu = dialogs[dialogs.length - 1];
     ok(menu.buttons.indexOf("Paste Capsule JSON (Step 3)") !== -1 && menu.buttons.indexOf("Import Capsule JSON File…") !== -1 && menu.buttons.indexOf("Edit Subject Placement…") === -1 &&
-        menu.entries.some((e) => e.status && /Missing Detection Data/.test(e.status[0][1])), "⋯ (no data): status + Paste + Import, no Edit");
+        menu.entries.some((e) => (e.status && /Missing Detection Data/.test(e.status[0][1])) || (e.section && /Missing Detection Data/.test(e.note || ""))), "⋯ (no data): status (visible) + Paste + Import, no Edit");
     answers.push(null);
     await P.productActions(rowOf("A6 Avant"));
     const menu2 = dialogs[dialogs.length - 1];

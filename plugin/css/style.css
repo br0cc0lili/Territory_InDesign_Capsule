@@ -398,6 +398,125 @@ dialog {
     color: #ffb3b3;
 }
 
+/* ---------- Product actions: compact layout (productDialogEntries) ---------- */
+
+/* Compact buttons side by side; they wrap in a narrow window. */
+.dialog-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 0 2px;
+}
+
+.dialog-buttons button.dialog-compact {
+    margin: 0 6px 6px 0;
+    padding: 4px 12px;
+}
+
+/* Creative Workflow buttons get a blue border (the primary style below wins). */
+.dialog-buttons button.dialog-cw {
+    border-color: #5b7fb8;
+}
+
+/* A section's main action — the plugin's primary style (btn-primary). */
+.dialog-buttons button.dialog-primary {
+    background: #e8e8e8;
+    border-color: #e8e8e8;
+    color: #1e1e1e;
+}
+
+/* Creative Workflow actions: may use credits — button + blue tag. */
+.dialog-cw-wrap {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 6px 6px 0;
+}
+
+.dialog-cw-wrap button.dialog-compact {
+    margin: 0 6px 0 0;
+}
+
+.dialog-cw-tag {
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    color: #a9c8ff;
+    background: #2f3a4c;
+    white-space: nowrap;
+}
+
+/* Section heading (SUBJECT, IMAGE EXTENSION) with a short note on the right. */
+.dialog-section {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 8px 0 6px;
+    padding-top: 8px;
+    border-top: 1px solid #444;
+}
+
+.dialog-section-name {
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+    margin-right: 8px;
+}
+
+.dialog-section-note {
+    font-size: 11px;
+    color: #ccc;
+}
+
+.dialog-buttons button.dialog-more-toggle {
+    align-self: flex-start;
+    padding: 0 0 6px;
+    margin: 0;
+}
+
+.dialog-more-body {
+    padding-left: 10px;
+    border-left: 2px solid #444;
+    margin-bottom: 4px;
+}
+
+/* Footer: Open Output Folder · View details · Close, small and quiet. */
+.dialog-footer {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid #444;
+}
+
+.dialog-footer-spacer {
+    flex: 1 1 auto;
+}
+
+.dialog-buttons .dialog-footer button {
+    margin: 0 10px 0 0;
+}
+
+.dialog-buttons .dialog-footer button.dialog-link,
+.dialog-buttons .dialog-footer button.dialog-details-toggle {
+    background: transparent;
+    border: none;
+    padding: 4px 0;
+    font-size: 11px;
+    color: #c8cfdc;
+}
+
+.dialog-buttons .dialog-footer button.dialog-link:last-child {
+    margin-right: 0;
+}
+
 /* ---------- layout: scrolling content + always-visible bottom bar ---------- */
 /* (flex instead of position: sticky, which UXP doesn't reliably support) */
 
