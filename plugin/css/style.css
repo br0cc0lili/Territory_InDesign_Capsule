@@ -1793,13 +1793,13 @@ dialog.pd {
 .pd-btn-large {
     flex: 1 1 160px;
     height: 40px;
-    margin: 0 8px 8px 0;
+    margin: 0 4px 8px 4px; /* symmetric: equal widths side by side AND stacked */
     background: #2C2E33;
     border: 1px solid #555861;
 }
 
 .pd-btn-large.pd-last {
-    margin-right: 0;
+    margin-right: 4px;
 }
 
 .pd-btn-primary {
@@ -1848,7 +1848,7 @@ dialog.pd {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
-    margin: 16px 0 8px;
+    margin: 16px -4px 8px;
 }
 
 /* sections */
