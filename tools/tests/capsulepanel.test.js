@@ -197,7 +197,8 @@ const sandboxRequire = (r) => {
     if (r === "./js/workflowdetect.js") return wdMod;
     if (r === "./js/workflowplacement.js") return wpMod;
     if (r === "./js/subject.js") return { loadSubjectConfig: async () => (wfb.config ? { config: wfb.config, reason: "" } : { config: null, reason: "backend not configured (plugin/backend.config.json missing)" }) };
-    if (r === "./js/capsuleeditor.js") return { showCapsuleEditor: async (opts) => { const a = editorAnswers.shift(); return typeof a === "function" ? a(opts) : a; } };
+    // the real module's pure helpers, with the window replaced by a scripted answer
+    if (r === "./js/capsuleeditor.js") return Object.assign({}, require(PLUGIN + "/js/capsuleeditor.js"), { showCapsuleEditor: async (opts) => { const a = editorAnswers.shift(); return typeof a === "function" ? a(opts) : a; } });
     return {};
 };
 const sandbox = {
@@ -374,6 +375,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(/Completed artwork: A6 Avant/.test(ap.message) && /JPGs already exported are not deleted/.test(ap.message), "Apply: Committed / Exported artwork flagged");
     ok(/Image Extension results exist for A6 Avant/.test(ap.message) && /extend again/.test(ap.message), "Apply: existing Image Extension results flagged");
     ok(/Open in InDesign \(no unsaved changes\): A6 Avant — closed first/.test(ap.message) && /Template Set is not changed/.test(ap.message), "Apply: open (saved) INDD + templates preserved stated");
+    ok(!/doesn't match the current template/.test(ap.message), "Apply: no template-mismatch note when the INDD matches the template");
     ok(/_backup/.test(ap.message) && calls.backups.length === 1 && calls.backups[0].join() === A6, "Apply: the INDD is backed up before it is replaced");
     ok(calls.generate.length === gBefore + 1 && calls.generate[gBefore].rows.join() === "A6 Avant" && !("subjectSource" in calls.generate[gBefore].options), "Save & Regenerate → only the products using this photo");
     ok(calls.closed.indexOf(A6) !== -1, "the open INDD was closed (without saving) before regenerating");
@@ -397,6 +399,19 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const raw = fs.readFileSync(storeFile, "utf8");
     await P.editSubjectRow(rowOf("A6 Avant"));
     ok(fs.readFileSync(storeFile, "utf8") === raw, "Cancel at Apply → store unchanged");
+    // INDD out of date with the current template → the Apply confirmation says so (Cancel → nothing saved)
+    GEOMETRY.mismatches = [{ page: 2, layoutId: "service/1080x1920/up", reasons: ["its image frame differs from the current template"] }];
+    GEOMETRY.templateNewer = true; GEOMETRY.templateName = "SERVICE_DataMerge.indd";
+    let seenCheck = null;
+    editorAnswers.push((opts) => { seenCheck = opts.geometryCheck; return { action: "apply_layout", layoutId: "service/1080x1920/up", values: { boundingBox: { x: 0.3, y: 0.3, width: 0.3, height: 0.3 }, focalPoint: edited.focalPoint } }; });
+    answers.push(null);
+    await P.editSubjectRow(rowOf("A6 Avant"));
+    const apm = dialogs[dialogs.length - 1];
+    ok(seenCheck && seenCheck.mismatches.length === 1 && seenCheck.templateNewer && seenCheck.templateName === "SERVICE_DataMerge.indd", "editor gets the template check (mismatched pages, template saved later)");
+    ok(apm.title === "Apply subject change?" && /⚠ This product INDD doesn't match the current template \(SERVICE_DataMerge.indd\): page 2 differs; the template was saved after this INDD was generated\./.test(apm.message)
+        && /Save & Regenerate rebuilds the INDD from the current template/.test(apm.message), "Apply: out-of-date INDD explained before saving (what Save & Regenerate / Save Only do)");
+    ok(fs.readFileSync(storeFile, "utf8") === raw, "Cancel at Apply (template mismatch) → store unchanged");
+    delete GEOMETRY.mismatches; delete GEOMETRY.templateNewer; delete GEOMETRY.templateName;
     // editor Cancel → nothing
     editorAnswers.push(null);
     const nd = dialogs.length;

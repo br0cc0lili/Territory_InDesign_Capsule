@@ -200,6 +200,18 @@ function zoneOnPhoto(pv) {
     return { x: (zl - l) / W, y: (zt - t) / H, width: (zr - zl) / W, height: (zb - zt) / H };
 }
 
+// PURE. One sentence when the product INDD doesn't match the current template
+// (frames differ, or the template was saved after the INDD) — "" when it matches.
+// check: { mismatches: [{ page }], templateNewer, templateName }
+function templateMismatchText(check) {
+    const c = check || {};
+    const pages = (c.mismatches || []).map((m) => m.page);
+    if (!pages.length && !c.templateNewer) return "";
+    return "This product INDD doesn't match the current template" + (c.templateName ? ` (${c.templateName})` : "") + ": " +
+        [pages.length === 1 ? `page ${pages[0]} differs` : pages.length ? `pages ${pages.join(", ")} differ` : "",
+            c.templateNewer ? "the template was saved after this INDD was generated" : ""].filter(Boolean).join("; ");
+}
+
 // PURE. The technical lines for "Placement details" (collapsed by default).
 function placementDetails(pv) {
     const out = [previewSummary(pv)];
@@ -295,13 +307,9 @@ async function showCapsuleEditor(options) {
     // status line (+ Capsule notes, template warning) — always visible
     scroll.appendChild(el("div", "ce-status", `Subject ✓ ${options.status === "manual" ? "adjusted" : "detected"} · Capsule · ${layouts.length} layout${layouts.length === 1 ? "" : "s"}`));
     for (const n of options.notes || []) scroll.appendChild(el("div", "ce-note detail-warning", "⚠ " + n));
-    if ((check.mismatches || []).length || check.templateNewer) {
-        const pages = (check.mismatches || []).map((m) => m.page);
-        scroll.appendChild(el("div", "banner ce-banner",
-            "⚠ This product INDD doesn't match the current template" + (check.templateName ? ` (${check.templateName})` : "") + ": " +
-            [pages.length ? `page${pages.length === 1 ? "" : "s"} ${pages.join(", ")} differ` : "", check.templateNewer ? "the template was saved after this INDD was generated" : ""].filter(Boolean).join("; ") +
-            ". The preview shows the INDD's frames with the current template's red frames — Regenerate .indd first to work on up-to-date geometry."));
-    }
+    const mismatchText = templateMismatchText(check);
+    if (mismatchText) scroll.appendChild(el("div", "banner ce-banner",
+        "⚠ " + mismatchText + ". The preview shows the INDD's frames with the current template's red frames — Regenerate .indd first to work on up-to-date geometry."));
 
     // photo + overlays
     const stage = el("div", "picker-stage capsule-stage");
@@ -617,5 +625,5 @@ async function showCapsuleEditor(options) {
 
 module.exports = {
     EDITOR, fitSize, boxToPreview, previewToBox, pointToPreview, previewToPoint, hitTest, dragBox, dragPoint,
-    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, showCapsuleEditor,
+    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, templateMismatchText, showCapsuleEditor,
 };

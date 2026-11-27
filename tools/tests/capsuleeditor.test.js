@@ -182,7 +182,7 @@ function fakeDom() {
     const sel3 = dom3.all.find((n) => n.tagName === "select");
     ok(sel3.children.map((o) => o.attrs.value).join() === "acme/1000x1000/up#3,acme/1000x1000/up#4", "two pages with the same layout id → two distinct dropdown entries (page 3, page 4)");
     const banner = dom3.all.find((n) => /ce-banner/.test(n.className));
-    ok(banner && /doesn't match the current template \(ACME_DataMerge.indd\): page 4 differ; the template was saved after this INDD was generated/.test(banner.textContent), "INDD ≠ template → warning banner (pages + 'template saved later'), not silent");
+    ok(banner && /doesn't match the current template \(ACME_DataMerge.indd\): page 4 differs; the template was saved after this INDD was generated/.test(banner.textContent), "INDD ≠ template → warning banner (pages + 'template saved later'), not silent");
     const texts3 = () => dom3.all.filter((n) => n.parent && (n.parent.className || "") === "ce-layout-text").map((n) => n.textContent).join(" | ");
     ok(/Pages 3, 4 share this layout .* changes all of them/.test(texts3()), "shared layout explained before Apply: 'Pages 3, 4 share this layout — Apply to Current Layout changes all of them'");
     const zone3 = dom3.all.find((n) => n.className === "ce-zone-box");
@@ -216,6 +216,10 @@ function fakeDom() {
     const both = S({ graphicBounds: [0, 0, 1000, 1200], warnings: ["the photo's resolution is too low to enlarge the subject to fill the red frame — it is shown smaller"] });
     ok(both.label === "Low resolution" && both.also.join() === "Extension needed", "low resolution + photo doesn't cover the frame → card 'Low resolution', 'Also: Extension needed' in the selected panel (found in InDesign: Dachbox)");
     ok(S({}).also.length === 0, "Ready → nothing else listed");
+    ok(ed.templateMismatchText({ mismatches: [] }) === "" && ed.templateMismatchText(null) === "", "template check: matching INDD → no text");
+    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }] }) === "This product INDD doesn't match the current template: page 2 differs", "template check: one page → 'page 2 differs'");
+    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }, { page: 4 }], templateNewer: true, templateName: "T.indd" }) === "This product INDD doesn't match the current template (T.indd): pages 2, 4 differ; the template was saved after this INDD was generated", "template check: several pages + template saved later");
+    ok(ed.templateMismatchText({ mismatches: [], templateNewer: true }) === "This product INDD doesn't match the current template: the template was saved after this INDD was generated", "template check: only 'template saved later'");
     const z = ed.zoneOnPhoto(base);
     ok(close(z.x, 400 / 1600) && close(z.y, 300 / 1400) && close(z.width, 800 / 1600) && close(z.height, 800 / 1400), "red frame projected onto the photo through the placed photo bounds: " + J(z));
     ok(ed.zoneOnPhoto(Object.assign({}, base, { zone: null })) === null && ed.zoneOnPhoto(Object.assign({}, base, { graphicBounds: null })) === null, "no red frame / no placed photo → nothing drawn");

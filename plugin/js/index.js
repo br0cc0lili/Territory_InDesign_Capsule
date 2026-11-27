@@ -1827,6 +1827,7 @@ async function editSubjectRow(rec) {
             (entry.auto.importedAt ? ` on ${shortTime(entry.auto.importedAt)}` : ""),
         status === "manual" ? `Adjusted${edited.length ? ` (layout-specific: ${edited.join(", ")})` : ""} — Reset to Capsule Detection brings back the imported values.` : "As imported from Capsule.",
     ];
+    const geometryCheck = { source: geometry.source, mismatches: geometry.mismatches || [], templateNewer: !!geometry.templateNewer, templateName: geometry.templateName || "" };
     const result = await capsuleEditor.showCapsuleEditor({
         title: `Edit Subject Placement — ${rec.headline}`,
         productName: rec.headline, status, notes: (entry.auto.warnings || []).slice(),
@@ -1835,19 +1836,19 @@ async function editSubjectRow(rec) {
         current: capsuleMod.effectiveValues(entry, currentLayoutId),
         info, layouts, currentLayoutId,
         preview: (v) => geometry.pages.map((pg) => Object.assign({ layoutId: pg.layoutId, page: pg.page }, render.previewPlacementForPage(pg, subjectFor(v), pixelSize, framesMode))),
-        geometryCheck: { source: geometry.source, mismatches: geometry.mismatches || [], templateNewer: !!geometry.templateNewer, templateName: geometry.templateName || "" },
+        geometryCheck,
         previewNote: (geometry.source === "product" ? "Layouts of the generated product INDD (saved version)." : "Layouts of the Template Set — text areas from its placeholder text; generate the product for its real text.") +
             ` Placement: ${framesMode ? "Custom Subject Frames" : "Auto Placement"}.`,
     });
     if (!result) return;
-    await applyCapsuleEdit(rec, result, layouts);
+    await applyCapsuleEdit(rec, result, layouts, geometryCheck);
 }
 
 // Saves an editor result and (if the designer agrees) regenerates every
 // product that uses this photo — with the existing Regenerate warnings plus
 // what would be lost: completed (Committed / Exported) artwork and Image
 // Extension results made for the old placement. The Template Set is never changed.
-async function applyCapsuleEdit(rec, result, layouts) {
+async function applyCapsuleEdit(rec, result, layouts, geometryCheck) {
     const key = capsuleMod.storeKey(rec.imagePath);
     const affected = manifestRows.filter((r) => r.status === "matched" && r.imagePath && capsuleMod.storeKey(r.imagePath) === key);
     const existing = affected.filter((r) => products.get(r) && products.get(r).exists);
@@ -1863,6 +1864,8 @@ async function applyCapsuleEdit(rec, result, layouts) {
     for (const r of existing) if ((await render.inddOpenState(products.get(r).inddPath)).open) open.push(r);
     const lines = [`Subject change for ${photoLabel(rec.imagePath)} — ${result.action === "apply_layout" ? `layout ${layoutLabel} only` : "all layouts"}.`,
         `Products using this photo: ${names(affected)}.`];
+    const mismatchText = geometryCheck && capsuleEditor.templateMismatchText ? capsuleEditor.templateMismatchText(geometryCheck) : "";
+    if (mismatchText) lines.push(`⚠ ${mismatchText}. The subject box is saved on the photo, not on a page. Save & Regenerate rebuilds the INDD from the current template; Save Only leaves the out-of-date INDD until the next Regenerate.`);
     if (existing.length) lines.push("Regenerating will replace the current INDD and may discard manual edits.");
     if (completed.length) lines.push(`⚠ Completed artwork: ${names(completed)} ${completed.length === 1 ? "is" : "are"} Committed / Exported. Regenerating sends ${completed.length === 1 ? "it" : "them"} back for review — commit and export again. JPGs already exported are not deleted.`);
     if (extended.length) lines.push(`⚠ Image Extension results exist for ${names(extended)}. They were made for the old placement: the regenerated INDD starts without them — extend again (or check Use Existing Extension) before Commit.`);
