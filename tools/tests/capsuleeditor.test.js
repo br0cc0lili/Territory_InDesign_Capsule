@@ -108,7 +108,8 @@ function fakeDom() {
         layouts: [{ layoutId: "service/1200x1200/up", label: "1200x1200 up" }, { layoutId: "service/1080x1920/up", label: "1080x1920 up" }],
         currentLayoutId: "service/1080x1920/up", preview };
     const find = (cls) => dom.all.find((n) => (" " + n.className + " ").indexOf(" " + cls + " ") !== -1);
-    const button = (label) => dom.all.find((n) => n.tagName === "button" && n.textContent === label);
+    // buttons are <div role="button"> (no native UXP button chrome)
+    const button = (label) => dom.all.find((n) => (n.tagName === "button" || n.attrs.role === "button") && n.textContent === label);
     const open = ed.showCapsuleEditor(opts);
     await new Promise((r) => realSetTimeout(r, 20));
     const stage = find("capsule-stage");
@@ -123,17 +124,35 @@ function fakeDom() {
     ok(fields[0].value === "0" && fields[2].value === "0.932566" && fields[1].value === "0.299543", "drag left past the edge → box x clamped to 0, size kept: x " + fields[0].value);
     // type a focal point
     fields[4].value = "0.4"; fields[4].fire("input"); fields[4].fire("change");
+    ok(previewCalls >= 1, "Layout Navigator rendered from the existing preview when the window opens");
+    const callsBefore = previewCalls;
     button("Preview Placement").fire("click");
-    ok(previewCalls === 1 && lastPreviewValues.focalPoint.x === 0.4 && lastPreviewValues.boundingBox.x === 0, "Preview Placement → preview(edited values)");
+    ok(previewCalls === callsBefore + 1 && lastPreviewValues.focalPoint.x === 0.4 && lastPreviewValues.boundingBox.x === 0, "Preview Placement → preview(edited values)");
     ok(dom.all.filter((n) => /capsule-cell( |$)/.test(n.className.trim()) || n.className.indexOf("capsule-cell ") === 0).length >= 2, "one diagram per layout");
     ok(!!dom.all.find((n) => n.className.indexOf("capsule-cell-current") !== -1), "current layout highlighted");
+    // Layout Navigator: a click selects the layout (selector synced) — nothing applied, no extra preview run
+    const cards = () => dom.all.filter((n) => n.className.indexOf("ce-card") !== -1 && n.attrs.role === "button" && n.parent && n.parent.parent);
+    const lastCards = () => { const g = dom.all.filter((n) => n.className.indexOf("ce-grid") !== -1).pop(); return g.children; };
+    const sel = dom.all.find((n) => n.tagName === "select");
+    const nCalls = previewCalls;
+    let settledEarly = false; open.then(() => { settledEarly = true; });
+    lastCards()[0].fire("click");
+    await new Promise((r) => realSetTimeout(r, 5));
+    ok(sel.value === "service/1200x1200/up" && previewCalls === nCalls && !settledEarly, "card click → current layout = that card, selector synced; no preview re-run, nothing applied, window stays open");
+    ok(lastCards()[0].className.indexOf("ce-card-selected") !== -1 && lastCards()[1].className.indexOf("ce-card-selected") === -1, "selected card marked (blue border)");
+    ok(dom.all.some((n) => n.className === "ce-selected-title" && /^1200×1200 Up · Subject may be cropped$/.test(n.textContent)), "selected layout panel: name + one clear status (subject runs past the image frame → Subject may be cropped)");
+    const detLines = dom.all.filter((n) => n.className === "capsule-cell-note").map((n) => n.textContent);
+    ok(detLines.some((l) => /fills 78% of the frame/.test(l)), "frame fill / scale kept in Placement details");
+    const navCount = dom.all.find((n) => n.className === "ce-nav-count");
+    ok(/^2 layouts/.test(navCount.textContent), "navigator header: layout count — " + navCount.textContent);
+    lastCards()[1].fire("click");
     // invalid typed value blocks Apply
     fields[2].value = "1.5"; fields[2].fire("input");
     button("Apply to All Relevant Layouts").fire("click");
     ok(/not applied/.test(find("capsule-error").textContent), "invalid width → message, window stays open");
     fields[2].value = "0.8"; fields[2].fire("input");
-    button("Reset to Auto").fire("click");
-    ok(fields[0].value === "0.067434" && fields[4].value === "0.533717", "Reset to Auto → imported values again");
+    button("Reset to Capsule Detection").fire("click");
+    ok(fields[0].value === "0.067434" && fields[4].value === "0.533717", "Reset to Capsule Detection → imported values again (box + focal point)");
     fields[5].value = "0.6"; fields[5].fire("input"); // typed, not confirmed
     button("Apply to Current Layout").fire("click");
     const res = await open;
@@ -143,8 +162,37 @@ function fakeDom() {
     const dom2 = fakeDom(); global.document = dom2.document;
     const p2 = ed.showCapsuleEditor(opts);
     await new Promise((r) => realSetTimeout(r, 20));
-    dom2.all.find((n) => n.tagName === "button" && n.textContent === "Cancel").fire("click");
-    ok((await p2) === null, "Cancel → null (nothing saved)");
+    const geo = dom2.all.find((n) => n.className === "ce-geo");
+    ok(geo && geo.style.display === "none", "Advanced Geometry (the six numbers) collapsed by default");
+    const autoBox = dom2.all.find((n) => n.className === "capsule-auto-box");
+    dom2.all.find((n) => n.attrs.role === "button" && n.textContent === "Hide reference overlays").fire("click");
+    ok(autoBox.style.display === "none", "Hide reference overlays → Capsule detection box hidden (the editable box stays)");
+    dom2.all.find((n) => n.attrs.role === "button" && n.textContent === "×").fire("click");
+    ok((await p2) === null, "header × → null (nothing saved)");
+    const dom3 = fakeDom(); global.document = dom3.document;
+    const p3 = ed.showCapsuleEditor(opts);
+    await new Promise((r) => realSetTimeout(r, 20));
+    dom3.all.find((n) => n.attrs.role === "button" && n.textContent === "Cancel").fire("click");
+    ok((await p3) === null, "Cancel → null (nothing saved)");
+
+    // ---------- pure: layout status, red frame on the photo, details ----------
+    const base = { layout: { size: "1200x1200", position: "bottom" }, kind: "zone", pageBounds: [0, 0, 1200, 1200], frameBounds: [0, 0, 1200, 1200],
+        graphicBounds: [-100, -200, 1300, 1400], subjectRect: [300, 300, 900, 900], zone: { bounds: [200, 200, 1000, 1000] }, stats: { scale: 2.44 }, warnings: [], notes: [] };
+    const S = (o) => ed.layoutStatus(Object.assign({}, base, o));
+    ok(S({}).level === "ready" && S({}).label === "Ready", "covered, subject in the frame, no warnings → Ready");
+    ok(S({ graphicBounds: [0, 0, 1000, 1200] }).label === "Extension needed", "photo doesn't cover the image frame → Extension needed");
+    ok(S({ warnings: ["the photo's resolution is too low to enlarge the subject to fill the red frame — it is shown smaller"] }).level === "review", "low resolution → Needs review (never Ready)");
+    ok(S({ warnings: ["no subject box — the original default placement is used"] }).level === "review", "no subject box → review");
+    const edge = S({ warnings: ["the subject is bigger than the red frame here — this layout must be filled edge to edge, so the photo can't be made smaller"] });
+    ok(edge.level === "info" && edge.label === "Fills edge to edge", "subject bigger than the red frame on an edge-to-edge layout → information, not an error");
+    ok(S({ subjectRect: [300, -50, 900, 900], warnings: ["part of the subject is outside the red frame (the layout must be filled edge to edge)"] }).label === "Subject may be cropped", "subject really leaves the image frame → Subject may be cropped");
+    ok(S({ kind: "fill", graphicBounds: null, subjectRect: null }).label === "Content-Aware Fill", "Fill layout → Content-Aware Fill");
+    const z = ed.zoneOnPhoto(base);
+    ok(close(z.x, 400 / 1600) && close(z.y, 300 / 1400) && close(z.width, 800 / 1600) && close(z.height, 800 / 1400), "red frame projected onto the photo through the placed photo bounds: " + J(z));
+    ok(ed.zoneOnPhoto(Object.assign({}, base, { zone: null })) === null && ed.zoneOnPhoto(Object.assign({}, base, { graphicBounds: null })) === null, "no red frame / no placed photo → nothing drawn");
+    ok(ed.layoutName({ size: "1080x1920", position: "up" }) === "1080×1920 Up", "card name: 1080×1920 Up");
+    const det = ed.placementDetails(Object.assign({}, base, { warnings: ["w1"], notes: ["n1"] }));
+    ok(det.some((l) => /scale ×2.44/.test(l)) && det.includes("⚠ w1") && det.includes("· n1"), "Placement details keep scale, warnings and notes");
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);
 })();

@@ -207,7 +207,10 @@ const sandbox = {
         // every clickable button, also inside compact rows, collapsed groups and the footer
         const flat = [];
         for (const b of buttons || []) {
-            if (b.row) flat.push(...b.row); else if (b.more) flat.push(...b.more.items); else if (b.footer) flat.push(...b.footer); else if (b.label) flat.push(b);
+            if (b.row) flat.push(...b.row); else if (b.more) flat.push(...b.more.items); else if (b.footer) flat.push(...b.footer);
+            else if (b.pdPrimary) flat.push(...b.pdPrimary); else if (b.pdFooter) flat.push(...b.pdFooter.links);
+            else if (b.pdSection) { if (b.pdSection.action) flat.push(b.pdSection.action); for (const it of (b.pdSection.more ? b.pdSection.more.items : [])) { if (it.group) flat.push(...it.items); else flat.push(it); } }
+            else if (b.label) flat.push(b);
         }
         dialogs.push({ title, message, buttons: flat.map((b) => b.label), entries: buttons, options });
         const a = answers.shift();
@@ -345,13 +348,13 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     answers.push(null);
     await P.productActions(rowOf("A3"));
     const menu = dialogs[dialogs.length - 1];
-    ok(menu.buttons.indexOf("Paste Capsule JSON (Step 3)") !== -1 && menu.buttons.indexOf("Import Capsule JSON File…") !== -1 && menu.buttons.indexOf("Edit Subject Placement…") === -1 &&
-        menu.entries.some((e) => (e.status && /Missing Detection Data/.test(e.status[0][1])) || (e.section && /Missing Detection Data/.test(e.note || ""))), "⋯ (no data): status (visible) + Paste + Import, no Edit");
+    ok(menu.buttons.indexOf("Paste JSON") !== -1 && menu.buttons.indexOf("Import JSON File…") !== -1 && menu.buttons.indexOf("Edit Placement") === -1 &&
+        menu.entries.some((e) => (e.pdSection && /No Capsule subject data/.test(e.pdSection.desc) && e.pdSection.descClass === "warn")), "⋯ (no data): warning visible + Paste JSON + Import JSON File, no Edit Placement");
     answers.push(null);
     await P.productActions(rowOf("A6 Avant"));
     const menu2 = dialogs[dialogs.length - 1];
-    ok(menu2.buttons.indexOf("Paste Capsule JSON (Step 3)") !== -1 && menu2.buttons.indexOf("Re-import Capsule JSON File…") !== -1 && menu2.buttons.indexOf("Edit Subject Placement…") !== -1,
-        "⋯ (data): Paste New + Re-import + Edit Subject Placement");
+    ok(menu2.buttons.indexOf("Paste JSON") !== -1 && menu2.buttons.indexOf("Re-import JSON File…") !== -1 && menu2.buttons.indexOf("Edit Placement") !== -1,
+        "⋯ (data): Paste JSON + Re-import JSON File + Edit Placement");
 
     // Edit → Apply to all layouts → warnings → Save & Regenerate
     const A6 = inddOf("A6 Avant");
@@ -464,7 +467,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await nodes["btn-capsule-paste"].fire("click");
     ok(/Couldn't read the clipboard — click in the box below and press ⌘V/.test(text("capsule-message")) && /^✓ Valid/.test(pst()), "clipboard unreadable → asks for ⌘V, the box is kept");
     // ⋯ → Paste Capsule JSON (Step 3): selects that photo; replacing existing data asks first
-    answers.push({ pick: /Paste Capsule JSON \(Step 3\)/ });
+    answers.push({ pick: /^Paste JSON$/ });
     await P.productActions(rowOf("Q5"));
     ok(!nodes["advanced-body"].classList.contains("hidden") && text("advanced-chevron") === "▾", "⋯ → Paste opens Advanced Options (the paste box is in it)");
     ok(sel.value === P2 && /Paste the Capsule JSON into the box in step 3 — Q5\/car_02\.png \(Q5\) is selected/.test(text("gen-message")), "⋯ → Paste: Q5's photo selected in step 3");

@@ -630,6 +630,47 @@ function summarize(headline, result, channel, extraLine) {
 // input box), and removed after it closes. The text wraps to the window's
 // real width, and the body scrolls if the estimate is ever short.
 const DIALOG_WIDTH = 440;
+const PRODUCT_DIALOG_WIDTH = 560;
+
+// Small line icons (16 px SVG as data URIs — decorative, the text always says it).
+const ICON_PATHS = {
+    eye: '<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+    refresh: '<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.2v3.3h-3.3"/>',
+    frame: '<path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/>',
+    image: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M2.6 11.4l3.4-3.4 3 3 2-2 2.4 2.4"/><circle cx="10.6" cy="6" r="1"/>',
+    folder: '<path d="M2 4.6A1.6 1.6 0 0 1 3.6 3h2.9l1.5 1.5h4.4A1.6 1.6 0 0 1 14 6.1v5.3a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/>',
+    info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.3v3.7M8 5.1v.1"/>',
+    bolt: '<path d="M9.2 1.5L3.6 9h3.9l-1 5.5 5.9-7.6H8.5z" fill="COLOR" stroke="none"/>',
+};
+function iconUrl(name, color, size) {
+    const s = size || 16;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
+        String(ICON_PATHS[name] || "").replace(/COLOR/g, color) + "</svg>";
+    return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+}
+function pdIcon(name, color, size) {
+    const img = document.createElement("img");
+    img.className = "pd-icon";
+    img.setAttribute("alt", "");
+    img.setAttribute("src", iconUrl(name, color || "#A8AAB3", size));
+    img.style.width = (size || 16) + "px";
+    img.style.height = (size || 16) + "px";
+    return img;
+}
+
+// Window height of the Product settings dialog (collapsed groups; the body
+// scrolls when one is opened — the footer stays visible).
+function productDialogSize(entries) {
+    let h = 12;
+    for (const e of entries || []) {
+        if (e.pdHeader) h += 62;
+        else if (e.pdSummary) h += (e.pdSummary.rows.length ? e.pdSummary.rows.length * 34 + 16 : 0) + (e.pdSummary.alerts.length ? e.pdSummary.alerts.length * 19 + 8 : 0);
+        else if (e.pdPrimary) h += 58;
+        else if (e.pdSection) h += 68 + (e.pdSection.note ? 22 : 0) + (e.pdSection.more ? (e.pdSection.more.open ? 28 + e.pdSection.more.items.length * 32 : 28) : 0);
+        else if (e.pdFooter) h += 60;
+    }
+    return { width: PRODUCT_DIALOG_WIDTH, height: Math.max(280, Math.min(760, h)) };
+}
 function dialogSize(message, buttonCount, hasInput, entries) {
     const lines = String(message || "").split("\n")
         .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 46)), 0);
@@ -677,7 +718,8 @@ function showDialog(title, message, buttons, options) {
     }
     const buttonBox = dlg.querySelector(".dialog-buttons");
     buttonBox.innerHTML = "";
-    const size = dialogSize(message, buttons.length + 1, !!input, buttons);
+    const product = !!(options && options.variant === "product");
+    const size = product ? productDialogSize(buttons) : dialogSize(message, buttons.length + 1, !!input, buttons);
     dlg.style.width = size.width + "px";
     dlg.style.height = size.height + "px";
     return new Promise((resolve) => {
@@ -742,6 +784,7 @@ function showDialog(title, message, buttons, options) {
             return box;
         };
         const footerClose = (buttons || []).some((b) => b && b.footer);
+        if (product) renderProduct(); else
         for (const b of buttons.concat(footerClose ? [] : [{ label: closeLabel, value: null }])) {
             if (b.section) { // compact section heading with an optional note on the right
                 const h = document.createElement("div");
@@ -835,9 +878,140 @@ function showDialog(title, message, buttons, options) {
             }
             buttonBox.appendChild(makeButton(b, false));
         }
+        // Product settings (variant "product"): header · scrolling body · fixed
+        // footer. Controls are pressable <div role="button"> elements styled by
+        // the plugin (no native UXP button chrome).
+        function renderProduct() {
+            dlg.classList.add("pd");
+            const form = dlg.querySelector(".dialog-body");
+            for (const n of [titleNode, dlg.querySelector(".dialog-message"), inputBox, buttonBox]) n.style.display = "none";
+            const act = (b) => { chosen = b.value; try { dlg.close(b.value || "cancel"); } catch (e) { settle(); } };
+            const mk = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
+            const pressable = (n, fn) => {
+                n.setAttribute("role", "button");
+                n.setAttribute("tabindex", "0");
+                n.addEventListener("click", fn);
+                n.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { try { e.preventDefault(); } catch (x) {} fn(); } });
+                return n;
+            };
+            const credit = "Runs a Creative Workflow — may use credits";
+            const btn = (b, cls) => {
+                const n = mk("div", "pd-btn " + (cls || "") + (b.primary ? " pd-btn-primary" : ""));
+                if (b.icon) n.appendChild(pdIcon(b.icon, b.primary ? "#FFFFFF" : "#E6E7EA"));
+                n.appendChild(mk("span", "pd-btn-label", b.label));
+                if (b.chevron) n.appendChild(mk("span", "pd-chevron", "›"));
+                if (b.cw || b.title) n.setAttribute("title", b.title || credit);
+                return pressable(n, () => act(b));
+            };
+            const status = (kind) => mk("span", "pd-status pd-status-" + kind, { ok: "✓", warn: "!", error: "✕", info: "i" }[kind] || "i");
+            const disclosure = (label, box, open) => {
+                const t = mk("div", "pd-disclosure");
+                const set = (o) => { box.style.display = o ? "" : "none"; t.textContent = (o ? "▾  " : "▸  ") + label; };
+                set(!!open);
+                return pressable(t, () => set(box.style.display === "none"));
+            };
+            const listItem = (b) => {
+                const r = mk("div", "pd-list-item");
+                r.appendChild(mk("span", "pd-list-label", b.label));
+                if (b.cw) {
+                    const tag = mk("span", "pd-credit-tag");
+                    tag.appendChild(pdIcon("bolt", "#8AB4FF", 11));
+                    tag.appendChild(mk("span", "", "uses credits"));
+                    r.appendChild(tag);
+                    r.setAttribute("title", credit);
+                }
+                return pressable(r, () => act(b));
+            };
+            const head = mk("div", "pd-header"), scroll = mk("div", "pd-scroll"), foot = mk("div", "pd-footer");
+            let detailsBox = null;
+            for (const e of buttons) {
+                if (e.pdHeader) {
+                    head.appendChild(mk("div", "pd-title", e.pdHeader.title));
+                    head.appendChild(mk("div", "pd-subtitle", e.pdHeader.subtitle));
+                } else if (e.pdSummary) {
+                    if (e.pdSummary.rows.length) {
+                        const card = mk("div", "pd-summary");
+                        e.pdSummary.rows.forEach((r, i) => {
+                            const row = mk("div", "pd-summary-row" + (i ? " pd-row-sep" : ""));
+                            row.appendChild(status(r.icon));
+                            row.appendChild(mk("span", "pd-summary-label", r.label));
+                            row.appendChild(mk("span", "pd-summary-meta", r.meta || ""));
+                            card.appendChild(row);
+                        });
+                        scroll.appendChild(card);
+                    }
+                    if (e.pdSummary.alerts.length) { // Review warnings / errors: always visible
+                        const al = mk("div", "pd-alerts");
+                        for (const [cls, txt] of e.pdSummary.alerts) al.appendChild(mk("div", "pd-alert " + (cls || ""), txt));
+                        scroll.appendChild(al);
+                    }
+                } else if (e.pdPrimary) {
+                    const row = mk("div", "pd-primary-row");
+                    e.pdPrimary.forEach((b, i) => row.appendChild(btn(b, "pd-btn-large" + (i === e.pdPrimary.length - 1 ? " pd-last" : ""))));
+                    scroll.appendChild(row);
+                } else if (e.pdSection) {
+                    const s = e.pdSection;
+                    const sec = mk("div", "pd-section"), top = mk("div", "pd-section-top");
+                    const ic = mk("div", "pd-section-icon");
+                    ic.appendChild(pdIcon(s.icon, "#B9BBC4", 20));
+                    top.appendChild(ic);
+                    const txt = mk("div", "pd-section-text");
+                    txt.appendChild(mk("div", "pd-section-title", s.title));
+                    txt.appendChild(mk("div", "pd-section-desc " + (s.descClass || ""), s.desc));
+                    if (s.note) {
+                        const note = mk("div", "pd-credit-note");
+                        note.appendChild(pdIcon("bolt", "#8AB4FF", 12));
+                        note.appendChild(mk("span", "", s.note));
+                        txt.appendChild(note);
+                    }
+                    top.appendChild(txt);
+                    if (s.action) { const a = mk("div", "pd-section-action"); a.appendChild(btn(s.action, "pd-btn-secondary")); top.appendChild(a); }
+                    sec.appendChild(top);
+                    if (s.more && s.more.items.length) {
+                        const box = mk("div", "pd-more");
+                        for (const it of s.more.items) {
+                            if (it.group) {
+                                const g = mk("div", "pd-list-group");
+                                g.appendChild(mk("span", "pd-list-label", it.group));
+                                const gb = mk("div", "pd-list-group-buttons");
+                                for (const x2 of it.items) gb.appendChild(btn(x2, "pd-btn-small"));
+                                g.appendChild(gb);
+                                box.appendChild(g);
+                            } else box.appendChild(listItem(it));
+                        }
+                        sec.appendChild(disclosure(s.more.label, box, s.more.open));
+                        sec.appendChild(box);
+                    }
+                    scroll.appendChild(sec);
+                } else if (e.pdFooter) {
+                    for (const l of e.pdFooter.links) foot.appendChild(btn(l, "pd-btn-link"));
+                    if (e.pdFooter.details) {
+                        detailsBox = mk("div", "pd-details", e.pdFooter.details);
+                        detailsBox.style.display = "none";
+                        foot.appendChild(mk("span", "pd-footer-sep"));
+                        const d = mk("div", "pd-btn pd-btn-link");
+                        d.appendChild(pdIcon("info", "#E6E7EA"));
+                        const dl = mk("span", "pd-btn-label", "Details");
+                        d.appendChild(dl);
+                        foot.appendChild(pressable(d, () => {
+                            const o = detailsBox.style.display === "none";
+                            detailsBox.style.display = o ? "" : "none";
+                            dl.textContent = o ? "Hide details" : "Details";
+                            if (o) { try { scroll.scrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight); } catch (x) {} } // UXP does not clamp scrollTop
+                        }));
+                    }
+                    foot.appendChild(mk("span", "pd-footer-spacer"));
+                    foot.appendChild(btn({ label: closeLabel, value: null }, "pd-btn-secondary pd-btn-close"));
+                }
+            }
+            if (detailsBox) scroll.appendChild(detailsBox);
+            form.appendChild(head);
+            form.appendChild(scroll);
+            form.appendChild(foot);
+        }
         dlg.addEventListener("close", settle, { once: true });
         try {
-            if (native) dlg.uxpShowModal({ title, resize: "both", size }).then(settle, settle);
+            if (native) dlg.uxpShowModal({ title: (options && options.windowTitle) || title, resize: "both", size }).then(settle, settle);
             else dlg.showModal();
         } catch (e) {
             settle();
@@ -1716,10 +1890,11 @@ async function editSubjectRow(rec) {
     const info = [
         `Photo: ${photoLabel(rec.imagePath)} (${pixelSize.width} × ${pixelSize.height} px) · imported from ${entry.auto.sourceFile || "Capsule JSON"}` +
             (entry.auto.importedAt ? ` on ${shortTime(entry.auto.importedAt)}` : ""),
-        status === "manual" ? `Adjusted${edited.length ? ` (layout-specific: ${edited.join(", ")})` : ""} — Reset to Auto brings back the imported values.` : "As imported from Capsule.",
-    ].concat((entry.auto.warnings || []).map((w) => "Note — " + w));
+        status === "manual" ? `Adjusted${edited.length ? ` (layout-specific: ${edited.join(", ")})` : ""} — Reset to Capsule Detection brings back the imported values.` : "As imported from Capsule.",
+    ];
     const result = await capsuleEditor.showCapsuleEditor({
         title: `Edit Subject Placement — ${rec.headline}`,
+        productName: rec.headline, status, notes: (entry.auto.warnings || []).slice(),
         imagePath: rec.imagePath, pixelSize,
         auto: { boundingBox: entry.auto.boundingBox, focalPoint: entry.auto.focalPoint },
         current: capsuleMod.effectiveValues(entry, currentLayoutId),
@@ -2984,73 +3159,100 @@ async function toggleExtension(rec, visible) {
     }
 }
 
-// ⋯ Product actions — ONE compact dialog for a product (productDialogEntries):
-//   status (always visible) · Preview / Regenerate .indd ·
-//   SUBJECT: Edit Subject Placement + "Advanced ▸" (detect, check, paste, import) ·
-//   IMAGE EXTENSION: Re-extend / Extend Image + "More ▸" (Use Existing, Hide/Show) ·
-//   footer: Open Output Folder · View details · Close.
-// Creative Workflow actions are marked — they may use credits. Extend /
+// ⋯ Product settings — ONE dialog for a product (mockup "Product settings"):
+//   header (product name + "Product settings") · status summary (subject, image)
+//   with Review warnings / errors right below · Preview + Regenerate INDD ·
+//   SUBJECT PLACEMENT: Edit Placement + "Advanced options" (detect, check,
+//   import Capsule data) · IMAGE EXTENSION: Re-extend / Extend + "More options"
+//   (Use Existing, Hide / Show) · footer: Output folder · Details · Close.
+// Creative Workflow actions are marked (cw) — they may use credits. Extend /
 // Re-extend open the prompt + confirmation dialog directly (extendWithPrompt).
 
-// PURE. The dialog's entries (showDialog) for one product.
-//   x.exists: the product INDD exists
-//   x.statusLines: productStatusLines() — subject, image, Review warnings, errors (always shown)
-//   x.capsule: null | { status: "missing"|"stale"|"auto"|"manual", sourceFile, canCheckPlacement }
-//   x.image: null | { controls: extensionControls(s), stored, status }
-//   x.details: productDetailText()
+// PURE. The status summary from productStatusLines():
+//   rows: [{ icon: "ok"|"warn"|"error"|"info", label, meta }] (subject, image)
+//   alerts: [[cls, text]] — every other line (Review warnings, errors), shown as is
+function productSummary(statusLines) {
+    const rows = [], alerts = [];
+    const icon = (sym) => (sym === "✓" || sym === "↻" ? "ok" : sym === "✗" ? "error" : sym === "⚠" || sym === "↗" || sym === "◌" ? "warn" : "info");
+    for (const line of statusLines || []) {
+        const m = /^(Subject|Image) (✓|⚠|↗|⟳|◌|✗|—|↻) (.*)$/.exec(String(line[1]));
+        if (!m) { alerts.push(line); continue; }
+        const [, kind, sym, rest] = m;
+        if (kind === "Subject") {
+            const adjusted = /\(adjusted\)/.test(rest);
+            const text = rest.replace(/\s*·\s*Capsule( \(adjusted\))?$/, "");
+            if (sym === "✓") rows.push({ icon: "ok", label: "Subject ready", meta: text + (adjusted ? " · adjusted" : "") });
+            else if (sym === "⚠") rows.push({ icon: "warn", label: /photo changed/.test(text) ? "Photo changed" : "Subject data missing", meta: "Default placement" });
+            else rows.push({ icon: line[0] === "detail-warning" ? "warn" : "info", label: "Subject placed", meta: text.replace(/\s*\(adjust by hand if needed\)/, "") });
+        } else {
+            const parts = rest.split(" · ");
+            const name = parts[0], count = (parts.find((p) => /\bpages?\b/.test(p)) || "");
+            const label = { "Extended": "Image extended", "Re-extended": "Image re-extended", "Covered": "Image covers all frames", "Extension available": "Extension available",
+                "Extending…": "Extending…", "Extension hidden": "Extension hidden" }[name] || name;
+            rows.push({ icon: icon(sym), label, meta: count });
+        }
+    }
+    return { rows, alerts };
+}
+
+// PURE. The dialog's entries (showDialog, variant "product") for one product.
+//   x.title: product name · x.exists: the product INDD exists
+//   x.statusLines: productStatusLines() (summary + Review warnings / errors)
+//   x.capsule: null | { status: "missing"|"stale"|"auto"|"manual", canCheckPlacement }
+//   x.image: null | { controls: extensionControls(s), stored, status, pages }
+//   x.details: productDetailText() (file, photo, Capsule file / time, all warnings)
 function productDialogEntries(x) {
-    const entries = [];
-    if (x.statusLines && x.statusLines.length) entries.push({ status: x.statusLines });
-    entries.push({ row: x.exists
-        ? [{ label: "Preview", value: "preview" }, { label: "Regenerate .indd", value: "regenerate" }]
-        : [{ label: "Generate .indd", value: "regenerate", primary: true }] });
+    const entries = [{ pdHeader: { title: x.title || "", subtitle: "Product settings" } }];
+    const sum = productSummary(x.statusLines);
+    if (!x.exists && !sum.rows.length) sum.rows.push({ icon: "info", label: "INDD not generated yet", meta: "" });
+    entries.push({ pdSummary: sum });
+    entries.push({ pdPrimary: x.exists
+        ? [{ label: "Preview", value: "preview", icon: "eye", primary: true }, { label: "Regenerate INDD", value: "regenerate", icon: "refresh" }]
+        : [{ label: "Generate INDD", value: "regenerate", icon: "refresh", primary: true }] });
     const cap = x.capsule;
     if (cap) {
         const cst = cap.status;
-        const note = {
-            missing: ["detail-warning", "⚠ Missing Detection Data — detect, paste or import it"],
-            stale: ["detail-warning", "⚠ The photo changed after the import"],
-            auto: ["detail-muted", `Capsule ✓ ${cap.sourceFile || "imported"}`],
-            manual: ["detail-muted", `Capsule ✓ ${cap.sourceFile || "imported"} · adjusted`],
-        }[cst] || ["detail-muted", ""];
-        entries.push({ section: "Subject", note: note[1], noteClass: note[0] });
+        // "…": opens its own confirmation before anything is sent
         const detect = { label: cst === "missing" || cst === "stale" ? "Detect with Creative Workflow…" : "Re-detect with Creative Workflow…", value: "capsule_workflow", cw: true };
-        let main;
-        if (cst === "auto" || cst === "manual") main = { label: "Edit Subject Placement…", value: "capsule_edit", primary: true };
-        else if (cst === "stale") main = { label: "Keep Capsule Data for Changed Photo…", value: "capsule_keep", primary: true };
-        else main = Object.assign({}, detect, { primary: true }); // no data yet: detection is the way forward
+        const check = cap.canCheckPlacement ? { label: "Check Placement with Creative Workflow…", value: "capsule_place", cw: true } : null;
+        const importGroup = { group: "Import Capsule data", items: [{ label: "Paste JSON", value: "capsule_paste" },
+            { label: cst === "missing" ? "Import JSON File…" : "Re-import JSON File…", value: "capsule_import" }] };
+        let desc = "Adjust subject position and framing across layouts.", descClass = "", action, note = "";
+        if (cst === "auto" || cst === "manual") action = { label: "Edit Placement", value: "capsule_edit", chevron: true };
+        else if (cst === "stale") { desc = "The photo changed after the Capsule import."; descClass = "warn"; action = { label: "Keep Capsule Data", value: "capsule_keep", chevron: true }; }
+        else { desc = "No Capsule subject data for this photo yet."; descClass = "warn"; action = Object.assign({}, detect, { label: "Detect Subject", chevron: true }); note = "Detection runs a Creative Workflow and uses credits"; }
         const advanced = [];
-        if (main.value !== "capsule_workflow") advanced.push(detect);
-        if (cap.canCheckPlacement) advanced.push({ label: "Check Placement with Creative Workflow…", value: "capsule_place", cw: true });
-        advanced.push({ label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" });
-        advanced.push({ label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" });
-        entries.push({ row: [main] }, { more: { label: "Advanced", items: advanced } });
+        if (action.value !== "capsule_workflow") advanced.push(detect);
+        if (check) advanced.push(check);
+        advanced.push(importGroup);
+        entries.push({ pdSection: { icon: "frame", title: "Subject Placement", desc, descClass, action, note, more: { label: "Advanced options", items: advanced } } });
     }
     const img = x.image;
     if (img) {
         const c = img.controls || {};
+        const n = img.pages || 0, pages = `${n} page${n === 1 ? "" : "s"}`;
         if (img.status === "extending") {
-            entries.push({ section: "Image extension", note: "Extending… — wait for the run to finish", noteClass: "detail-muted" });
+            entries.push({ pdSection: { icon: "image", title: "Image Extension", desc: "Extending… — wait for the run to finish.", descClass: "" } });
         } else {
-            let main = null;
-            if (c.extend) main = { label: LABEL.extend + "…", value: "extend", cw: true, primary: true };
-            else if (img.stored) main = { label: LABEL.reextend + "…", value: "reextend", cw: true, primary: true };
+            let action = null;
+            if (c.extend) action = { label: "Extend", value: "extend", cw: true, chevron: true };
+            else if (img.stored) action = { label: "Re-extend", value: "reextend", cw: true, chevron: true };
             const more = [];
             if (img.stored) more.push({ label: LABEL.useExisting, value: "use_existing" });
             if (c.hide) more.push({ label: LABEL.hide, value: "hide" });
             if (c.show) more.push({ label: LABEL.show, value: "show" });
-            if (main || more.length) {
-                entries.push({ section: "Image extension" });
-                if (main) {
-                    entries.push({ row: [main] });
-                    if (more.length) entries.push({ more: { label: "More", items: more } });
-                } else {
-                    entries.push({ row: more });
-                }
+            const st = img.status;
+            const desc = st === "extension_hidden" ? "Extension hidden — the original layout is shown."
+                : ["extended", "extended_cached", "re_extended"].indexOf(st) !== -1 ? `Background extended across ${pages}.`
+                : st === "needs_review" ? "Needs more new image than the automatic limit — check before Commit."
+                : c.extend ? `Extension available for ${n ? pages : "this product"}.` : "Image extension results are stored for this product.";
+            if (action || more.length) {
+                entries.push({ pdSection: { icon: "image", title: "Image Extension", desc, descClass: st === "needs_review" || st === "extension_hidden" ? "warn" : "",
+                    action, note: action ? "New generation uses credits" : "", more: more.length ? { label: "More options", items: more, open: !action } : null } });
             }
         }
     }
-    entries.push({ footer: [{ label: "Open Output Folder", value: "output" }], details: x.details });
+    entries.push({ pdFooter: { links: [{ label: "Output folder", value: "output", icon: "folder" }], details: x.details } });
     return entries;
 }
 
@@ -3067,14 +3269,16 @@ async function productActions(rec) {
         await loadCapsule();
         const entry = capsuleEntryFor(rec);
         const cst = capsuleMod.entryStatus(entry, entry ? await capsuleMod.photoFingerprint(rec.imagePath) : null);
-        capsule = { status: cst, sourceFile: entry && entry.auto ? entry.auto.sourceFile : null, canCheckPlacement: !!(placementMod && templatePaths.length) };
+        capsule = { status: cst, canCheckPlacement: !!(placementMod && templatePaths.length) };
     }
+    const extendedPages = (image.versions || []).length;
     const entries = productDialogEntries({
-        exists: p.exists, statusLines: productStatusLines(s), capsule,
-        image: p.exists && s && s.image ? { controls: c, stored, status: image.status } : null,
+        title: rec.headline, exists: p.exists, statusLines: productStatusLines(s), capsule,
+        image: p.exists && s && s.image ? { controls: c, stored, status: image.status,
+            pages: extendedPages && image.status !== "extension_available" ? extendedPages : pagesNeedingExtension(s) } : null,
         details: productDetailText(rec, p, s),
     });
-    const choice = await showDialog(rec.headline, "", entries, { closeLabel: stored ? "Close" : "Cancel" });
+    const choice = await showDialog(rec.headline, "", entries, { variant: "product", windowTitle: "Product settings", closeLabel: "Close" });
     if (choice === "capsule_workflow") await detectWithWorkflow(rec);
     if (choice === "capsule_place") await checkPlacementWithWorkflow(rec, null);
     if (choice === "capsule_paste") await pasteForRow(rec);
