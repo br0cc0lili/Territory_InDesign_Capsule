@@ -122,7 +122,7 @@ const none = E(states["no INDD yet, no Capsule module"], { statusLines: [] });
 ok(none[2].pdPrimary.length === 1 && none[2].pdPrimary[0].label === "Generate .indd" && none[1].pdSummary.rows[0].label === "INDD not generated yet", "no INDD yet: Generate .indd only, summary says so");
 
 // every choice still reaches the same handler as before (58675b4)
-const dispatch = (s) => [...block(s, "async function productActions(rec)").matchAll(/if \(choice === "([a-z_]+)"\) await ([A-Za-z]+)\(/g)].map((m) => m[1] + "→" + m[2]);
+const dispatch = (s) => [...block(s, "async function productActions(rec").matchAll(/if \(choice === "([a-z_]+)"\) await ([A-Za-z]+)\(/g)].map((m) => m[1] + "→" + m[2]);
 let old = null; try { old = execFileSync("git", ["-C", REPO, "show", "58675b4:plugin/js/index.js"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 }); } catch (e) {}
 if (old) {
     const before = dispatch(old), after = dispatch(src);

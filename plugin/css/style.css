@@ -742,6 +742,8 @@ tr.row-active td {
 }
 
 .detail-muted { color: #9a9a9a; }
+.product-detail-link { color: #9a9a9a; text-decoration: underline; cursor: pointer; }
+.product-detail-link:hover { color: #ddd; }
 .detail-warning { color: #ffd479; }
 .detail-error { color: #ffb3b3; }
 

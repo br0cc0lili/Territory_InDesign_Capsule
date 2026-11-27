@@ -404,6 +404,11 @@ async function entryFor(path) {
 //                 when a later Preview finds warnings.
 //   exportedAt  — set by "Export All Committed" once its final JPGs exist.
 //                 Cleared by a new Commit (which re-queues it for export).
+//   acknowledgedWarnings / acknowledgedAt — the exact warning texts the
+//                 designer accepted with "Acknowledge & Commit" (a Commit
+//                 never counts as a fix or a review by itself). Shown as grey
+//                 notices while they are still the product's warnings; any
+//                 other warning stays amber. Cleared with committedAt.
 // Flow: Not generated → Ready / Review → Committed → Exported.
 // Checks happen on Generate, Preview and Commit. An INDD on disk with no
 // record is "Unchecked" and is NOT treated as Ready.
@@ -420,6 +425,11 @@ function getStatus(inddPath) {
 
 function setStatus(inddPath, patch) {
     const key = statusKey(inddPath);
+    // Regenerate, Image Extension, Hide / Show, a new warning, … clear
+    // committedAt — never carry the old acknowledgement forward.
+    if (patch && patch.committedAt === null && !("acknowledgedWarnings" in patch)) {
+        patch = Object.assign({}, patch, { acknowledgedWarnings: null, acknowledgedAt: null });
+    }
     statuses[key] = Object.assign({}, statuses[key] || {}, patch, { updatedAt: new Date().toISOString() });
     remember(STORE.statuses, statuses);
 }
@@ -436,6 +446,31 @@ function rowState(rec) {
     if (s.exportedAt) return "exported";
     if (s.committedAt) return "committed";
     return s.status === "review" ? "review" : "ready";
+}
+
+// PURE. The product's current warnings split into those acknowledged at its
+// Commit (same text, still committed) and those still open.
+function reviewSplit(s) {
+    const warnings = (s && s.warnings) || [];
+    const ack = s && (s.committedAt || s.exportedAt) && Array.isArray(s.acknowledgedWarnings) ? s.acknowledgedWarnings : [];
+    return { acknowledged: warnings.filter((w) => ack.indexOf(w) !== -1), open: warnings.filter((w) => ack.indexOf(w) === -1) };
+}
+
+// PURE. True when a fresh check found nothing beyond what was acknowledged at
+// the product's (still valid) Commit — such a check doesn't undo the Commit.
+function onlyAcknowledged(old, warnings) {
+    if (!old || !(old.committedAt || old.exportedAt) || !Array.isArray(old.acknowledgedWarnings)) return false;
+    return (warnings || []).every((w) => old.acknowledgedWarnings.indexOf(w) !== -1);
+}
+
+// What the product list shows (rowState + acknowledgement):
+//   committed / exported            — no warnings
+//   committed-ack / exported-ack    — every warning acknowledged at Commit (green + grey notices)
+//   committed-review / exported-review — a warning nobody acknowledged (amber)
+function displayState(state, s) {
+    if (state !== "committed" && state !== "exported") return state;
+    const { acknowledged, open } = reviewSplit(s);
+    return open.length ? state + "-review" : acknowledged.length ? state + "-ack" : state;
 }
 
 // ---------- restore ----------
@@ -933,7 +968,7 @@ function showDialog(title, message, buttons, options) {
                         // one element per line: UXP doesn't wrap long lines of "pre-line" text (it clips them)
                         detailsBox = mk("div", "pd-details");
                         for (const line of String(e.pdFooter.details).split("\n")) detailsBox.appendChild(mk("div", "pd-details-line", line));
-                        foot.appendChild(toggle("Details", detailsBox, false));
+                        foot.appendChild(toggle("Details", detailsBox, !!e.pdFooter.detailsOpen));
                     }
                     foot.appendChild(mk("span", "pd-spacer"));
                     foot.appendChild(nb({ label: closeLabel, value: null }));
@@ -2335,8 +2370,12 @@ el.btnMatch.addEventListener("click", async () => {
 const STATE_LABEL = {
     "ready": ["✓ Ready", "status-ready"],
     "committed": ["✓ Committed", "status-ready"],
+    "committed-ack": ["✓ Committed", "status-ready"],
+    "committed-review": ["⚠ Needs Review · Committed", "status-review"],
     "exported": ["✓ Exported", "status-ready"],
-    "review": ["⚠ Review", "status-review"],
+    "exported-ack": ["✓ Exported", "status-ready"],
+    "exported-review": ["⚠ Needs Review · Exported", "status-review"],
+    "review": ["⚠ Needs Review", "status-review"],
     "failed": ["Failed", "status-failed"],
     "unchecked": ["Unchecked", "status-muted"],
     "not-generated": ["Not generated", "status-muted"],
@@ -2348,6 +2387,7 @@ const LABEL = {
     open: "Open .indd",
     preview: "Preview Image Batch",
     commit: "Commit .indd",
+    recommit: "Recommit .indd",
     more: "⋯",
     extend: "Extend Image",
     reextend: "Re-extend Image",
@@ -2489,7 +2529,13 @@ function detailLines(rec, state, s) {
     if (state === "unchecked") lines.push(["detail-muted", "Existing .indd — not checked yet"]);
     if (s && s.error) lines.push(["detail-error", "✗ " + String(s.error).split(" — ")[0].slice(0, 80)]);
     const image = s && s.image;
-    if (image) lines.push(imageLine(image));
+    if (image) {
+        const line = imageLine(image);
+        // the image warnings were acknowledged at Commit (and nothing new) → grey, not amber
+        const split = reviewSplit(s);
+        if (line[0] === "detail-warning" && split.acknowledged.some((w) => IMAGE_WARNING.test(w)) && !split.open.some((w) => IMAGE_WARNING.test(w))) line[0] = "detail-muted";
+        lines.push(line);
+    }
     if (s && s.subject && s.subject.mode === "frames" && s.subject.zones && !s.subject.inFrame) lines.push(subjectLine(s));
     // Capsule data imported / edited after this INDD was generated.
     const pending = capsulePendingLine(rec, s);
@@ -2504,33 +2550,47 @@ function detailLines(rec, state, s) {
 //   ⚠ quality note (muted — not an error). Image coverage warnings are left
 //   out: the Image line already says it.
 const WARNING_GROUPS = [
-    { test: /MainImage frame is empty/i, cls: "detail-error", text: "✗ Image missing" },
-    { test: /Missing Detection Data/i, cls: "detail-warning", text: "⚠ Missing Detection Data" },
-    { test: /before the subject change/i, cls: "detail-warning", text: "⚠ Re-check image extension (subject changed)" },
-    { test: /low text contrast/i, cls: "detail-warning", text: "⚠ Text contrast needs review" },
-    { test: /doesn't fit its frame|broken across lines/i, cls: "detail-warning", text: "⚠ Text doesn't fit" },
-    { test: /red subject frame|subject is bigger|part of the subject|busy image|covers the whole photo/i, cls: "detail-warning", text: "⚠ Subject placement needs review" },
-    { test: /resolution|\bppi\b/i, cls: "detail-muted", text: "⚠ Low effective resolution" },
+    { test: /MainImage frame is empty/i, cls: "detail-error", text: "✗ Image missing", notice: "missing-image notice" },
+    { test: /Missing Detection Data/i, cls: "detail-warning", text: "⚠ Missing Detection Data", notice: "detection notice" },
+    { test: /before the subject change/i, cls: "detail-warning", text: "⚠ Re-check image extension (subject changed)", notice: "extension notice" },
+    { test: /low text contrast/i, cls: "detail-warning", text: "⚠ Low text contrast", notice: "contrast notice" },
+    { test: /doesn't fit its frame|broken across lines/i, cls: "detail-warning", text: "⚠ Text doesn't fit", notice: "text-fit notice" },
+    { test: /red subject frame|subject is bigger|part of the subject|busy image|covers the whole photo/i, cls: "detail-warning", text: "⚠ Subject placement", notice: "placement notice" },
+    { test: /resolution|\bppi\b/i, cls: "detail-muted", text: "⚠ Low effective resolution", notice: "resolution notice" },
 ];
 
+// Open warnings: one amber (or red / muted) line per group with a count.
+// Warnings acknowledged at Commit: one grey line for all of them —
+// "4 contrast notices, 1 text-fit notice · acknowledged" (third element { acknowledged: true }:
+// the product list adds "View details"). The texts themselves are unchanged.
 function warningSummary(s) {
     const image = s && s.image;
-    const warnings = ((s && s.warnings) || []).filter((w) => !(image && IMAGE_WARNING.test(w)) &&
-        !(s.subject && s.subject.wholePhoto && /covers the whole photo/.test(w)));
-    const counts = new Map();
-    let other = 0;
-    for (const w of warnings) {
-        const g = WARNING_GROUPS.find((x) => x.test.test(w));
-        if (g) counts.set(g, (counts.get(g) || 0) + 1); else other++;
-    }
+    const shown = (w) => !(image && IMAGE_WARNING.test(w)) && !(s.subject && s.subject.wholePhoto && /covers the whole photo/.test(w));
+    const split = reviewSplit(s);
+    const group = (list) => {
+        const counts = new Map();
+        let other = 0;
+        for (const w of list.filter(shown)) {
+            const g = WARNING_GROUPS.find((x) => x.test.test(w));
+            if (g) counts.set(g, (counts.get(g) || 0) + 1); else other++;
+        }
+        return { counts, other };
+    };
     const lines = [];
     // Pages whose Firefly request failed (last Extend), while still not covered.
     const failed = Number((s && s.extendFailed) || 0);
     if (failed && image && ["extension_available", "extension_required", "needs_review", "failed"].indexOf(image.status) !== -1) {
         lines.push(["detail-error", `✗ Image extension failed · ${failed}`]);
     }
-    for (const g of WARNING_GROUPS) if (counts.has(g)) lines.push([g.cls, `${g.text} · ${counts.get(g)}`]);
-    if (other) lines.push(["detail-warning", `⚠ Needs review · ${other}`]);
+    const open = group(split.open);
+    for (const g of WARNING_GROUPS) if (open.counts.has(g)) lines.push([g.cls, `${g.text} · ${open.counts.get(g)}`]);
+    if (open.other) lines.push(["detail-warning", `⚠ Other warnings · ${open.other}`]);
+    // all acknowledged groups on ONE grey line (one "View details")
+    const ack = group(split.acknowledged);
+    const notice = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+    const parts = WARNING_GROUPS.filter((g) => ack.counts.has(g)).map((g) => notice(ack.counts.get(g), g.notice));
+    if (ack.other) parts.push(notice(ack.other, "other notice"));
+    if (parts.length) lines.push(["detail-muted", parts.join(", ") + " · acknowledged", { acknowledged: true }]);
     return lines;
 }
 
@@ -2567,8 +2627,12 @@ function productDetailText(rec, p, s) {
             (c.edges && c.edges.length ? ` · box touches the photo's ${c.edges.join(" / ")} edge` : "") +
             (c.layoutEdits && c.layoutEdits.length ? ` · layout-specific: ${c.layoutEdits.join(", ")}` : ""));
     }
+    const split = reviewSplit(s);
+    if (split.acknowledged.length) {
+        out.push(`Acknowledged at Commit${s.acknowledgedAt ? " " + shortTime(s.acknowledgedAt) : ""}: ${split.acknowledged.length} warning${split.acknowledged.length === 1 ? "" : "s"} (marked ✓ below — not fixed, accepted as they are)`);
+    }
     for (const w of ((s && s.warnings) || []).slice(0, 8)) {
-        out.push("• " + String(w)
+        out.push((split.acknowledged.indexOf(w) !== -1 ? "✓ " : "• ") + String(w)
             .replace(/\s*—\s*extension required.*$/i, "")
             .replace(/\s*\(?plan EXT_[0-9a-f]{8}\)?/gi, "")
             .replace(/[,;]?\s*[+−-]?\d+(\.\d+)?\s*px/gi, ""));
@@ -2595,18 +2659,33 @@ function renderTable() {
 
         const head = div("product-head");
         head.appendChild(div("product-name", rec.headline || "(no headline)"));
-        const [label, cls] = STATE_LABEL[state];
+        const [label, cls] = STATE_LABEL[displayState(state, s)];
         head.appendChild(div("product-status " + cls, label));
         row.appendChild(head);
 
-        for (const [cls2, text] of detailLines(rec, state, s)) row.appendChild(div("product-detail " + cls2, text));
+        for (const [cls2, text, extra] of detailLines(rec, state, s)) {
+            const line = row.appendChild(div("product-detail " + cls2, text));
+            if (extra && extra.acknowledged) {
+                // "4 contrast notices · acknowledged · View details" → Product settings, Details open
+                const sep = document.createElement("span");
+                sep.textContent = " · ";
+                line.appendChild(sep);
+                const link = document.createElement("span");
+                link.className = "product-detail-link";
+                link.textContent = "View details";
+                link.addEventListener("click", () => { if (!busy) productActions(rec, { details: true }); });
+                line.appendChild(link);
+            }
+        }
 
         if (rec.status === "matched") {
             const actions = div("product-actions");
             const hasIndd = !!(p && p.exists);
             const open = button(LABEL.open, () => openRow(rec), p ? p.inddPath : "");
-            const commit = button(LABEL.commit, () => commitRow(rec),
-                "Save + check this .indd and mark it Committed (no JPG export — that's step 4)");
+            // Commit again = save + check again, new Commit time, back in the Export queue.
+            const commit = s && s.committedAt
+                ? button(LABEL.recommit, () => commitRow(rec), "Save + check this .indd again and commit it again — it goes back into the Export queue (no JPG export here)")
+                : button(LABEL.commit, () => commitRow(rec), "Save + check this .indd and mark it Committed (no JPG export — that's step 4)");
             open.disabled = busy || !hasIndd;
             commit.disabled = busy || !hasIndd;
             actions.appendChild(open);
@@ -2849,7 +2928,9 @@ async function openRow(rec) {
 //   "preview" — temporary low-res JPGs (step 4 area)
 //   "commit"  — save + check, mark Committed, NO JPGs (step 3 area)
 //   "export"  — final JPGs of Committed products, mark Exported (step 4 area)
-async function runExport(items, mode, title, skipIfWarnings) {
+//   acknowledge: "commit" only — the warning texts the designer accepted in
+//                "Acknowledge & Commit" (recorded only if still found now)
+async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
     const channel = mode === "commit" ? channels.generate : channels.export;
     const verb = { preview: "Previewing", commit: "Committing", export: "Exporting" }[mode];
     setBusy(true);
@@ -2868,12 +2949,20 @@ async function runExport(items, mode, title, skipIfWarnings) {
             // Image coverage (original + extension) re-checked on every page.
             const old = getStatus(o.inddPath);
             if (o.image) patch.image = mergeImageStatus(old && old.image, o.image);
-            if (mode === "preview" && o.warnings.length) {
-                patch.committedAt = null; // a problem found after Commit needs a new Commit
+            // A problem found after Commit needs a new Commit — unless it is
+            // exactly what was acknowledged at that Commit.
+            if (mode === "preview" && o.warnings.length && !onlyAcknowledged(old, o.warnings)) {
+                patch.committedAt = null;
                 patch.exportedAt = null;
             }
-            if (mode === "commit") {
-                patch.committedAt = o.committed ? now : null; // not committed = skipped for warnings
+            if (mode === "commit" && o.committed) {
+                const ack = o.warnings.filter((w) => (acknowledge || []).indexOf(w) !== -1);
+                patch.committedAt = now;
+                patch.exportedAt = null;
+                patch.acknowledgedWarnings = ack.length ? ack : null;
+                patch.acknowledgedAt = ack.length ? now : null;
+            } else if (mode === "commit" && !onlyAcknowledged(old, o.warnings)) {
+                patch.committedAt = null; // skipped for (new) warnings
                 patch.exportedAt = null;
             }
             if (mode === "export" && o.exported) patch.exportedAt = now;
@@ -2919,14 +3008,21 @@ async function commitRow(rec) {
         let o = result.items[0];
         if (!o.committed && !o.error && o.warnings.length) {
             // …so the designer decides explicitly.
-            const go = await showDialog(`Commit ${rec.headline}?`,
-                `This product has warnings:\n• ${o.warnings.join("\n• ")}\n\nCommit it anyway?`,
-                [{ label: "Commit Anyway", value: "go", danger: true }]);
+            const shown = o.warnings.slice();
+            const n = shown.length;
+            const go = await showDialog(`Commit ${rec.headline} with warnings?`,
+                `This product has ${n} warning${n === 1 ? "" : "s"}:\n• ${shown.join("\n• ")}\n\n` +
+                `Committing records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} as ${n === 1 ? "it is" : "they are"} — ` +
+                "nothing is fixed. The product shows Committed with grey notices; the scores and texts stay in Details. " +
+                "Regenerate, Image Extension or any new warning sends it back to Needs Review.",
+                [{ label: "Acknowledge & Commit", value: "go", danger: true }]);
             if (go !== "go") {
-                setMessage(`⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
+                const still = getStatus(item.inddPath);
+                setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit (same acknowledged warnings).`
+                    : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
                 return;
             }
-            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false);
+            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown);
             o = result.items[0];
         }
         summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : `✗ Commit of ${rec.headline} failed`,
@@ -3195,11 +3291,11 @@ function productDialogEntries(x) {
             }
         }
     }
-    entries.push({ pdFooter: { links: [{ label: "Open Output Folder", value: "output" }], details: x.details } });
+    entries.push({ pdFooter: { links: [{ label: "Open Output Folder", value: "output" }], details: x.details, detailsOpen: !!x.detailsOpen } });
     return entries;
 }
 
-async function productActions(rec) {
+async function productActions(rec, options) {
     const p = products.get(rec);
     const s = getStatus(p.inddPath);
     const c = extensionControls(s);
@@ -3219,7 +3315,7 @@ async function productActions(rec) {
         title: rec.headline, exists: p.exists, statusLines: productStatusLines(s), capsule,
         image: p.exists && s && s.image ? { controls: c, stored, status: image.status,
             pages: extendedPages && image.status !== "extension_available" ? extendedPages : pagesNeedingExtension(s) } : null,
-        details: productDetailText(rec, p, s),
+        details: productDetailText(rec, p, s), detailsOpen: !!(options && options.details),
     });
     const choice = await showDialog(rec.headline, "", entries, { variant: "product", windowTitle: "Product settings", closeLabel: "Close" });
     if (choice === "capsule_workflow") await detectWithWorkflow(rec);

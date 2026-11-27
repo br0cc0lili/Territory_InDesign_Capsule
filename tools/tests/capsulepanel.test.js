@@ -160,7 +160,21 @@ const render = {
             .map((r, i) => Object.assign(pmProduct(tg, "Service_" + r.headline.replace(/\W/g, ""), 0.3 + 0.2 * i, false), { imagePath: r.imagePath, contentHash: "fnv1a32:0000000" + i })) } }));
     },
     previewPlacementForPage: realRender.previewPlacementForPage,
+    // Review / Commit (no InDesign): every check returns check.warnings for the INDD
+    async exportFromIndds(items, out, onProgress, options) {
+        calls.exports = (calls.exports || []).concat([{ paths: items.map((i) => i.inddPath), options }]);
+        return { logLines: [], items: items.map((i) => {
+            const w = (options.checkOnly && !options.skipIfWarnings && check.atCommit ? check.atCommit : check.warnings[i.inddPath] || []).slice();
+            const skipped = options.skipIfWarnings && w.length;
+            return { inddPath: i.inddPath, warnings: w, error: "", folder: "", image: null,
+                committed: !!options.checkOnly && !skipped, exported: !options.checkOnly && !options.preview && !skipped };
+        }) };
+    },
+    async setExtensionVisible(item, visible) { return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: visible ? "extended" : "extension_hidden" }, saved: true }; },
+    async extendProductImage(item) { return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: "extended", versions: [{ version: 2 }] },
+        generations: [], pages: [{ applied: true }], units: [], newGenerations: 0, batchMode: "consistent", prompt: "", logLines: [] }; },
 };
+const check = { warnings: {} };
 
 // ---------- fake DOM ----------
 const nodes = {};
@@ -224,7 +238,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows };";
+src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -627,6 +641,122 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     const last = wfb.placeCalls[wfb.placeCalls.length - 1];
     const heroItem = Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).find((i) => /hero\.jpg$/.test(i.imagePath));
     ok(last.length === 1 && heroItem && J(heroItem.request) === J(last[0].request) && /✓ 1 identical/.test(text("gen-message")), "⋯ → Check Placement with Creative Workflow… → only that product's photo; result in the product area");
+
+    // ---------- Review warnings after Commit: explicit acknowledgement ----------
+    {
+        const Q = rowOf("Q5"), QI = inddOf("Q5");
+        const C1 = "service_up 1200x1200: low text contrast — headline White RGB reaches Lc 37.03 in the darkest strip (needs Lc 45)";
+        const C2 = "service_up 1080x1920: low text contrast — subline Audi Black RGB reaches Lc 41.2 (needs Lc 45)";
+        const T1 = "service_footer 1200x1200: the headline doesn't fit its frame";
+        const label = () => P.STATE_LABEL[P.displayState(P.rowState(Q), P.getStatus(QI))];
+        const lines = () => P.detailLines(Q, P.rowState(Q), P.getStatus(QI)).map((l) => [l[0], l[1], !!(l[2] && l[2].acknowledged)]);
+        const rowNode = () => { P.renderTable(); return nodes["results"].children.find((r) => r.children[0] && r.children[0].children[0] && r.children[0].children[0].textContent === "Q5"); };
+        const allText = (n) => [n.textContent].concat((n.children || []).map(allText)).join(" ");
+        P.setStatus(QI, { status: "review", warnings: [C1, C2], error: "", committedAt: null, exportedAt: null, image: { status: "not_required" }, subject: null });
+        check.warnings[QI] = [C1, C2];
+
+        // 1. before Commit: amber Needs Review, one grouped contrast line, no duplicate 'needs review'
+        ok(P.rowState(Q) === "review" && label()[0] === "⚠ Needs Review" && label()[1] === "status-review", "before Commit: '⚠ Needs Review' (amber)");
+        ok(JSON.stringify(lines()) === JSON.stringify([["detail-muted", "Image ✓ Covered", false], ["detail-warning", "⚠ Low text contrast · 2", false]]), "before Commit: one amber 'Low text contrast · 2' line: " + JSON.stringify(lines()));
+        const rn = rowNode();
+        ok(rn && (allText(rn).match(/needs review/gi) || []).length === 1, "no duplicate 'Needs Review' labels in the row");
+
+        // 2. Commit → dialog; Cancel → not committed, nothing acknowledged
+        answers.push(null);
+        await P.commitRow(Q);
+        const cd = dialogs[dialogs.length - 1];
+        ok(cd.title === "Commit Q5 with warnings?" && cd.buttons.join() === "Acknowledge & Commit" && cd.message.indexOf(C1) !== -1 && /nothing is fixed/.test(cd.message) && /back to Needs Review/.test(cd.message),
+            "Commit with warnings asks for explicit acknowledgement (lists the warnings, says nothing is fixed)");
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).committedAt && !P.getStatus(QI).acknowledgedWarnings, "Cancel → still Needs Review, nothing acknowledged");
+
+        // 3. Acknowledge & Commit → green Committed + grey notice line + View details
+        answers.push({ pick: /^Acknowledge & Commit$/ });
+        await P.commitRow(Q);
+        const st = P.getStatus(QI);
+        ok(P.rowState(Q) === "committed" && st.acknowledgedWarnings.join("|") === [C1, C2].join("|") && st.acknowledgedAt === st.committedAt, "Acknowledge & Commit → Committed; the exact warning texts recorded as acknowledged");
+        ok(st.warnings.join("|") === [C1, C2].join("|") && st.status === "review", "original warnings (APCA Lc values) kept unchanged in the status");
+        ok(label()[0] === "✓ Committed" && label()[1] === "status-ready", "Committed with acknowledged warnings → green '✓ Committed'");
+        ok(JSON.stringify(lines()) === JSON.stringify([["detail-muted", "Image ✓ Covered", false], ["detail-muted", "2 contrast notices · acknowledged", true]]), "… plus a grey '2 contrast notices · acknowledged' line, no amber warning: " + JSON.stringify(lines()));
+        const rn2 = rowNode();
+        const ackLine = rn2.children.find((c) => /contrast notices/.test(c.textContent));
+        const link = ackLine && ackLine.children.find((c) => c.textContent === "View details");
+        ok(link && /detail-muted/.test(ackLine.className) && link.className === "product-detail-link", "row: grey notice line with a 'View details' link");
+        ok(rn2.children.some((c) => c.className === "product-actions" && c.children.some((b) => b.textContent === "Recommit .indd")), "already committed → button reads 'Recommit .indd'");
+        const det = P.productDetailText(Q, P.products().get(Q), st);
+        ok(/Acknowledged at Commit .*: 2 warnings/.test(det) && det.indexOf("✓ " + C1) !== -1 && /Lc 37\.03/.test(det), "Details: acknowledgement + each acknowledged warning with its APCA score");
+        answers.push(null);
+        const nd0 = dialogs.length;
+        await link.fire("click");
+        for (let i = 0; i < 50 && dialogs.length === nd0; i++) await new Promise((r) => setTimeout(r, 10));
+        const pdlg = dialogs[dialogs.length - 1];
+        const foot = pdlg.entries.find((e) => e.pdFooter);
+        ok(pdlg.options.windowTitle === "Product settings" && foot.pdFooter.detailsOpen === true && foot.pdFooter.details.indexOf(C1) !== -1, "View details → Product settings with Details open");
+        const sum = pdlg.entries.find((e) => e.pdSummary);
+        ok(!sum || !(sum.pdSummary.alerts || []).some((a) => a[0] === "detail-warning"), "Product settings: acknowledged warnings are not shown as amber alerts");
+
+        // 4. Preview finding only the acknowledged warnings keeps the Commit; a NEW warning → Needs Review
+        await P.previewRow(Q);
+        ok(P.rowState(Q) === "committed" && label()[0] === "✓ Committed", "Preview with only the acknowledged warnings → still Committed");
+        check.warnings[QI] = [C1, C2, T1];
+        await P.previewRow(Q);
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings && label()[0] === "⚠ Needs Review", "Preview finds a new warning → Needs Review, acknowledgement dropped");
+
+        // 5. Commit again acknowledges only what the designer saw; Export keeps it
+        answers.push({ pick: /^Acknowledge & Commit$/ });
+        await P.commitRow(Q);
+        ok(P.getStatus(QI).acknowledgedWarnings.length === 3 && label()[0] === "✓ Committed", "Commit → acknowledges the 3 warnings shown");
+        ok(JSON.stringify(lines().slice(1)) === JSON.stringify([["detail-muted", "2 contrast notices, 1 text-fit notice · acknowledged", true]]), "all acknowledged groups on one grey line (a single 'View details'): " + JSON.stringify(lines().slice(1)));
+        await nodes["btn-export"].fire("click");
+        ok(P.rowState(Q) === "exported" && label()[0] === "✓ Exported" && P.getStatus(QI).acknowledgedWarnings.length === 3, "Export All Committed exports it (unchanged) and keeps the acknowledgement");
+        // Recommit + Cancel → keeps its earlier Commit (same warnings), not silently demoted
+        answers.push(null);
+        await P.commitRow(Q);
+        ok(P.rowState(Q) === "exported" && /keeps its earlier Commit/.test(text("gen-message")), "Recommit → Cancel with the same acknowledged warnings: earlier Commit kept, said so");
+
+        // 6. a warning that appeared after Commit (e.g. Export re-check) is never shown as acknowledged
+        P.setStatus(QI, { warnings: [C1, C2, T1, "service_up 1200x1200: the subline is broken across lines"] });
+        ok(label()[0] === "⚠ Needs Review · Exported" && label()[1] === "status-review" && lines().some((l) => l[1] === "⚠ Text doesn't fit · 1" && l[0] === "detail-warning"),
+            "a new, unacknowledged warning on a committed product → amber 'Needs Review · Exported' + amber line");
+        // legacy data: committed with warnings but no acknowledgement recorded → amber, never treated as reviewed
+        P.setStatus(QI, { warnings: [C1], committedAt: "2026-11-01T10:00:00Z", exportedAt: null, acknowledgedWarnings: null });
+        ok(label()[0] === "⚠ Needs Review · Committed" && lines().some((l) => l[1] === "⚠ Low text contrast · 1"), "legacy Commit without acknowledgement → amber 'Needs Review · Committed' (Commit isn't proof of review)");
+
+        // 7. invalidating operations restore Review and drop the acknowledgement
+        const commitAck = () => P.setStatus(QI, { status: "review", warnings: [C1, C2], committedAt: "2026-11-27T10:00:00Z", exportedAt: null, acknowledgedWarnings: [C1, C2], acknowledgedAt: "2026-11-27T10:00:00Z", image: { status: "extended", versions: [{ version: 1 }] } });
+        check.warnings[QI] = [C1, C2];
+        commitAck();
+        P.recordGeneration({ generated: [{ inddPath: QI, warnings: ["WARNING " + C1, "WARNING " + C2], image: null, subject: null }], failed: [] });
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings && label()[0] === "⚠ Needs Review", "Regenerate (same warnings) → Needs Review, acknowledgement not carried forward");
+        commitAck();
+        await P.extendRow(Q, "use_existing");
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings, "Image Extension (incl. text recolouring with it) → Needs Review, acknowledgement dropped");
+        commitAck();
+        await P.toggleExtension(Q, false);
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings, "Hide Extension → Needs Review, acknowledgement dropped");
+        check.warnings[QI] = [];
+        commitAck();
+        await P.toggleExtension(Q, true);
+        ok(P.rowState(Q) === "ready" && !P.getStatus(QI).acknowledgedWarnings && label()[0] === "✓ Ready", "Show Extension, no warnings → Ready (not Committed)");
+
+        // a warning that appears between the dialog and the Commit itself is NOT acknowledged
+        P.setStatus(QI, { status: "review", warnings: [C1], committedAt: null, exportedAt: null, image: { status: "not_required" } });
+        check.warnings[QI] = [C1]; check.atCommit = [C1, T1];
+        answers.push({ pick: /^Acknowledge & Commit$/ });
+        await P.commitRow(Q);
+        check.atCommit = null;
+        ok(P.getStatus(QI).acknowledgedWarnings.join("|") === C1 && label()[0] === "⚠ Needs Review · Committed" && lines().some((l) => l[1] === "⚠ Text doesn't fit · 1" && l[0] === "detail-warning"),
+            "only the warnings shown in the dialog are acknowledged — one found later stays amber");
+
+        // 8. Commit without warnings: plain Committed, nothing acknowledged, no dialog
+        check.warnings[QI] = [];
+        P.setStatus(QI, { status: "ready", warnings: [], committedAt: null, exportedAt: null });
+        const nd = dialogs.length;
+        await P.commitRow(Q);
+        ok(dialogs.length === nd && P.rowState(Q) === "committed" && !P.getStatus(QI).acknowledgedWarnings && label()[0] === "✓ Committed" && lines().length === 1, "Commit with no warnings → '✓ Committed', no dialog, no notices");
+        // the four states stay distinct
+        const states = new Set(["ready", "review", "committed", "committed-ack", "committed-review"].map((k) => P.STATE_LABEL[k].join("/")));
+        ok(states.size === 4 && P.STATE_LABEL["committed"].join() === P.STATE_LABEL["committed-ack"].join(), "Ready / Needs Review / Committed / Committed-with-notices (same green label + grey notices) / Needs Review · Committed");
+    }
 
     console.log(f ? `${f} FAILED` : "all passed");
     process.exit(f ? 1 : 0);
