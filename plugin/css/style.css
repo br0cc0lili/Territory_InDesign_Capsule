@@ -1789,9 +1789,11 @@ button.pd-toggle {
 .pd-details {
     font-size: 11px;
     color: #aaa;
-    white-space: pre-line;
-    word-break: break-all; /* long file names wrap (UXP: like .picker .path-label) */
     margin: 6px 0;
+}
+
+.pd-details-line {
+    word-break: break-all; /* long file names wrap (UXP: like .picker .path-label) */
 }
 
 .pd button {

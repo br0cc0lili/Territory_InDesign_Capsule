@@ -930,7 +930,9 @@ function showDialog(title, message, buttons, options) {
                 } else if (e.pdFooter) {
                     for (const l of e.pdFooter.links) foot.appendChild(nb(l));
                     if (e.pdFooter.details) {
-                        detailsBox = mk("div", "pd-details", e.pdFooter.details);
+                        // one element per line: UXP doesn't wrap long lines of "pre-line" text (it clips them)
+                        detailsBox = mk("div", "pd-details");
+                        for (const line of String(e.pdFooter.details).split("\n")) detailsBox.appendChild(mk("div", "pd-details-line", line));
                         foot.appendChild(toggle("Details", detailsBox, false));
                     }
                     foot.appendChild(mk("span", "pd-spacer"));

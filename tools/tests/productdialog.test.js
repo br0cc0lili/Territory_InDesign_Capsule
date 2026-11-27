@@ -167,6 +167,7 @@ function fakeDom() {
         const det = dom.all.find((n) => n.className === "pd-details");
         btn("Details ▸").fire("click");
         ok(det.style.display === "" && !!btn("Details ▾"), "renderer: Details opens the technical details in place");
+        ok(det.children.map((c) => c.textContent).join("|") === "file.indd|Capsule: a.json" && det.children.every((c) => c.className === "pd-details-line"), "renderer: Details = one element per line (UXP doesn't wrap pre-line text)");
         item.fire("click");
     });
     ok(res === "capsule_place", "renderer: clicking an action resolves with its value");
