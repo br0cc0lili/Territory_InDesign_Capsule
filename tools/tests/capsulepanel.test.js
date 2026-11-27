@@ -166,8 +166,9 @@ const render = {
         return { logLines: [], items: items.map((i) => {
             const w = (options.checkOnly && !options.skipIfWarnings && check.atCommit ? check.atCommit : check.warnings[i.inddPath] || []).slice();
             const unacknowledged = options.acknowledged ? w.filter((x) => (options.acknowledged[i.inddPath] || []).indexOf(x) === -1) : undefined;
-            const skipped = (options.skipIfWarnings && w.length) || (unacknowledged && unacknowledged.length);
-            return { inddPath: i.inddPath, warnings: w, error: "", folder: "", image: null, unacknowledged,
+            const unsavedEdits = !!(options.acknowledged && check.unsaved && check.unsaved[i.inddPath]);
+            const skipped = (options.skipIfWarnings && w.length) || (unacknowledged && unacknowledged.length) || unsavedEdits;
+            return { inddPath: i.inddPath, warnings: w, error: "", folder: "", image: null, unacknowledged, unsavedEdits,
                 committed: !!options.checkOnly && !skipped, exported: !options.checkOnly && !options.preview && !skipped };
         }) };
     },
@@ -239,7 +240,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows };";
+src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows, checkCommitFiles, commitFileIssue, sha256Hex, refreshProducts };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -724,7 +725,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         const exCall = calls.exports[ex0];
         ok(exCall.paths.join() === RI && exCall.options.acknowledged && JSON.stringify(exCall.options.acknowledged[RI]) === "[]", "Export All: only A3 sent, with its (empty) acknowledgement list as the guard");
         ok(P.rowState(R3) === "exported" && P.rowState(Q) === "committed" && P.getStatus(QI).committedAt === firstCommit && !P.getStatus(QI).exportedAt, "A3 exported; Q5 not exported, its Commit record untouched");
-        ok(/✓ Exported 1 product\(s\) · ⚠ 1 not exported — warnings not acknowledged \(Recommit \.indd to review\)/.test(text("export-message")), "Export message names the held-back product: " + text("export-message").split("\n")[0]);
+        ok(/✓ Exported 1 product\(s\) · ⚠ 1 not exported — 1 with warnings not acknowledged \(Recommit \.indd to review\)/.test(text("export-message")), "Export message names the held-back product: " + text("export-message").split("\n")[0]);
         const needReview = P.rows().filter((r) => r.status === "matched" && label(r, inddOf(r.headline))[0] === "⚠ Needs Review").length;
         ok(new RegExp(`\\b${needReview} Need Review`).test(text("status-counts")) && /1 Exported/.test(text("status-counts")) && !/Committed/.test(text("status-counts")) && label()[0] === "⚠ Needs Review",
             "counts match the labels: Q5 counted as Need Review, not Committed: " + text("status-counts"));
@@ -794,11 +795,12 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(label()[0] === "⚠ Needs Review" && amber(lines()).join() === "⚠ Low text contrast · 1", "changed warning content (different APCA score) is not covered by the old acknowledgement");
 
         // ----- output changes invalidate the acknowledgement -----
-        const commitAck = () => P.setStatus(QI, { status: "review", warnings: [C1, C2], committedAt: "2026-11-27T10:00:00Z", exportedAt: null, acknowledgedWarnings: [C1, C2], acknowledgedAt: "2026-11-27T10:00:00Z", image: { status: "extended", versions: [{ version: 1 }] } });
+        const commitAck = () => P.setStatus(QI, { status: "review", warnings: [C1, C2], committedAt: "2026-11-27T10:00:00Z", exportedAt: null, acknowledgedWarnings: [C1, C2], acknowledgedAt: "2026-11-27T10:00:00Z", image: { status: "extended", versions: [{ version: 1 }] },
+            commitFile: { path: QI, sha256: "0".repeat(64), size: 1, modified: 1, at: "2026-11-27T10:00:00Z" }, commitFileChanged: null });
         check.warnings[QI] = [C1, C2];
         commitAck();
         P.recordGeneration({ generated: [{ inddPath: QI, warnings: ["WARNING " + C1, "WARNING " + C2], image: null, subject: null }], failed: [] });
-        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings && label()[0] === "⚠ Needs Review", "Generate / Regenerate (same warnings) → Needs Review, acknowledgement not carried forward");
+        ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings && !P.getStatus(QI).commitFile && label()[0] === "⚠ Needs Review", "Generate / Regenerate (same warnings) → Needs Review, acknowledgement + Commit fingerprint not carried forward");
         commitAck();
         await P.extendRow(Q, "use_existing");
         ok(P.rowState(Q) === "review" && !P.getStatus(QI).acknowledgedWarnings, "Image Extension (re-applies text colours) → Needs Review, acknowledgement dropped");
@@ -818,11 +820,109 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(new Set(["ready", "review", "committed", "committed-review"].map((k) => P.STATE_LABEL[k].join("/"))).size === 3 && P.STATE_LABEL["committed-review"].join() === P.STATE_LABEL["review"].join() && P.STATE_LABEL["committed"].join() === P.STATE_LABEL["committed-ack"].join(),
             "labels: Ready / Needs Review (also for an unacknowledged Commit) / Committed (+ grey notices when acknowledged)");
 
+        // ----- committed file integrity (fingerprint of the saved INDD) -----
+        {
+            const A6 = rowOf("A6 Avant"), A6I = inddOf("A6 Avant");
+            const sha = (b) => require("crypto").createHash("sha256").update(b).digest("hex");
+            const exportOnce = async () => { const n0 = calls.exports.length; await nodes["btn-export"].fire("click"); return calls.exports.slice(n0).map((c) => c.paths.map((x) => path.basename(x)).join()).join("|"); };
+            ok(P.sha256Hex(new Uint8Array(Buffer.from("abc"))) === sha(Buffer.from("abc")) && P.sha256Hex(new Uint8Array(0)) === sha(Buffer.alloc(0)), "SHA-256 helper = standard SHA-256");
+            fs.writeFileSync(QI, "INDD Q5 v1 " + "x".repeat(200)); fs.writeFileSync(RI, "INDD A3 v1 " + "y".repeat(200)); fs.writeFileSync(A6I, "INDD A6 v1 " + "z".repeat(200));
+            check.warnings[QI] = [C1]; check.warnings[RI] = []; check.warnings[A6I] = [];
+            fresh(QI, [C1]); fresh(RI, []); fresh(A6I, []);
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(Q);
+            await P.commitRow(R3);
+            const fq = P.getStatus(QI).commitFile;
+            ok(fq && fq.sha256 === sha(fs.readFileSync(QI)) && fq.size === fs.statSync(QI).size && fq.path === QI && fq.at === P.getStatus(QI).committedAt,
+                "Commit records the saved INDD's fingerprint (SHA-256 + size + modification time) for that product's file");
+            // Commit itself doesn't invalidate it: an immediate full re-check passes
+            ok(await P.checkCommitFiles([Q, R3], true) === 0 && label()[0] === "✓ Committed" && label(R3, RI)[0] === "✓ Committed", "the fingerprint matches straight after Commit (Commit doesn't invalidate itself)");
+            // unchanged file: reopening / previewing / inspecting keeps the Commit
+            answers.push(null);
+            await P.productActions(Q);
+            await P.previewRow(Q);
+            await P.refreshProducts();
+            ok(!P.getStatus(QI).commitFileChanged && label()[0] === "✓ Committed" && P.exportableRows().map((r) => r.headline).sort().join() === "A3,Q5", "unchanged INDD: Product settings, Preview and a refresh keep it Committed + exportable");
+
+            // manual edit + save after Commit (content, size and time change)
+            const committedAt = P.getStatus(QI).committedAt;
+            fs.appendFileSync(QI, " edited in InDesign"); fs.utimesSync(QI, new Date(), new Date(Date.now() + 5000));
+            answers.push(null);
+            await P.productActions(Q); // reopening the product re-checks it
+            let sq = P.getStatus(QI);
+            ok(sq.commitFileChanged && sq.committedAt === committedAt && sq.acknowledgedWarnings.join() === C1 && label()[0] === "⚠ Needs Review" && P.commitFileIssue(sq) === "changed",
+                "INDD edited + saved after Commit → Needs Review; Commit time + acknowledgement kept as history");
+            ok(grey(lines()).some((t) => /^Committed \d{4}-.* — the \.indd was changed after Commit; not exported until you Recommit \.indd$/.test(t)) && grey(settings().alerts).some((t) => /changed after Commit/.test(t)),
+                "list + Product settings: 'the .indd was changed after Commit' (grey history), no green Committed");
+            ok(P.exportableRows().map((r) => r.headline).join() === "A3", "changed INDD is not eligible for Export");
+            ok(fs.readFileSync(QI, "utf8").endsWith(" edited in InDesign"), "the INDD itself is left as it is (nothing regenerated or overwritten)");
+            // cancelled Recommit keeps the history; Acknowledge & Commit takes a new fingerprint
+            answers.push(null);
+            await P.commitRow(Q);
+            sq = P.getStatus(QI);
+            ok(lastDialog().title === "Recommit Q5 with warnings?" && sq.commitFileChanged && sq.committedAt === committedAt && label()[0] === "⚠ Needs Review", "Recommit → Cancel: still changed / Needs Review, earlier Commit kept");
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(Q);
+            sq = P.getStatus(QI);
+            ok(!sq.commitFileChanged && sq.commitFile.sha256 === sha(fs.readFileSync(QI)) && label()[0] === "✓ Committed" && P.exportableRows().length === 2, "Acknowledge & Recommit → new fingerprint of the edited INDD, exportable again");
+
+            // same-path replacement keeping size AND modification time: the quick check can't see it, Export's hash does
+            const st0 = fs.statSync(QI), len = st0.size;
+            fs.writeFileSync(QI, "R".repeat(len)); fs.utimesSync(QI, st0.atime, st0.mtime);
+            await P.refreshProducts();
+            ok(label()[0] === "✓ Committed", "replaced file with identical size + time: the quick refresh check can't tell (content hash runs at Export)");
+            const sent = await exportOnce();
+            sq = P.getStatus(QI);
+            ok(sent === "A3.indd" && sq.commitFileChanged && !sq.exportedAt && label()[0] === "⚠ Needs Review" && P.rowState(R3) === "exported",
+                "Export All: content hash finds the replaced Q5 → not exported, Needs Review; A3 still exported");
+            ok(/✓ Exported 1 product\(s\) · ⚠ 1 not exported — 1 changed after Commit/.test(text("export-message")), "Export message: '1 changed after Commit': " + text("export-message").split("\n")[0]);
+
+            // legacy Commit without a fingerprint → held back until recommitted
+            P.setStatus(A6I, { status: "ready", warnings: [], committedAt: "2026-11-01T09:00:00Z", exportedAt: null, commitFile: null, commitFileChanged: null, acknowledgedWarnings: null });
+            delete P.getStatus(A6I).commitFile;
+            ok(label(A6, A6I)[0] === "⚠ Needs Review" && P.commitFileIssue(P.getStatus(A6I)) === "unverified" && grey(lines(A6, A6I)).some((t) => /^Committed 2026-11-01 .* — no file record \(committed before file checks\)/.test(t)),
+                "legacy Commit without fingerprint (even without warnings) → Needs Review, 'no file record' history");
+            ok(P.exportableRows().every((r) => r !== A6), "legacy Commit without fingerprint is not eligible for Export");
+            await P.commitRow(A6);
+            ok(P.getStatus(A6I).commitFile.sha256 === sha(fs.readFileSync(A6I)) && label(A6, A6I)[0] === "✓ Committed", "Recommit gives the legacy product a fingerprint → Committed");
+
+            // inaccessible INDD (exists, can't be read) and a missing one
+            fs.chmodSync(A6I, 0o000);
+            let readable = true; try { fs.readFileSync(A6I); } catch (e) { readable = false; }
+            if (!readable) {
+                const sent2 = await exportOnce();
+                ok(sent2 === "" && P.commitFileIssue(P.getStatus(A6I)) === "unreadable" && label(A6, A6I)[0] === "⚠ Needs Review" && /1 \.indd not readable/.test(text("export-message")),
+                    "unreadable INDD → not exported, 'the .indd can't be read' (Commit not cleared): " + text("export-message").split("\n")[0]);
+                fs.chmodSync(A6I, 0o644);
+                await P.refreshProducts();
+                ok(P.commitFileIssue(P.getStatus(A6I)) === "" && label(A6, A6I)[0] === "✓ Committed", "readable again (unchanged) → Committed again");
+            } else { fs.chmodSync(A6I, 0o644); ok(true, "(running as a user who can read mode-000 files — unreadable case skipped)"); }
+            const moved = A6I + ".moved";
+            fs.renameSync(A6I, moved);
+            const sent3 = await exportOnce();
+            ok(sent3 === "" && P.commitFileIssue(P.getStatus(A6I)) === "unreadable" && P.getStatus(A6I).committedAt && !P.getStatus(A6I).exportedAt, "missing INDD → not exported, Commit record kept");
+            fs.renameSync(moved, A6I);
+            await P.refreshProducts();
+
+            // several products: each judged on its own
+            check.unsaved = { [A6I]: true };
+            fs.writeFileSync(RI, "INDD A3 v2 " + "y".repeat(210));
+            fresh(RI, []); await P.commitRow(R3);
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(Q);
+            const sent4 = await exportOnce();
+            ok(sent4.split(",").sort().join() === "A3.indd,A6 Avant.indd,Q5.indd" && P.rowState(R3) === "exported" && P.rowState(Q) === "exported" && P.rowState(A6) === "committed",
+                "Export All, 3 valid products: A3 + Q5 exported; A6 (open with unsaved edits) refused by the export step, the others unaffected");
+            ok(/· ⚠ 1 not exported — 1 open with unsaved changes/.test(text("export-message")), "Export message: '1 open with unsaved changes'");
+            check.unsaved = {};
+        }
+
         // ----- plugin reload: the acknowledgement persists with the right product -----
         check.warnings[QI] = [C1, C2]; fresh(QI, [C1, C2]);
         answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         const saved = JSON.stringify(P.getStatus(QI));
+        ok(JSON.parse(saved).commitFile && JSON.parse(saved).commitFile.sha256, "before reload: Q5 committed with a fingerprint");
         for (const n of Object.values(nodes)) n.listeners = {}; // the old panel is gone
         const sandbox2 = Object.assign({}, sandbox); delete sandbox2.__panel;
         vm.createContext(sandbox2);
@@ -835,7 +935,21 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(Q2 && JSON.stringify(s2) === saved && s2.acknowledgedWarnings.join("|") === [C1, C2].join("|"), "reload: acknowledgement read back from the saved status store (localStorage), unchanged");
         ok(P2.STATE_LABEL[P2.displayState(P2.rowState(Q2), s2)][0] === "✓ Committed" && P2.detailLines(Q2, P2.rowState(Q2), s2).some((l) => l[1] === "2 contrast notices · acknowledged"), "reload: still '✓ Committed' + grey notices");
         ok(!P2.getStatus(RI).acknowledgedWarnings && !P2.getStatus(inddOf("A6 Avant")).acknowledgedWarnings, "reload: other products carry no acknowledgement (keyed by their own INDD path)");
-        ok(P2.exportableRows().map((r) => r.headline).join() === "Q5", "reload: export eligibility unchanged");
+        ok(P2.exportableRows().map((r) => r.headline).sort().join() === ["Q5"].concat(P2.rows().filter((r) => r.headline === "A6 Avant" && P2.rowState(r) === "committed" && !P2.commitFileIssue(P2.getStatus(inddOf("A6 Avant")))).map((r) => r.headline)).sort().join(),
+            "reload: export eligibility unchanged");
+        ok(s2.commitFile && s2.commitFile.sha256 && JSON.stringify(s2.commitFile) === JSON.stringify(JSON.parse(saved).commitFile), "reload: the Commit fingerprint is read back unchanged");
+        // the INDD changes while the plugin is closed → found when it is reopened (refresh on load)
+        for (const n of Object.values(nodes)) n.listeners = {};
+        fs.appendFileSync(QI, " edited while the plugin was closed"); fs.utimesSync(QI, new Date(), new Date(Date.now() + 9000));
+        const sandbox3 = Object.assign({}, sandbox); delete sandbox3.__panel;
+        vm.createContext(sandbox3);
+        vm.runInContext(src, sandbox3, { filename: "index.js (reloaded again)" });
+        const P3 = sandbox3.__panel;
+        await P3.init();
+        await nodes["btn-match"].fire("click");
+        const Q3 = P3.rows().find((r) => r.headline === "Q5");
+        ok(P3.getStatus(QI).commitFileChanged && P3.STATE_LABEL[P3.displayState(P3.rowState(Q3), P3.getStatus(QI))][0] === "⚠ Needs Review" && P3.exportableRows().indexOf(Q3) === -1,
+            "INDD edited while the plugin was closed → found on reopen: Needs Review, not exportable");
     }
 
     console.log(f ? `${f} FAILED` : "all passed");

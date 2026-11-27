@@ -2630,7 +2630,9 @@ function outputFolderFor(outputRootPath, subType) {
 // options.acknowledged: { [inddPath]: warning texts accepted at its Commit } ->
 //   (final export) a product whose check finds any OTHER warning is skipped
 //   before anything is written (outcome.unacknowledged) — a Commit never
-//   covers a warning nobody acknowledged
+//   covers a warning nobody acknowledged. An INDD open with unsaved edits is
+//   then not saved + exported either (outcome.unsavedEdits): those edits came
+//   after its Commit.
 // Returns: { successCount, errorCount, logLines, failures,
 //            items: [{inddPath, exported, committed, warnings: string[], error, folder}] }
 //
@@ -2689,6 +2691,12 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
                 continue;
             }
 
+            if (acknowledged && !openedHere && doc.modified) {
+                outcome.unsavedEdits = true;
+                run.line(headline, label, inddPath, "skipped", "open with unsaved changes made after Commit — Recommit .indd first");
+                run.tick(`${headline} — unsaved changes (not exported)`);
+                continue;
+            }
             if (!preview && !openedHere && doc.modified) {
                 await saveWhenIdle(doc);
                 run.line(headline, label, inddPath, "info", "open INDD had unsaved edits — saved");

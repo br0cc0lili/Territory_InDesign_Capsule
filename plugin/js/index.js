@@ -415,6 +415,14 @@ async function entryFor(path) {
 //                 cancelled Recommit keep both: they don't change the output.
 //                 A Commit made before acknowledgements existed has none, so
 //                 its warnings still need review (the Commit time is kept).
+//   commitFile  — { path, sha256, size, modified, at }: fingerprint of the saved
+//                 INDD, taken right after Commit's own save. Re-checked on every
+//                 refresh (size + modification time; content hash when they
+//                 differ) and always by content hash before Export.
+//   commitFileChanged — set when the INDD no longer matches: Needs Review, held
+//                 back from Export until recommitted (the Commit time is kept).
+//                 A Commit without commitFile (made before file checks) can't be
+//                 verified and is held back the same way. Cleared with committedAt.
 // Flow: Not generated → Ready / Review → Committed → Exported.
 // Checks happen on Generate, Preview and Commit. An INDD on disk with no
 // record is "Unchecked" and is NOT treated as Ready.
@@ -434,7 +442,7 @@ function setStatus(inddPath, patch) {
     // Regenerate, Image Extension, Hide / Show, a new warning, … clear
     // committedAt — never carry the old acknowledgement forward.
     if (patch && patch.committedAt === null && !("acknowledgedWarnings" in patch)) {
-        patch = Object.assign({}, patch, { acknowledgedWarnings: null, acknowledgedAt: null });
+        patch = Object.assign({}, patch, { acknowledgedWarnings: null, acknowledgedAt: null, commitFile: null, commitFileChanged: null });
     }
     statuses[key] = Object.assign({}, statuses[key] || {}, patch, { updatedAt: new Date().toISOString() });
     remember(STORE.statuses, statuses);
@@ -470,8 +478,107 @@ function reviewSplit(s) {
 //       and held back from Export until recommitted
 function displayState(state, s) {
     if (state !== "committed" && state !== "exported") return state;
+    if (commitFileIssue(s)) return state + "-review";
     const { acknowledged, open } = reviewSplit(s);
     return open.length ? state + "-review" : acknowledged.length ? state + "-ack" : state;
+}
+
+// Why a Commit can't be trusted as is: "changed" (the INDD changed after
+// Commit), "unreadable" (it can't be read now), "unverified" (no fingerprint:
+// committed before file checks) — "" when its file record is fine.
+function commitFileIssue(s) {
+    if (!s || !(s.committedAt || s.exportedAt)) return "";
+    if (s.commitFileChanged) return "changed";
+    if (!s.commitFile || !s.commitFile.sha256) return "unverified";
+    if (fileIssues.has(String(s.commitFile.path || "").toLowerCase())) return "unreadable";
+    return "";
+}
+
+// ---------- committed file integrity ----------
+
+// PURE. SHA-256 of bytes (Uint8Array) → hex. Plain JS (no Web Crypto in UXP).
+const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+function sha256Hex(bytes) {
+    const n = bytes.length, total = ((n + 9 + 63) >> 6) << 6;
+    const m = new Uint8Array(total);
+    m.set(bytes); m[n] = 0x80;
+    const dv = new DataView(m.buffer);
+    dv.setUint32(total - 8, Math.floor(n / 0x20000000)); dv.setUint32(total - 4, (n * 8) >>> 0);
+    const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    for (let off = 0; off < total; off += 64) {
+        for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4);
+        for (let i = 16; i < 64; i++) {
+            const a = W[i - 15], b = W[i - 2];
+            const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+            const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+            W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+        }
+        let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (let i = 0; i < 64; i++) {
+            const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+            const t1 = (h + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + W[i]) | 0;
+            const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+            const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+            h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    return Array.from(H, (x) => x.toString(16).padStart(8, "0")).join("");
+}
+
+// The INDD's fingerprint now: { path, size, modified, sha256? } — null when it
+// is missing or can't be read. withHash: read the whole file and hash it.
+async function inddFingerprint(path, withHash) {
+    try {
+        const entry = await fs.getEntryWithUrl("file:" + path);
+        const meta = await entry.getMetadata();
+        const out = { path, size: Number(meta.size) || 0, modified: meta.dateModified ? new Date(meta.dateModified).getTime() : 0 };
+        if (withHash) out.sha256 = sha256Hex(new Uint8Array(await entry.read({ format: uxp.storage.formats.binary })));
+        return out;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Committed INDDs that can't be read right now (kept in memory only: may be temporary).
+const fileIssues = new Set();
+
+// Re-checks committed products' INDDs against their Commit fingerprint —
+// quick (size + modification time) unless they differ or fullHash (Export):
+// then the content hash decides. A changed INDD gets commitFileChanged
+// (saved); its Commit time is kept. Reads only — never writes the INDD.
+// Returns how many products changed state.
+async function checkCommitFiles(recs, fullHash) {
+    let changed = 0;
+    for (const rec of recs) {
+        const p = products.get(rec);
+        const s = p && getStatus(p.inddPath);
+        if (!s || !(s.committedAt || s.exportedAt) || !s.commitFile || !s.commitFile.sha256 || s.commitFileChanged) continue;
+        const key = String(s.commitFile.path || "").toLowerCase();
+        const was = fileIssues.has(key);
+        const quick = fullHash ? null : await inddFingerprint(p.inddPath, false);
+        if (quick && quick.size === s.commitFile.size && quick.modified === s.commitFile.modified) {
+            fileIssues.delete(key);
+            if (was) changed++;
+            continue;
+        }
+        const now = await inddFingerprint(p.inddPath, true);
+        if (!now) { fileIssues.add(key); if (!was) changed++; continue; }
+        fileIssues.delete(key);
+        if (was) changed++;
+        if (now.sha256 !== s.commitFile.sha256) {
+            setStatus(p.inddPath, { commitFileChanged: new Date().toISOString() });
+            changed++;
+        }
+    }
+    return changed;
 }
 
 // ---------- restore ----------
@@ -2349,6 +2456,8 @@ async function refreshProducts() {
             exists: await render.pathExists(found.inddPath),
         });
     }
+    // Committed INDDs changed outside the plugin since their Commit (reopen / reload / rematch).
+    await checkCommitFiles([...products.keys()], false);
 }
 
 el.btnMatch.addEventListener("click", async () => {
@@ -2528,6 +2637,13 @@ function extensionControls(s) {
 // not all acknowledged (grey: history, not the current state) — null otherwise.
 function commitHistoryLine(state, s) {
     const d = displayState(state, s);
+    const issue = commitFileIssue(s);
+    if (issue) {
+        const what = { changed: "the .indd was changed after Commit", unreadable: "the .indd can't be read",
+            unverified: "no file record (committed before file checks)" }[issue];
+        return ["detail-muted", d === "exported-review" ? `Exported ${shortTime(s.exportedAt)} — ${what}; Recommit .indd before exporting again`
+            : `Committed ${shortTime(s.committedAt)} — ${what}; not exported until you Recommit .indd`];
+    }
     if (d === "committed-review") return ["detail-muted", `Committed ${shortTime(s.committedAt)} — warnings not acknowledged; not exported until you Recommit .indd`];
     if (d === "exported-review") return ["detail-muted", `Exported ${shortTime(s.exportedAt)} — warnings not acknowledged since; Recommit .indd before exporting again`];
     return null;
@@ -2972,6 +3088,9 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
             skipIfWarnings: !!skipIfWarnings,
             acknowledged: mode === "export" ? Object.fromEntries(items.map((i) => [i.inddPath, ((getStatus(i.inddPath) || {}).acknowledgedWarnings) || []])) : null,
         });
+        // Commit: fingerprint each committed INDD AFTER exportFromIndds saved it.
+        const prints = {};
+        if (mode === "commit") for (const o of result.items) if (o.committed) prints[o.inddPath] = await inddFingerprint(o.inddPath, true);
         const now = new Date().toISOString();
         for (const o of result.items) {
             if (o.error && !o.warnings.length) continue; // couldn't check — keep the old status
@@ -2989,6 +3108,10 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
                 patch.exportedAt = null;
                 patch.acknowledgedWarnings = ack.length ? ack : null;
                 patch.acknowledgedAt = ack.length ? now : null;
+                const fp = prints[o.inddPath];
+                patch.commitFile = fp && fp.sha256 ? Object.assign({}, fp, { at: now }) : null; // unreadable → unverified → not exportable
+                patch.commitFileChanged = null;
+                fileIssues.delete(String(o.inddPath).toLowerCase());
             }
             if (mode === "export" && o.exported) patch.exportedAt = now;
             setStatus(o.inddPath, patch);
@@ -3003,6 +3126,7 @@ async function previewRow(rec) {
     const item = itemFor(rec);
     try {
         const result = await runExport([item], "preview", `Previewing ${rec.headline}…`);
+        if (await checkCommitFiles([rec], false)) renderTable();
         const o = result.items[0];
         let opened = "";
         if (o.folder) {
@@ -3329,6 +3453,7 @@ function productDialogEntries(x) {
 
 async function productActions(rec, options) {
     const p = products.get(rec);
+    await checkCommitFiles([rec], false); // reopening a product re-checks its committed INDD
     const s = getStatus(p.inddPath);
     const c = extensionControls(s);
     const image = (s && s.image) || {};
@@ -3473,16 +3598,30 @@ el.btnCommitAll.addEventListener("click", async () => {
 el.btnExport.addEventListener("click", async () => {
     // Committed products with a warning nobody acknowledged stay out (their
     // Commit and any earlier JPGs are left as they are).
-    const heldBack = committedRows().length - exportableRows().length;
-    const items = exportableRows().map(itemFor).filter(Boolean);
+    // Every committed INDD is verified by content hash first; a changed,
+    // unreadable or unverifiable one stays out — the others still export.
+    const committed = committedRows();
+    await checkCommitFiles(exportableRows(), true);
+    const eligible = exportableRows();
+    const held = { warnings: 0, changed: 0, unreadable: 0, unverified: 0, unsaved: 0 };
+    for (const r of committed) if (eligible.indexOf(r) === -1) held[commitFileIssue(getStatus(products.get(r).inddPath)) || "warnings"]++;
+    const items = eligible.map(itemFor).filter(Boolean);
     try {
         const result = await runExport(items, "export", `Exporting ${items.length} committed product(s)…`, false);
         const exported = result.items.filter((o) => o.exported).length;
-        const blocked = result.items.filter((o) => !o.exported && o.unacknowledged && o.unacknowledged.length).length;
-        const failed = result.items.length - exported - blocked;
+        let refused = 0;
+        for (const o of result.items) {
+            if (o.exported) continue;
+            if (o.unsavedEdits) { held.unsaved++; refused++; } else if (o.unacknowledged && o.unacknowledged.length) { held.warnings++; refused++; }
+        }
+        const heldCount = Object.values(held).reduce((a, b) => a + b, 0);
+        const why = [held.warnings && `${held.warnings} with warnings not acknowledged`, held.changed && `${held.changed} changed after Commit`,
+            held.unsaved && `${held.unsaved} open with unsaved changes`, held.unreadable && `${held.unreadable} .indd not readable`,
+            held.unverified && `${held.unverified} without a file record`].filter(Boolean).join(", ");
+        const failed = result.items.length - exported - refused;
         await render.writeLog(result.logLines, outputEntry.nativePath + "/export_log.csv");
         summarize(`✓ Exported ${exported} product(s)` +
-            (blocked + heldBack ? ` · ⚠ ${blocked + heldBack} not exported — warnings not acknowledged (Recommit .indd to review)` : "") +
+            (heldCount ? ` · ⚠ ${heldCount} not exported — ${why} (Recommit .indd to review)` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             " — log: export_log.csv", result, channels.export);
     } catch (e) {
