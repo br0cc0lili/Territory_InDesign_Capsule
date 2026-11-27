@@ -1790,8 +1790,12 @@ button.pd-toggle {
     font-size: 11px;
     color: #aaa;
     white-space: pre-line;
-    word-wrap: break-word;
+    word-break: break-all; /* long file names wrap (UXP: like .picker .path-label) */
     margin: 6px 0;
+}
+
+.pd button {
+    max-width: 100%;
 }
 
 .pd-footer {

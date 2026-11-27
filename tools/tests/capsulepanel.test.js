@@ -555,7 +555,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     wfb.startError = null;
     ok(fs.readFileSync(storeFile, "utf8") === raw7 && /✗ A3 — A3\/hero\.jpg: Creative Workflow could not be started: upload already used/.test(text("capsule-message")), "capsule-detect refused → reported per photo, nothing stored");
     // ⋯ menu: per product; Missing Detection Data dialog offers it too
-    answers.push({ pick: /Detect with Creative Workflow…/ }, { pick: /^Detect 1 photo$/ });
+    answers.push({ pick: /^Detect Subject…$/ }, { pick: /^Detect 1 photo$/ });
     wfb.results = (paths) => paths.map((sp, i) => Object.assign({ index: i }, W(0.21)));
     const calls11 = wfb.detectCalls.length;
     await P.productActions(rowOf("A3"));
@@ -607,7 +607,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(/✓ 2 identical · ⚠ 1 differ/.test(text("capsule-message")) && /⚠ A6 Avant — A6\/car_01\.jpg · service: differs from the plugin — plan\.plans\.0\.graphicBounds\.0/.test(text("capsule-message")),
         "a workflow plan that differs is shown with the differing value's path");
     ok(Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).filter((i) => i.shadow.status === "differs").length === 1, "… and stored as 'differs'");
-    answers.push({ pick: /Check Placement with Creative Workflow…/ }, { pick: /^Send 1 Run$/ });
+    answers.push({ pick: /^Check Placement…$/ }, { pick: /^Send 1 Run$/ });
     await P.productActions(rowOf("A3"));
     const last = wfb.placeCalls[wfb.placeCalls.length - 1];
     const heroItem = Object.values(JSON.parse(fs.readFileSync(placeFile, "utf8")).items).find((i) => /hero\.jpg$/.test(i.imagePath));

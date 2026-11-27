@@ -161,9 +161,9 @@ function fakeDom() {
         ok(dis && box.style.display === "none", "renderer: 'Advanced options ▸' collapsed");
         dis.fire("click");
         ok(box.style.display === "" && dis.textContent === "Advanced options ▾", "renderer: Advanced options opens in place (dialog stays open)");
-        const item = btn("Check Placement with Creative Workflow…");
+        const item = btn("Check Placement…");
         const row = item && item.parent;
-        ok(item && /credits/.test(item.attrs.title) && row.children.some((c) => c.className === "pd-credits" && c.textContent === "uses credits"), "renderer: Workflow action has a subtle 'uses credits' note (text, not an icon)");
+        ok(item && /credits/.test(item.attrs.title) && row.children.some((c) => c.className === "pd-credits" && c.textContent === "Creative Workflow · uses credits"), "renderer: Workflow action has a subtle 'uses credits' note (text, not an icon)");
         const det = dom.all.find((n) => n.className === "pd-details");
         btn("Details ▸").fire("click");
         ok(det.style.display === "" && !!btn("Details ▾"), "renderer: Details opens the technical details in place");

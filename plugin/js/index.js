@@ -919,7 +919,7 @@ function showDialog(title, message, buttons, options) {
                                 for (const x2 of it.items) row.appendChild(nb(x2));
                             } else {
                                 row.appendChild(nb(it));
-                                if (it.cw) row.appendChild(mk("span", "pd-credits", "uses credits"));
+                                if (it.cw) row.appendChild(mk("span", "pd-credits", "Creative Workflow · uses credits"));
                             }
                             box.appendChild(row);
                         }
@@ -3150,8 +3150,9 @@ function productDialogEntries(x) {
     if (cap) {
         const cst = cap.status;
         // "…": opens its own confirmation before anything is sent
-        const detect = { label: cst === "missing" || cst === "stale" ? "Detect with Creative Workflow…" : "Re-detect with Creative Workflow…", value: "capsule_workflow", cw: true };
-        const check = cap.canCheckPlacement ? { label: "Check Placement with Creative Workflow…", value: "capsule_place", cw: true } : null;
+        // short labels (fit a narrow window); the note next to them says "Creative Workflow · uses credits"
+        const detect = { label: cst === "missing" || cst === "stale" ? "Detect Subject…" : "Re-detect Subject…", value: "capsule_workflow", cw: true };
+        const check = cap.canCheckPlacement ? { label: "Check Placement…", value: "capsule_place", cw: true } : null;
         const importGroup = { group: "Capsule JSON", items: [{ label: "Paste Capsule JSON (Step 3)", value: "capsule_paste" },
             { label: cst === "missing" ? "Import Capsule JSON File…" : "Re-import Capsule JSON File…", value: "capsule_import" }] };
         let desc = "Adjust the subject position and framing across layouts.", descClass = "", action, note = "";
