@@ -408,7 +408,13 @@ async function entryFor(path) {
 //                 designer accepted with "Acknowledge & Commit" (a Commit
 //                 never counts as a fix or a review by itself). Shown as grey
 //                 notices while they are still the product's warnings; any
-//                 other warning stays amber. Cleared with committedAt.
+//                 other warning stays amber and keeps the product out of
+//                 Export until it is recommitted. Cleared with committedAt
+//                 (Generate / Regenerate / Image Extension / Hide / Show —
+//                 anything that changes the output). Preview, Details and a
+//                 cancelled Recommit keep both: they don't change the output.
+//                 A Commit made before acknowledgements existed has none, so
+//                 its warnings still need review (the Commit time is kept).
 // Flow: Not generated → Ready / Review → Committed → Exported.
 // Checks happen on Generate, Preview and Commit. An INDD on disk with no
 // record is "Unchecked" and is NOT treated as Ready.
@@ -456,17 +462,12 @@ function reviewSplit(s) {
     return { acknowledged: warnings.filter((w) => ack.indexOf(w) !== -1), open: warnings.filter((w) => ack.indexOf(w) === -1) };
 }
 
-// PURE. True when a fresh check found nothing beyond what was acknowledged at
-// the product's (still valid) Commit — such a check doesn't undo the Commit.
-function onlyAcknowledged(old, warnings) {
-    if (!old || !(old.committedAt || old.exportedAt) || !Array.isArray(old.acknowledgedWarnings)) return false;
-    return (warnings || []).every((w) => old.acknowledgedWarnings.indexOf(w) !== -1);
-}
-
 // What the product list shows (rowState + acknowledgement):
 //   committed / exported            — no warnings
 //   committed-ack / exported-ack    — every warning acknowledged at Commit (green + grey notices)
-//   committed-review / exported-review — a warning nobody acknowledged (amber)
+//   committed-review / exported-review — a warning nobody acknowledged: shown
+//       as Needs Review (amber) with the earlier Commit as a grey history line,
+//       and held back from Export until recommitted
 function displayState(state, s) {
     if (state !== "committed" && state !== "exported") return state;
     const { acknowledged, open } = reviewSplit(s);
@@ -527,6 +528,11 @@ function committedRows() {
     return manifestRows.filter((r) => rowState(r) === "committed");
 }
 
+// Committed products Export may take: none with a warning nobody acknowledged.
+function exportableRows() {
+    return committedRows().filter((r) => displayState("committed", getStatus(products.get(r).inddPath)) !== "committed-review");
+}
+
 function updateButtons() {
     if (el.btnCheckPlacement) el.btnCheckPlacement.disabled = busy || !templatePaths.length;
     if (el.btnAddFrames) {
@@ -539,7 +545,7 @@ function updateButtons() {
     el.btnGenerate.disabled = busy || !(hasMatchedRows() && outputEntry && templatePaths.length);
     el.btnCommitAll.disabled = busy || readyRows().length === 0;
     el.btnExtendAll.disabled = busy || !outputEntry || extendableRows().length === 0;
-    el.btnExport.disabled = busy || !outputEntry || committedRows().length === 0;
+    el.btnExport.disabled = busy || !outputEntry || exportableRows().length === 0;
     el.btnDmPrepare.disabled = busy || !excelEntry;
     if (el.btnCapsuleImport) el.btnCapsuleImport.disabled = busy || !outputEntry;
     if (el.btnCapsulePaste) el.btnCapsulePaste.disabled = busy;
@@ -2371,10 +2377,10 @@ const STATE_LABEL = {
     "ready": ["✓ Ready", "status-ready"],
     "committed": ["✓ Committed", "status-ready"],
     "committed-ack": ["✓ Committed", "status-ready"],
-    "committed-review": ["⚠ Needs Review · Committed", "status-review"],
+    "committed-review": ["⚠ Needs Review", "status-review"],
     "exported": ["✓ Exported", "status-ready"],
     "exported-ack": ["✓ Exported", "status-ready"],
-    "exported-review": ["⚠ Needs Review · Exported", "status-review"],
+    "exported-review": ["⚠ Needs Review", "status-review"],
     "review": ["⚠ Needs Review", "status-review"],
     "failed": ["Failed", "status-failed"],
     "unchecked": ["Unchecked", "status-muted"],
@@ -2518,6 +2524,24 @@ function extensionControls(s) {
     };
 }
 
+// PURE. The earlier Commit / Export of a product whose current warnings were
+// not all acknowledged (grey: history, not the current state) — null otherwise.
+function commitHistoryLine(state, s) {
+    const d = displayState(state, s);
+    if (d === "committed-review") return ["detail-muted", `Committed ${shortTime(s.committedAt)} — warnings not acknowledged; not exported until you Recommit .indd`];
+    if (d === "exported-review") return ["detail-muted", `Exported ${shortTime(s.exportedAt)} — warnings not acknowledged since; Recommit .indd before exporting again`];
+    return null;
+}
+
+// PURE. The image line, grey instead of amber when its warnings were
+// acknowledged at Commit (and no new image warning came up).
+function imageLineFor(s) {
+    const line = imageLine(s.image);
+    const split = reviewSplit(s);
+    if (line[0] === "detail-warning" && split.acknowledged.some((w) => IMAGE_WARNING.test(w)) && !split.open.some((w) => IMAGE_WARNING.test(w))) line[0] = "detail-muted";
+    return line;
+}
+
 // Short status lines under a product name: image status, an error, or a
 // count of other warnings. The full text is in ⋯ More actions.
 function detailLines(rec, state, s) {
@@ -2529,18 +2553,14 @@ function detailLines(rec, state, s) {
     if (state === "unchecked") lines.push(["detail-muted", "Existing .indd — not checked yet"]);
     if (s && s.error) lines.push(["detail-error", "✗ " + String(s.error).split(" — ")[0].slice(0, 80)]);
     const image = s && s.image;
-    if (image) {
-        const line = imageLine(image);
-        // the image warnings were acknowledged at Commit (and nothing new) → grey, not amber
-        const split = reviewSplit(s);
-        if (line[0] === "detail-warning" && split.acknowledged.some((w) => IMAGE_WARNING.test(w)) && !split.open.some((w) => IMAGE_WARNING.test(w))) line[0] = "detail-muted";
-        lines.push(line);
-    }
+    if (image) lines.push(imageLineFor(s));
     if (s && s.subject && s.subject.mode === "frames" && s.subject.zones && !s.subject.inFrame) lines.push(subjectLine(s));
     // Capsule data imported / edited after this INDD was generated.
     const pending = capsulePendingLine(rec, s);
     if (pending) lines.push(pending);
     lines.push(...warningSummary(s));
+    const history = commitHistoryLine(state, s);
+    if (history) lines.push(history);
     return lines;
 }
 
@@ -2597,13 +2617,13 @@ function warningSummary(s) {
 // Short status for the Product actions dialog:
 //   Subject ✓ Detected | Subject — Default placement
 //   Image ↗ Extension available · 5 pages · 4 plans | Image ✓ Extended · 5 pages
-function productStatusLines(s) {
+function productStatusLines(s, state) {
     const out = [];
     const subj = subjectLine(s);
     if (subj) out.push(subj);
     const image = s && s.image;
     if (image) {
-        const [cls, text] = imageLine(image);
+        const [cls, text] = imageLineFor(s);
         const extendedPages = (image.versions || []).length;
         const need = pagesNeedingExtension(s);
         const plans = (image.plans || []).length;
@@ -2612,7 +2632,11 @@ function productStatusLines(s) {
         else if (need) counts = `${need} page${need === 1 ? "" : "s"}` + (plans ? ` · ${plans} plan${plans === 1 ? "" : "s"}` : "");
         out.push([cls, counts ? `${text} · ${counts}` : text]);
     }
-    return out.concat(warningSummary(s));
+    // same review / acknowledgement lines as the product list, plus the Commit state
+    const history = state ? commitHistoryLine(state, s) : null;
+    const d = state ? displayState(state, s) : "";
+    const done = d === "committed" || d === "committed-ack" ? `Committed ${shortTime(s.committedAt)}` : d === "exported" || d === "exported-ack" ? `Exported ${shortTime(s.exportedAt)}` : "";
+    return out.concat(warningSummary(s), history ? [history] : done ? [["detail-muted", done]] : []);
 }
 
 // Page-level details for "View details" (collapsed): readable, without plan
@@ -2772,7 +2796,10 @@ function updateCounts() {
     const n = { ready: 0, review: 0, committed: 0, exported: 0, failed: 0, unchecked: 0, "not-generated": 0 };
     for (const rec of manifestRows) {
         const st = rowState(rec);
-        if (st in n) n[st]++;
+        // a committed product with unacknowledged warnings counts as Need Review
+        const d = (st === "committed" || st === "exported") ? displayState(st, getStatus(products.get(rec).inddPath)) : st;
+        const key = /-review$/.test(d) ? "review" : st;
+        if (key in n) n[key]++;
     }
     const parts = [`${n.ready} Ready`, `${n.review} Need Review`];
     if (n.committed) parts.push(`${n.committed} Committed`);
@@ -2930,6 +2957,8 @@ async function openRow(rec) {
 //   "export"  — final JPGs of Committed products, mark Exported (step 4 area)
 //   acknowledge: "commit" only — the warning texts the designer accepted in
 //                "Acknowledge & Commit" (recorded only if still found now)
+// Final export passes each product's acknowledged warnings: any other warning
+// found now keeps that product out (render.exportFromIndds → unacknowledged).
 async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
     const channel = mode === "commit" ? channels.generate : channels.export;
     const verb = { preview: "Previewing", commit: "Committing", export: "Exporting" }[mode];
@@ -2941,6 +2970,7 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
             preview: mode === "preview",
             checkOnly: mode === "commit",
             skipIfWarnings: !!skipIfWarnings,
+            acknowledged: mode === "export" ? Object.fromEntries(items.map((i) => [i.inddPath, ((getStatus(i.inddPath) || {}).acknowledgedWarnings) || []])) : null,
         });
         const now = new Date().toISOString();
         for (const o of result.items) {
@@ -2949,21 +2979,16 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
             // Image coverage (original + extension) re-checked on every page.
             const old = getStatus(o.inddPath);
             if (o.image) patch.image = mergeImageStatus(old && old.image, o.image);
-            // A problem found after Commit needs a new Commit — unless it is
-            // exactly what was acknowledged at that Commit.
-            if (mode === "preview" && o.warnings.length && !onlyAcknowledged(old, o.warnings)) {
-                patch.committedAt = null;
-                patch.exportedAt = null;
-            }
+            // Preview and a Commit check that doesn't commit (skipped for
+            // warnings / cancelled Recommit) keep the earlier Commit and its
+            // acknowledgement: the output didn't change. A warning nobody
+            // acknowledged shows as Needs Review and keeps it out of Export.
             if (mode === "commit" && o.committed) {
                 const ack = o.warnings.filter((w) => (acknowledge || []).indexOf(w) !== -1);
                 patch.committedAt = now;
                 patch.exportedAt = null;
                 patch.acknowledgedWarnings = ack.length ? ack : null;
                 patch.acknowledgedAt = ack.length ? now : null;
-            } else if (mode === "commit" && !onlyAcknowledged(old, o.warnings)) {
-                patch.committedAt = null; // skipped for (new) warnings
-                patch.exportedAt = null;
             }
             if (mode === "export" && o.exported) patch.exportedAt = now;
             setStatus(o.inddPath, patch);
@@ -3010,15 +3035,21 @@ async function commitRow(rec) {
             // …so the designer decides explicitly.
             const shown = o.warnings.slice();
             const n = shown.length;
-            const go = await showDialog(`Commit ${rec.headline} with warnings?`,
-                `This product has ${n} warning${n === 1 ? "" : "s"}:\n• ${shown.join("\n• ")}\n\n` +
-                `Committing records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} as ${n === 1 ? "it is" : "they are"} — ` +
-                "nothing is fixed. The product shows Committed with grey notices; the scores and texts stay in Details. " +
-                "Regenerate, Image Extension or any new warning sends it back to Needs Review.",
+            const before = getStatus(item.inddPath) || {};
+            const recommit = !!before.committedAt;
+            const known = (before.acknowledgedWarnings || []).filter((w) => shown.indexOf(w) !== -1).length;
+            const go = await showDialog(`${recommit ? "Recommit" : "Commit"} ${rec.headline} with warnings?`,
+                `This product has ${n} warning${n === 1 ? "" : "s"}` + (known ? ` (${known} acknowledged at the last Commit)` : "") + `:\n• ${shown.join("\n• ")}\n\n` +
+                `Acknowledging does not fix ${n === 1 ? "it" : "them"}: low text contrast stays exactly as measured (the APCA scores above). ` +
+                `It records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} for this output. ` +
+                "The product then shows Committed with grey notices; the scores and texts stay in Details. " +
+                "Regenerate, Image Extension or any new warning sends it back to Needs Review." +
+                (recommit ? "\n\nCancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : ".") : ""),
                 [{ label: "Acknowledge & Commit", value: "go", danger: true }]);
             if (go !== "go") {
                 const still = getStatus(item.inddPath);
-                setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit (same acknowledged warnings).`
+                setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit` +
+                    (displayState(rowState(rec), still).endsWith("-review") ? " (its warnings still need review before Export)." : " and acknowledgement.")
                     : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
                 return;
             }
@@ -3227,7 +3258,8 @@ function productSummary(statusLines) {
             const name = parts[0], count = (parts.find((p) => /\bpages?\b/.test(p)) || "");
             const label = { "Extended": "Image extended", "Re-extended": "Image re-extended", "Covered": "Image covers all frames", "Extension available": "Extension available",
                 "Extending…": "Extending…", "Extension hidden": "Extension hidden" }[name] || name;
-            rows.push({ icon: icon(sym), label, meta: count });
+            const ic = icon(sym);
+            rows.push({ icon: ic === "warn" && line[0] === "detail-muted" ? "info" : ic, label, meta: count }); // grey = acknowledged at Commit
         }
     }
     return { rows, alerts };
@@ -3312,7 +3344,7 @@ async function productActions(rec, options) {
     }
     const extendedPages = (image.versions || []).length;
     const entries = productDialogEntries({
-        title: rec.headline, exists: p.exists, statusLines: productStatusLines(s), capsule,
+        title: rec.headline, exists: p.exists, statusLines: productStatusLines(s, rowState(rec)), capsule,
         image: p.exists && s && s.image ? { controls: c, stored, status: image.status,
             pages: extendedPages && image.status !== "extension_available" ? extendedPages : pagesNeedingExtension(s) } : null,
         details: productDetailText(rec, p, s), detailsOpen: !!(options && options.details),
@@ -3439,13 +3471,18 @@ el.btnCommitAll.addEventListener("click", async () => {
 // approved at Commit, so nothing is skipped for warnings here) and marks
 // them Exported. To re-export a product after editing it: Commit it again.
 el.btnExport.addEventListener("click", async () => {
-    const items = committedRows().map(itemFor).filter(Boolean);
+    // Committed products with a warning nobody acknowledged stay out (their
+    // Commit and any earlier JPGs are left as they are).
+    const heldBack = committedRows().length - exportableRows().length;
+    const items = exportableRows().map(itemFor).filter(Boolean);
     try {
         const result = await runExport(items, "export", `Exporting ${items.length} committed product(s)…`, false);
         const exported = result.items.filter((o) => o.exported).length;
-        const failed = result.items.length - exported;
+        const blocked = result.items.filter((o) => !o.exported && o.unacknowledged && o.unacknowledged.length).length;
+        const failed = result.items.length - exported - blocked;
         await render.writeLog(result.logLines, outputEntry.nativePath + "/export_log.csv");
         summarize(`✓ Exported ${exported} product(s)` +
+            (blocked + heldBack ? ` · ⚠ ${blocked + heldBack} not exported — warnings not acknowledged (Recommit .indd to review)` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             " — log: export_log.csv", result, channels.export);
     } catch (e) {

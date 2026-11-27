@@ -2627,6 +2627,10 @@ function outputFolderFor(outputRootPath, subType) {
 //   export a problem file silently)
 // options.checkOnly: true -> "Commit": save unsaved edits of an open INDD and
 //   check every page, but export NO JPGs (outcome.committed)
+// options.acknowledged: { [inddPath]: warning texts accepted at its Commit } ->
+//   (final export) a product whose check finds any OTHER warning is skipped
+//   before anything is written (outcome.unacknowledged) — a Commit never
+//   covers a warning nobody acknowledged
 // Returns: { successCount, errorCount, logLines, failures,
 //            items: [{inddPath, exported, committed, warnings: string[], error, folder}] }
 //
@@ -2639,6 +2643,7 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
     const preview = !!(options && options.preview);
     const skipIfWarnings = !!(options && options.skipIfWarnings);
     const checkOnly = !!(options && options.checkOnly);
+    const acknowledged = (options && options.acknowledged) || null;
     const root = outputRootPath.replace(/\/+$/, "");
     const run = makeRun(items.length, onProgress);
     const usedJpg = new Set();
@@ -2672,6 +2677,12 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
                 }
             }
             outcome.image = summarizeImageStates(imageStates);
+            if (acknowledged) outcome.unacknowledged = outcome.warnings.filter((w) => (acknowledged[inddPath] || []).indexOf(w) === -1);
+            if (acknowledged && outcome.unacknowledged.length) {
+                run.line(headline, label, inddPath, "skipped", "not acknowledged at Commit — " + outcome.unacknowledged.join(" / "));
+                run.tick(`${headline} — needs review (not exported)`);
+                continue;
+            }
             if (skipIfWarnings && outcome.warnings.length) {
                 run.line(headline, label, inddPath, "skipped", "needs review — " + outcome.warnings.join(" / "));
                 run.tick(`${headline} — needs review (skipped)`);
