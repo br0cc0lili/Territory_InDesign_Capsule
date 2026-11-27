@@ -24,12 +24,12 @@
 const EDITOR = {
     maxWidth: 500,
     maxHeight: 330,
-    windowWidth: 800,
-    maxWindowHeight: 800,
+    windowWidth: 560,
+    maxWindowHeight: 760,
     handlePx: 7,        // corner handle half-size for hit-testing
     focalPx: 7,         // focal marker radius for hit-testing
     minShare: 0.01,     // smallest box side (share of the photo)
-    diagram: 112,       // Layout Navigator thumbnail box (px)
+    diagram: 150,       // Placement details diagram box (px)
 };
 
 // ---------- pure helpers (tested offline) ----------
@@ -246,17 +246,16 @@ async function photoUrl(imagePath) {
 //     current: { boundingBox, focalPoint }   values to start from (edits in force)
 //     info:    [lines]                       file, status, notes (→ "Photo & Capsule details")
 //     notes:   [lines]                       Capsule import warnings (always visible)
-//     layouts: [{ layoutId, label }]         the product's layouts
+//     layouts: [{ layoutId, page, label }]   one entry per real page (pages may share a layout id)
 //     currentLayoutId,
-//     preview(values) → [previewPlacementForPage results, one per layout] (sync)
+//     preview(values) → [previewPlacementForPage results, one per layout page] (sync)
 //     previewNote: "" (e.g. text areas from the template)
+//     geometryCheck: { source, mismatches: [{ page, layoutId, reasons }], templateNewer, templateName }
 //   }
-// Window (mockup 2 "Subject & Layout"): header · status row · photo with
-// overlays + Overlay Legend · Reset / Preview / current layout · Advanced
-// Geometry (the six numbers, collapsed) · Layout Navigator (one card per
-// layout from the EXISTING preview; a click only selects the layout) ·
-// selected layout status + Placement details (collapsed) · fixed footer
-// Cancel / Apply to Current Layout / Apply to All Relevant Layouts.
+// Window (original plugin look): status line · template warning (if any) ·
+// photo with overlays + one-line legend · Current layout + its placement status ·
+// Reset / Preview Placement · Advanced Geometry, Placement details, All layouts,
+// Photo & Capsule details (collapsed) · fixed footer Apply / Apply All / Cancel.
 async function showCapsuleEditor(options) {
     const auto = options.auto;
     let box = Object.assign({}, (options.current || auto).boundingBox);
@@ -265,21 +264,24 @@ async function showCapsuleEditor(options) {
     try { photo = await photoUrl(options.imagePath); } catch (e) {}
     const pixelSize = options.pixelSize || photo.size;
     let size = fitSize(pixelSize);
-    const layouts = options.layouts || [];
+    // one entry per real page; key = layoutId + page (two pages may share a layout id)
+    const layouts = (options.layouts || []).map((l, i) => Object.assign({ page: i + 1 }, l));
+    const keyOf = (l) => `${l.layoutId}#${l.page}`;
+    const check = options.geometryCheck || { mismatches: [] };
+    const mismatchOf = (page) => (check.mismatches || []).find((m) => m.page === page);
 
-    const pressable = (n, fn) => {
-        n.setAttribute("role", "button");
-        n.setAttribute("tabindex", "0");
-        n.addEventListener("click", fn);
-        n.addEventListener("keydown", (e) => { if (e && (e.key === "Enter" || e.key === " ")) { try { e.preventDefault(); } catch (x) {} fn(); } });
-        return n;
+    const nativeButton = (label, onClick, cls) => {
+        const b = el("button", cls || "", label);
+        b.setAttribute("type", "button");
+        b.addEventListener("click", onClick);
+        return b;
     };
-    const btn = (label, onClick, cls) => pressable(el("div", "ce-btn " + (cls || ""), label), onClick);
-    const disclosure = (label, body, open, onToggle) => {
-        const t = el("div", "ce-disclosure");
-        const set = (o) => { body.style.display = o ? "" : "none"; t.textContent = (o ? "▾  " : "▸  ") + label; if (onToggle) onToggle(o); };
+    const disclosure = (label, body, open) => {
+        const t = el("button", "ce-toggle");
+        t.setAttribute("type", "button");
+        const set = (o) => { body.style.display = o ? "" : "none"; t.textContent = `${label} ${o ? "▾" : "▸"}`; };
         set(!!open);
-        pressable(t, () => set(body.style.display === "none"));
+        t.addEventListener("click", () => set(body.style.display === "none"));
         return { node: t, set };
     };
 
@@ -287,32 +289,21 @@ async function showCapsuleEditor(options) {
     const form = el("form", "picker-body ce-body");
     form.setAttribute("method", "dialog");
     dlg.appendChild(form);
-
-    // header
-    const header = el("div", "ce-header");
-    const titles = el("div", "ce-titles");
-    titles.appendChild(el("div", "ce-title", options.productName || options.title || "Edit Subject Placement"));
-    titles.appendChild(el("div", "ce-subtitle", "Subject & Layout"));
-    header.appendChild(titles);
-    header.appendChild(btn("×", () => finish(null), "ce-close"));
-    form.appendChild(header);
-
     const scroll = el("div", "ce-scroll");
     form.appendChild(scroll);
 
-    // status row
-    const statusRow = el("div", "ce-statusrow");
-    statusRow.appendChild(el("span", "ce-status-icon", "✓"));
-    statusRow.appendChild(el("span", "ce-status-label", options.status === "manual" ? "Subject adjusted" : "Subject detected"));
-    statusRow.appendChild(el("span", "ce-status-source", "· Capsule"));
-    statusRow.appendChild(el("span", "ce-spacer"));
-    statusRow.appendChild(el("span", "ce-status-meta", `${layouts.length} layout${layouts.length === 1 ? "" : "s"}`));
-    scroll.appendChild(statusRow);
-    for (const n of options.notes || []) scroll.appendChild(el("div", "ce-note", "⚠ " + n));
+    // status line (+ Capsule notes, template warning) — always visible
+    scroll.appendChild(el("div", "ce-status", `Subject ✓ ${options.status === "manual" ? "adjusted" : "detected"} · Capsule · ${layouts.length} layout${layouts.length === 1 ? "" : "s"}`));
+    for (const n of options.notes || []) scroll.appendChild(el("div", "ce-note detail-warning", "⚠ " + n));
+    if ((check.mismatches || []).length || check.templateNewer) {
+        const pages = (check.mismatches || []).map((m) => m.page);
+        scroll.appendChild(el("div", "banner ce-banner",
+            "⚠ This product INDD doesn't match the current template" + (check.templateName ? ` (${check.templateName})` : "") + ": " +
+            [pages.length ? `page${pages.length === 1 ? "" : "s"} ${pages.join(", ")} differ` : "", check.templateNewer ? "the template was saved after this INDD was generated" : ""].filter(Boolean).join("; ") +
+            ". The preview shows the INDD's frames with the current template's red frames — Regenerate .indd first to work on up-to-date geometry."));
+    }
 
-    // photo + overlays | legend
-    const main = el("div", "ce-main");
-    const photoCol = el("div", "ce-photo-col");
+    // photo + overlays
     const stage = el("div", "picker-stage capsule-stage");
     let img = null;
     if (photo.url) {
@@ -332,54 +323,46 @@ async function showCapsuleEditor(options) {
     for (const k of ["nw", "ne", "sw", "se"]) { handles[k] = el("div", "capsule-handle"); editBox.appendChild(handles[k]); }
     const editFocal = el("div", "capsule-edit-focal");
     for (const n of [zoneBox, autoBox, autoFocal, editBox, editFocal]) stage.appendChild(n);
-    photoCol.appendChild(stage);
-    main.appendChild(photoCol);
-
-    const legend = el("div", "ce-legend capsule-legend");
-    legend.appendChild(el("div", "ce-legend-title", "Overlay Legend"));
-    const legendItem = (swatchCls, name, desc) => {
-        const it = el("div", "ce-legend-item");
-        it.appendChild(el("div", "ce-swatch " + swatchCls));
-        const t = el("div", "ce-legend-text");
-        t.appendChild(el("div", "ce-legend-name", name));
-        t.appendChild(el("div", "ce-legend-desc", desc));
-        it.appendChild(t);
-        legend.appendChild(it);
-        return it;
-    };
-    legendItem("ce-swatch-edit", "Active Subject Box", "Used for placement — drag it or its corners");
-    legendItem("ce-swatch-auto", "Original Capsule Detection", "Imported subject area (reference)");
-    const zoneLegend = legendItem("ce-swatch-zone", "Template Target Frame", "Selected layout's red frame, where the current placement puts it");
-    legendItem("ce-swatch-focal", "Focal Point", "Saved reference point — doesn't move the placement (hollow: imported)");
+    scroll.appendChild(stage);
+    const legendRow = el("div", "capsule-legend ce-legend");
+    legendRow.appendChild(el("span", "", "Green: subject box used for placement — drag it or its corners · White dashed: imported Capsule detection · Red dashed: the selected layout's red frame, where the current placement puts it · Yellow: focal point (stored, doesn't move the placement). "));
     let overlaysOn = true;
-    const overlayToggle = btn("Hide reference overlays", () => { overlaysOn = !overlaysOn; overlayToggle.textContent = overlaysOn ? "Hide reference overlays" : "Show reference overlays"; refresh(false); }, "ce-link");
-    legend.appendChild(overlayToggle);
-    main.appendChild(legend);
-    scroll.appendChild(main);
+    const overlayToggle = el("button", "ce-toggle ce-toggle-inline", "Hide reference overlays");
+    overlayToggle.setAttribute("type", "button");
+    overlayToggle.addEventListener("click", () => { overlaysOn = !overlaysOn; overlayToggle.textContent = overlaysOn ? "Hide reference overlays" : "Show reference overlays"; refresh(false); });
+    legendRow.appendChild(overlayToggle);
+    scroll.appendChild(legendRow);
 
-    // controls: Reset · Preview · current layout
-    const controls = el("div", "ce-controls");
-    controls.appendChild(btn("Reset to Capsule Detection", () => { box = Object.assign({}, auto.boundingBox); focal = Object.assign({}, auto.focalPoint); refresh(true); renderPreview(); }, "ce-btn-secondary"));
-    controls.appendChild(btn("Preview Placement", () => renderPreview(), "ce-btn-secondary"));
-    const layoutRow = el("div", "ce-layout-row capsule-layout-row");
-    layoutRow.appendChild(el("span", "ce-field-label", "Current layout"));
+    // current layout + its status
+    const layoutRow = el("div", "capsule-layout-row ce-layout-row");
+    layoutRow.appendChild(el("span", "capsule-field-label ce-field-label", "Current layout: "));
     const layoutSelect = document.createElement("select");
-    layoutSelect.className = "capsule-select ce-select";
+    layoutSelect.className = "capsule-select";
+    const firstKey = (layouts.find((l) => l.layoutId === options.currentLayoutId) || layouts[0] || null);
     for (const l of layouts) {
         const opt = document.createElement("option");
-        opt.setAttribute("value", l.layoutId);
-        opt.textContent = l.label;
-        if (l.layoutId === options.currentLayoutId) opt.setAttribute("selected", "selected");
+        opt.setAttribute("value", keyOf(l));
+        opt.textContent = l.label + (mismatchOf(l.page) ? " ⚠" : "");
+        if (firstKey && keyOf(l) === keyOf(firstKey)) opt.setAttribute("selected", "selected");
         layoutSelect.appendChild(opt);
     }
     layoutRow.appendChild(layoutSelect);
-    try { if (options.currentLayoutId) layoutSelect.value = options.currentLayoutId; } catch (e) {}
-    controls.appendChild(layoutRow);
-    scroll.appendChild(controls);
-    scroll.appendChild(el("div", "ce-hint", "Reset puts the box and focal point back to the imported Capsule values in this window — nothing is saved until you apply, and the template's red frames don't change."));
+    try { if (firstKey) layoutSelect.value = keyOf(firstKey); } catch (e) {}
+    const statusChip = el("span", "ce-layout-status", "");
+    layoutRow.appendChild(statusChip);
+    scroll.appendChild(layoutRow);
+    const statusText = el("div", "ce-layout-text", "");
+    scroll.appendChild(statusText);
+
+    // Reset · Preview Placement
+    const actions = el("div", "picker-buttons ce-actions");
+    actions.appendChild(nativeButton("Reset to Capsule Detection", () => { box = Object.assign({}, auto.boundingBox); focal = Object.assign({}, auto.focalPoint); refresh(true); renderPreview(); }));
+    actions.appendChild(nativeButton("Preview Placement", () => { renderPreview(); detailsToggle.set(true); }));
+    scroll.appendChild(actions);
+    scroll.appendChild(el("div", "picker-hint", "Reset puts the box and focal point back to the imported Capsule values in this window — nothing is saved until you apply, and the template's red frames don't change."));
 
     // Advanced Geometry: the six numbers (collapsed)
-    const geo = el("div", "ce-geo");
+    const geo = el("div", "ce-group");
     const fieldsRow = el("div", "capsule-fields");
     const fields = {};
     let fieldsDirty = false; // typed but not yet confirmed (Enter / Tab)
@@ -404,26 +387,18 @@ async function showCapsuleEditor(options) {
     const fieldError = el("div", "capsule-error");
     scroll.appendChild(fieldError);
 
-    // Layout Navigator
-    const nav = el("div", "ce-nav");
-    const navHead = el("div", "ce-nav-head");
-    const navBody = el("div", "ce-nav-body");
-    const navCount = el("span", "ce-nav-count", "");
-    const navToggle = disclosure("Layout Navigator", navBody, true);
-    navHead.appendChild(navToggle.node);
-    navHead.appendChild(el("span", "ce-spacer"));
-    navHead.appendChild(navCount);
-    nav.appendChild(navHead);
-    const previewBox = el("div", "capsule-previews");
-    navBody.appendChild(previewBox);
-    nav.appendChild(navBody);
-    scroll.appendChild(nav);
-    // the selected layout: status, short explanation, Placement details (collapsed)
-    const selected = el("div", "ce-selected");
-    scroll.appendChild(selected);
-    // photo & Capsule details (collapsed)
+    // Placement details (selected layout): its diagram + the planner's numbers (collapsed)
+    const details = el("div", "ce-group capsule-previews");
+    const detailsToggle = disclosure("Placement details", details, false);
+    scroll.appendChild(detailsToggle.node);
+    scroll.appendChild(details);
+    // All layouts: one compact line per page (collapsed); a click selects that layout
+    const allBox = el("div", "ce-group");
+    const allToggle = disclosure(`All layouts (${layouts.length})`, allBox, false);
+    scroll.appendChild(allToggle.node);
+    scroll.appendChild(allBox);
     if ((options.info || []).length) {
-        const infoBox = el("div", "ce-info");
+        const infoBox = el("div", "ce-group");
         for (const line of options.info) infoBox.appendChild(el("div", "picker-hint", line));
         const infoToggle = disclosure("Photo & Capsule details", infoBox, false);
         scroll.appendChild(infoToggle.node);
@@ -431,18 +406,22 @@ async function showCapsuleEditor(options) {
     }
 
     // fixed footer
-    const footer = el("div", "ce-footer picker-buttons");
-    footer.appendChild(el("span", "ce-spacer"));
-    footer.appendChild(btn("Cancel", () => finish(null), "ce-btn-secondary"));
-    const btnLayout = btn("Apply to Current Layout", () => { if (!layouts.length) return; finish("apply_layout"); }, "ce-btn-secondary");
-    if (!layouts.length) btnLayout.classList.add("ce-disabled");
+    const footer = el("div", "picker-buttons ce-footer");
+    const btnLayout = nativeButton("Apply to Current Layout", () => finish("apply_layout"));
+    if (!layouts.length) btnLayout.disabled = true;
     footer.appendChild(btnLayout);
-    footer.appendChild(btn("Apply to All Relevant Layouts", () => finish("apply_all"), "ce-btn-primary"));
+    footer.appendChild(nativeButton("Apply to All Relevant Layouts", () => finish("apply_all")));
+    footer.appendChild(nativeButton("Cancel", () => finish(null)));
     form.appendChild(footer);
 
-    function selectedLayoutId() {
-        try { return String(layoutSelect.value || ""); } catch (e) { return ""; }
+    function selectedLayout() {
+        let v = "";
+        try { v = String(layoutSelect.value || ""); } catch (e) {}
+        return layouts.find((l) => keyOf(l) === v) || null;
     }
+    function selectedLayoutId() { const l = selectedLayout(); return l ? l.layoutId : ""; }
+    // the preview result of a layout page (by page; older callers without page: by order)
+    const resultFor = (l) => !l ? null : (lastResults.find((r) => r.page === l.page && r.layoutId === l.layoutId) || lastResults[layouts.indexOf(l)] || null);
 
     let lastResults = [];
     function refresh(updateFields) {
@@ -459,11 +438,9 @@ async function showCapsuleEditor(options) {
         px(handles.sw, { left: -hs, top: b.height - hs }); px(handles.se, { left: b.width - hs, top: b.height - hs });
         const f = pointToPreview(focal, size);
         px(editFocal, { left: f.left - 6, top: f.top - 6 });
-        const pv = lastResults.find((x) => x.layoutId === selectedLayoutId());
-        const z = zoneOnPhoto(pv);
+        const z = zoneOnPhoto(resultFor(selectedLayout()));
         zoneBox.style.display = z && overlaysOn ? "" : "none";
         if (z) px(zoneBox, boxToPreview(z, size));
-        zoneLegend.style.opacity = z ? "1" : "0.45";
         autoBox.style.display = overlaysOn ? "" : "none";
         autoFocal.style.display = overlaysOn ? "" : "none";
         if (updateFields) {
@@ -522,95 +499,81 @@ async function showCapsuleEditor(options) {
     stage.addEventListener(usePointer ? "pointerup" : "mouseup", onUp);
     stage.addEventListener(usePointer ? "pointerleave" : "mouseleave", onUp);
 
-    const LEVEL_ICON = { ready: "✓", extension: "↗", info: "i", review: "!" };
-    // Layout Navigator + selected layout, from the EXISTING placement preview.
-    // Selecting a card only changes the current layout (the target of "Apply
-    // to Current Layout") — nothing is applied, regenerated or sent anywhere.
-    function selectLayout(id) {
-        try { layoutSelect.value = id; } catch (e) {}
-        renderCards();
-        refresh(false);
+    // the selected layout's status, from the EXISTING placement preview (same calculation as Generate)
+    function statusOf(l) {
+        const m = mismatchOf(l.page);
+        if (m) return { level: "review", label: "Template changed", text: `Page ${l.page}: ${m.reasons.join("; ")}. Regenerate .indd before adjusting this layout.`, also: [] };
+        const pv = resultFor(l);
+        return pv ? layoutStatus(pv) : { level: "info", label: "No preview", text: "", also: [] };
     }
+    const LEVEL_CLASS = { ready: "detail-ok", extension: "detail-muted", info: "detail-muted", review: "detail-warning" };
     function renderPreview() {
         try { lastResults = options.preview({ boundingBox: box, focalPoint: focal }) || []; } catch (e) {
             lastResults = [];
-            previewBox.innerHTML = "";
-            previewBox.appendChild(el("div", "capsule-error", "Preview failed: " + String((e && e.message) || e)));
-            selected.innerHTML = "";
+            details.innerHTML = "";
+            details.appendChild(el("div", "capsule-error", "Preview failed: " + String((e && e.message) || e)));
             return;
         }
-        renderCards();
+        renderSelected();
         refresh(false);
     }
-    function renderCards() {
-        previewBox.innerHTML = "";
-        selected.innerHTML = "";
-        const current = selectedLayoutId();
-        const grid = el("div", "capsule-grid ce-grid");
-        let review = 0;
-        for (const pv of lastResults) {
-            const st = layoutStatus(pv);
-            if (st.level === "review") review++;
-            const card = el("div", "capsule-cell ce-card" + (pv.layoutId === current ? " capsule-cell-current ce-card-selected" : ""));
-            const thumb = el("div", "ce-thumb");
-            if (pv.pageBounds) {
-                const T = diagramTransform(pv.pageBounds, [pv.frameBounds, pv.graphicBounds], EDITOR.diagram);
-                const d = el("div", "capsule-diagram");
-                d.style.width = T.size.width + "px";
-                d.style.height = T.size.height + "px";
-                const add = (cls, bounds) => { if (!bounds) return; const n = el("div", cls); px(n, T.rect(bounds)); d.appendChild(n); };
-                add("dg-page", pv.pageBounds);
-                add("dg-graphic", pv.graphicBounds);
-                add("dg-frame", pv.frameBounds);
-                for (const a of pv.avoid || []) add("dg-text", a);
-                if (pv.zone) add("dg-zone", pv.zone.bounds);
-                add("dg-subject", pv.subjectRect);
-                if (pv.focal) { const n = el("div", "dg-focal"); const r = T.rect([pv.focal.y, pv.focal.x, pv.focal.y, pv.focal.x]); px(n, { left: r.left - 3, top: r.top - 3 }); d.appendChild(n); }
-                thumb.appendChild(d);
-            }
-            card.appendChild(thumb);
-            card.appendChild(el("div", "capsule-cell-title ce-card-name", layoutName(pv.layout)));
-            const sl = el("div", "ce-card-status ce-level-" + st.level);
-            sl.appendChild(el("span", "ce-level-icon", LEVEL_ICON[st.level]));
-            sl.appendChild(el("span", "", st.label));
-            card.appendChild(sl);
-            pressable(card, () => selectLayout(pv.layoutId));
-            grid.appendChild(card);
+    function renderSelected() {
+        const l = selectedLayout();
+        details.innerHTML = "";
+        allBox.innerHTML = "";
+        statusChip.textContent = "";
+        statusText.innerHTML = "";
+        if (!l) return;
+        const st = statusOf(l);
+        statusChip.className = "ce-layout-status " + LEVEL_CLASS[st.level];
+        statusChip.textContent = st.label;
+        statusText.appendChild(el("div", "", st.text));
+        if (st.also && st.also.length) statusText.appendChild(el("div", "detail-warning", "Also: " + st.also.join(" · ")));
+        const sharing = layouts.filter((x) => x.layoutId === l.layoutId);
+        statusText.appendChild(el("div", "detail-muted", sharing.length > 1
+            ? `Pages ${sharing.map((x) => x.page).join(", ")} share this layout (same size and variant) — Apply to Current Layout changes all of them.`
+            : "Apply to Current Layout changes this layout only."));
+        // Placement details: the selected page's diagram + the planner's numbers
+        const pv = resultFor(l);
+        if (pv && pv.pageBounds) {
+            const T = diagramTransform(pv.pageBounds, [pv.frameBounds, pv.graphicBounds], EDITOR.diagram);
+            const d = el("div", "capsule-diagram");
+            d.style.width = T.size.width + "px";
+            d.style.height = T.size.height + "px";
+            const add = (cls, bounds) => { if (!bounds) return; const n = el("div", cls); px(n, T.rect(bounds)); d.appendChild(n); };
+            add("dg-page", pv.pageBounds);
+            add("dg-graphic", pv.graphicBounds);
+            add("dg-frame", pv.frameBounds);
+            for (const a of pv.avoid || []) add("dg-text", a);
+            if (pv.zone) add("dg-zone", pv.zone.bounds);
+            add("dg-subject", pv.subjectRect);
+            if (pv.focal) { const n = el("div", "dg-focal"); const r = T.rect([pv.focal.y, pv.focal.x, pv.focal.y, pv.focal.x]); px(n, { left: r.left - 3, top: r.top - 3 }); d.appendChild(n); }
+            details.appendChild(d);
+            details.appendChild(el("div", "capsule-legend", "Blue: placed photo · green: subject box · grey: text area · red dashed: red frame · outline: image frame. Same calculation as Generate."));
+            for (const line of placementDetails(pv)) details.appendChild(el("div", "capsule-cell-note", line));
         }
-        previewBox.appendChild(grid);
-        navCount.textContent = `${lastResults.length} layout${lastResults.length === 1 ? "" : "s"}` + (review ? ` · ${review} need${review === 1 ? "s" : ""} review` : "");
-        if (options.previewNote) previewBox.appendChild(el("div", "ce-hint", options.previewNote + " Thumbnails are geometric previews from the same calculation as Generate, not rendered pages."));
-        // selected layout
-        const pv = lastResults.find((x) => x.layoutId === current);
-        if (!pv) return;
-        const st = layoutStatus(pv);
-        const top = el("div", "ce-selected-top");
-        top.appendChild(el("span", "ce-level-badge ce-level-" + st.level, LEVEL_ICON[st.level]));
-        const txt = el("div", "ce-selected-text");
-        const lab = (layouts.find((l) => l.layoutId === pv.layoutId) || {}).label;
-        txt.appendChild(el("div", "ce-selected-title", layoutName(pv.layout) + " · " + st.label));
-        txt.appendChild(el("div", "ce-selected-desc", st.text + ` Apply to Current Layout changes ${lab ? "this layout (" + lab + ")" : "this layout"} only.`));
-        if (st.also.length) txt.appendChild(el("div", "ce-selected-also", "Also: " + st.also.join(" · ")));
-        top.appendChild(txt);
-        selected.appendChild(top);
-        const det = el("div", "ce-details");
-        for (const line of placementDetails(pv)) det.appendChild(el("div", "capsule-cell-note", line));
-        const dt = disclosure("Show placement details", det, false);
-        selected.appendChild(dt.node);
-        selected.appendChild(det);
+        if (options.previewNote) details.appendChild(el("div", "picker-hint", options.previewNote));
+        // All layouts: one line per page
+        for (const x of layouts) {
+            const s = statusOf(x);
+            const row = el("button", "ce-layout-line" + (keyOf(x) === keyOf(l) ? " ce-layout-line-current" : ""), `${x.label} — ${s.label}`);
+            row.setAttribute("type", "button");
+            row.addEventListener("click", () => { try { layoutSelect.value = keyOf(x); } catch (e) {} renderSelected(); refresh(false); });
+            allBox.appendChild(row);
+        }
     }
-    layoutSelect.addEventListener("change", () => { renderCards(); refresh(false); });
+    layoutSelect.addEventListener("change", () => { renderSelected(); refresh(false); });
 
     // Fit the photo to the window width (narrow windows: no horizontal overflow).
     function fitToWidth() {
         let avail = 0;
-        try { avail = Math.floor(photoCol.getBoundingClientRect().width || 0); } catch (e) {}
+        try { avail = Math.floor(scroll.getBoundingClientRect().width || 0) - 28; } catch (e) {}
         const target = avail > 120 ? Math.min(EDITOR.maxWidth, avail) : EDITOR.maxWidth;
         const next = fitSize(pixelSize, target, EDITOR.maxHeight);
         if (next.width !== size.width || next.height !== size.height) { size = next; refresh(false); }
     }
 
-    const height = Math.min(EDITOR.maxWindowHeight, 300 + size.height + 330);
+    const height = Math.min(EDITOR.maxWindowHeight, 300 + size.height + 150);
     dlg.style.width = EDITOR.windowWidth + "px";
     dlg.style.height = height + "px";
     document.body.appendChild(dlg);

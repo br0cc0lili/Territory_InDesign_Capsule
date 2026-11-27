@@ -5,7 +5,8 @@
 // actions (credits), keeps Review warnings / errors visible, and Extend /
 // Re-extend open the prompt + confirmation directly. Plus the real renderer
 // (showDialog, variant "product") on a minimal fake DOM: clicks, disclosures,
-// Details, Close — and no native <button> elements.
+// Details, Close — native buttons in the original plugin style, no icons;
+// plus CSS checks: no horizontal overflow, fixed footer, original palette.
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
@@ -75,25 +76,25 @@ for (const [name, x] of Object.entries(states)) {
 const full = E(states["extended, Capsule adjusted"]);
 const fa = actions(full);
 const at = (v) => fa.find((y) => y.value === v);
-ok(full[0].pdHeader.title === "Aerowischer" && full[0].pdHeader.subtitle === "Product settings", "header: product name + 'Product settings'");
+ok(full[0].pdHeader.title === "Aerowischer", "header: product name (the window title says 'Product settings')");
 const sum = full[1].pdSummary;
 ok(sum.rows.length === 2 && sum.rows[0].label === "Subject ready" && sum.rows[0].meta === "Auto-centred" && sum.rows[0].icon === "ok" &&
     sum.rows[1].label === "Image extended" && sum.rows[1].meta === "5 pages", "summary: Subject ready · Auto-centred / Image extended · 5 pages (from the real status)");
 ok(sum.alerts.length === 2 && /Needs review/.test(sum.alerts[0][1]) && sum.alerts[1][0] === "detail-error", "Review warnings and errors stay visible right below the summary");
-ok(full[2].pdPrimary.map((b) => b.label).join(" | ") === "Preview | Regenerate INDD" && at("preview").primary && at("preview").icon === "eye" && !at("regenerate").danger && !at("regenerate").primary,
-    "primary row: Preview (blue, eye) · Regenerate INDD (outlined, not destructive)");
-const subj = full.find((e) => e.pdSection && e.pdSection.title === "Subject Placement").pdSection;
-ok(subj.desc === "Adjust subject position and framing across layouts." && at("capsule_edit").label === "Edit Placement" && at("capsule_edit").chevron, "Subject Placement: description + 'Edit Placement ›'");
+ok(full[2].pdPrimary.map((b) => b.label).join(" | ") === "Preview | Regenerate .indd" && fa.every((b) => !b.icon && !b.primary) && !at("regenerate").danger,
+    "primary row: Preview · Regenerate .indd — original wording, plain grey buttons (no icons, no blue primary, not destructive)");
+const subj = full.find((e) => e.pdSection && e.pdSection.title === "Subject placement").pdSection;
+ok(/framing across layouts/.test(subj.desc) && at("capsule_edit").label === "Edit Subject Placement…", "Subject placement: description + 'Edit Subject Placement…'");
 ok(subj.more.label === "Advanced options" && !subj.more.open, "Advanced options collapsed by default");
-ok(at("capsule_workflow").where === "Subject Placement:Advanced options" && at("capsule_place").where === "Subject Placement:Advanced options" &&
-    at("capsule_paste").group === "Import Capsule data" && at("capsule_import").group === "Import Capsule data" && at("capsule_paste").label === "Paste JSON",
-    "Advanced: Re-detect · Check Placement · Import Capsule data (Paste JSON / Re-import JSON File…)");
-const imgSec = full.find((e) => e.pdSection && e.pdSection.title === "Image Extension").pdSection;
-ok(imgSec.desc === "Background extended across 5 pages." && at("reextend").label === "Re-extend" && at("reextend").chevron && imgSec.note === "New generation uses credits",
-    "Image Extension: 'Background extended across 5 pages.' + 'Re-extend ›' + credit note");
-ok(at("use_existing").where === "Image Extension:More options" && at("hide").where === "Image Extension:More options" && !imgSec.more.open, "More options (collapsed): Use Existing Extension · Hide Extension");
+ok(at("capsule_workflow").where === "Subject placement:Advanced options" && at("capsule_place").where === "Subject placement:Advanced options" &&
+    at("capsule_paste").group === "Capsule JSON" && at("capsule_import").group === "Capsule JSON" && at("capsule_paste").label === "Paste Capsule JSON (Step 3)" && at("capsule_import").label === "Re-import Capsule JSON File…",
+    "Advanced options: Re-detect · Check Placement · Capsule JSON (Paste / Re-import) — original labels");
+const imgSec = full.find((e) => e.pdSection && e.pdSection.title === "Image extension").pdSection;
+ok(imgSec.desc === "Background extended across 5 pages." && at("reextend").label === "Re-extend Image…" && /uses credits/.test(imgSec.note),
+    "Image extension: 'Background extended across 5 pages.' + 'Re-extend Image…' + credits note");
+ok(at("use_existing").where === "Image extension:More options" && at("hide").where === "Image extension:More options" && !imgSec.more.open, "More options (collapsed): Use Existing Extension · Hide Extension");
 const foot = full[full.length - 1].pdFooter;
-ok(foot.links[0].label === "Output folder" && foot.links[0].icon === "folder" && foot.details === "file.indd\nCapsule: a.json", "footer: Output folder + Details (Capsule file etc. live there)");
+ok(foot.links[0].label === "Open Output Folder" && !foot.links[0].icon && foot.details === "file.indd\nCapsule: a.json", "footer: Open Output Folder + Details (Capsule file etc. live there)");
 
 // Creative Workflow marking: exactly the actions that run a Workflow
 const cwValues = new Set(["capsule_workflow", "capsule_place", "extend", "reextend"]);
@@ -103,22 +104,22 @@ ok(cwOk, "credits marking on Detect/Re-detect, Check Placement, Extend, Re-exten
 
 // state-specific
 const miss = E(states["extension available, Capsule missing"]);
-const ma = actions(miss), mSub = miss.find((e) => e.pdSection && e.pdSection.title === "Subject Placement").pdSection;
-ok(ma.find((y) => y.value === "capsule_workflow").where === "Subject Placement:main" && mSub.descClass === "warn" && /credits/.test(mSub.note) && !ma.some((y) => y.value === "capsule_edit"),
+const ma = actions(miss), mSub = miss.find((e) => e.pdSection && e.pdSection.title === "Subject placement").pdSection;
+ok(ma.find((y) => y.value === "capsule_workflow").where === "Subject placement:main" && mSub.descClass === "warn" && /credits/.test(mSub.note) && !ma.some((y) => y.value === "capsule_edit"),
     "Capsule missing: 'Detect Subject ›' main (credits noted), warning description, no Edit Placement");
-ok(ma.find((y) => y.value === "capsule_import").label === "Import JSON File…", "Capsule missing: Import JSON File… (not Re-import)");
-ok(ma.find((y) => y.value === "extend").label === "Extend" && miss.find((e) => e.pdSection && e.pdSection.title === "Image Extension").pdSection.desc === "Extension available for 2 pages.", "extension available: 'Extend ›', 'Extension available for 2 pages.'");
+ok(ma.find((y) => y.value === "capsule_import").label === "Import Capsule JSON File…", "Capsule missing: Import Capsule JSON File… (not Re-import)");
+ok(ma.find((y) => y.value === "extend").label === "Extend Image…" && miss.find((e) => e.pdSection && e.pdSection.title === "Image extension").pdSection.desc === "Extension available for 2 pages.", "extension available: 'Extend Image…', 'Extension available for 2 pages.'");
 ok(productSummary([["detail-warning", "Subject ⚠ Missing Detection Data — default placement"]]).rows[0].label === "Subject data missing", "summary: missing data → 'Subject data missing' (warning)");
 const hid = E(states["extension hidden, photo changed"]);
 const ha = actions(hid);
-ok(ha.find((y) => y.value === "capsule_keep").where === "Subject Placement:main" && ha.find((y) => y.value === "show").where === "Image Extension:More options" &&
-    hid.find((e) => e.pdSection && e.pdSection.title === "Image Extension").pdSection.descClass === "warn", "photo changed: Keep Capsule Data main; hidden extension: Show Extension in More, warning description");
-ok(!E(states["no extension needed"]).some((e) => e.pdSection && e.pdSection.title === "Image Extension"), "no extension needed: no Image Extension section");
+ok(ha.find((y) => y.value === "capsule_keep").where === "Subject placement:main" && ha.find((y) => y.value === "show").where === "Image extension:More options" &&
+    hid.find((e) => e.pdSection && e.pdSection.title === "Image extension").pdSection.descClass === "warn", "photo changed: Keep Capsule Data main; hidden extension: Show Extension in More, warning description");
+ok(!E(states["no extension needed"]).some((e) => e.pdSection && e.pdSection.title === "Image extension"), "no extension needed: no Image Extension section");
 const busy = E({ exists: true, capsule: null, image: { controls: ctl({}), stored: true, status: "extending", pages: 2 } });
-const bSec = busy.find((e) => e.pdSection && e.pdSection.title === "Image Extension").pdSection;
+const bSec = busy.find((e) => e.pdSection && e.pdSection.title === "Image extension").pdSection;
 ok(!bSec.action && !bSec.more && /Extending/.test(bSec.desc), "extension running: 'Extending…', no extension actions");
 const none = E(states["no INDD yet, no Capsule module"], { statusLines: [] });
-ok(none[2].pdPrimary.length === 1 && none[2].pdPrimary[0].label === "Generate INDD" && none[1].pdSummary.rows[0].label === "INDD not generated yet", "no INDD yet: Generate INDD only, summary says so");
+ok(none[2].pdPrimary.length === 1 && none[2].pdPrimary[0].label === "Generate .indd" && none[1].pdSummary.rows[0].label === "INDD not generated yet", "no INDD yet: Generate .indd only, summary says so");
 
 // every choice still reaches the same handler as before (58675b4)
 const dispatch = (s) => [...block(s, "async function productActions(rec)").matchAll(/if \(choice === "([a-z_]+)"\) await ([A-Za-z]+)\(/g)].map((m) => m[1] + "→" + m[2]);
@@ -150,36 +151,51 @@ function fakeDom() {
 }
 (async () => {
     const dom = fakeDom();
-    const code = ["const DIALOG_WIDTH = 440;", "const PRODUCT_DIALOG_WIDTH = 560;", block(src, "const ICON_PATHS = {") + ";", block(src, "function iconUrl("), block(src, "function pdIcon("),
-        block(src, "function productDialogSize("), block(src, "function dialogSize("), block(src, "function showDialog(")].join("\n");
+    const code = ["const DIALOG_WIDTH = 440;", "const PRODUCT_DIALOG_WIDTH = 460;", block(src, "function productDialogSize("), block(src, "function dialogSize("), block(src, "function showDialog(")].join("\n");
     const showDialog = new Function("document", "el", "setTimeout", code + "; return showDialog;")(dom.document, { dialog: dom.template() }, (fn) => fn());
     const run = async (entries, interact) => { const p = showDialog("Aerowischer", "", entries, { variant: "product", windowTitle: "Product settings", closeLabel: "Close" }); await interact(); return p; };
-    const byText = (t) => dom.all.filter((n) => n.attrs.role === "button" && (n.textContent === t || n.children.some((c) => c.textContent === t))).pop();
-    // a disclosure opens/closes without closing the dialog; then a Workflow list item resolves with its value
+    const btn = (label) => dom.all.filter((n) => n.tagName === "BUTTON" && n.textContent === label).pop();
     let res = await run(full, async () => {
-        const dis = dom.all.find((n) => n.className === "pd-disclosure" && /Advanced options/.test(n.textContent));
+        const dis = btn("Advanced options ▸");
         const box = dom.all.find((n) => n.className === "pd-more");
-        ok(box.style.display === "none", "renderer: Advanced options collapsed");
+        ok(dis && box.style.display === "none", "renderer: 'Advanced options ▸' collapsed");
         dis.fire("click");
-        ok(box.style.display === "" && /▾/.test(dis.textContent), "renderer: disclosure opens in place (dialog stays open)");
-        const item = dom.all.find((n) => n.className === "pd-list-item" && n.children[0].textContent === "Check Placement with Creative Workflow…");
-        ok(item && item.children.some((c) => c.className === "pd-credit-tag") && /credits/.test(item.attrs.title), "renderer: Workflow item carries the 'uses credits' tag");
+        ok(box.style.display === "" && dis.textContent === "Advanced options ▾", "renderer: Advanced options opens in place (dialog stays open)");
+        const item = btn("Check Placement with Creative Workflow…");
+        const row = item && item.parent;
+        ok(item && /credits/.test(item.attrs.title) && row.children.some((c) => c.className === "pd-credits" && c.textContent === "uses credits"), "renderer: Workflow action has a subtle 'uses credits' note (text, not an icon)");
         const det = dom.all.find((n) => n.className === "pd-details");
-        byText("Details").fire("click");
-        ok(det.style.display === "", "renderer: Details opens the technical details in place");
+        btn("Details ▸").fire("click");
+        ok(det.style.display === "" && !!btn("Details ▾"), "renderer: Details opens the technical details in place");
         item.fire("click");
     });
-    ok(res === "capsule_place", "renderer: clicking a list item resolves with its value");
-    ok(!dom.all.some((n) => n.tagName === "BUTTON"), "renderer: no native <button> elements (no UXP button chrome)");
+    ok(res === "capsule_place", "renderer: clicking an action resolves with its value");
+    const buttonsAll = dom.all.filter((n) => n.tagName === "BUTTON");
+    ok(buttonsAll.length > 8 && buttonsAll.every((b) => b.attrs.type === "button" && !(b.className || "").match(/primary|pd-btn/)), "renderer: native <button type=button> elements with the plugin's own button style (no blue primary)");
+    ok(!dom.all.some((n) => n.tagName === "IMG" || n.tagName === "SVG"), "renderer: no icons (no <img>/<svg>) — every action is a text label");
+    ok(!dom.all.some((n) => n.attrs.role === "button"), "renderer: no div pseudo-buttons");
     const dlg = dom.all.find((n) => n.tagName === "DIALOG" && (" " + n.className + " ").indexOf(" pd ") !== -1);
-    ok(dlg && dlg.style.width === "560px", "renderer: Product settings window 560 px wide");
-    res = await run(full, async () => { byText("Close").fire("click"); });
+    ok(dlg && dlg.style.width === "460px", "renderer: compact 460 px window (original proportions)");
+    const form = dlg.children[0];
+    ok(form.children.slice(-2).map((c) => c.className).join() === "pd-scroll,pd-footer", "renderer: scrolling body + footer outside it (always visible)");
+    res = await run(full, async () => { btn("Close").fire("click"); });
     ok(res === null, "renderer: Close → null (no action)");
-    res = await run(full, async () => { byText("Preview").fire("keydown", { key: "Enter", preventDefault() {} }); });
-    ok(res === "preview", "renderer: keyboard Enter on a control activates it");
-    const size = new Function("PRODUCT_DIALOG_WIDTH", block(src, "function productDialogSize(") + "; return productDialogSize;")(560);
+    const size = new Function("PRODUCT_DIALOG_WIDTH", block(src, "function productDialogSize(") + "; return productDialogSize;")(460);
     const h = size(full).height, hNoAlerts = size(E(states["extended, Capsule adjusted"], { statusLines: STATUS.slice(0, 2) })).height;
-    ok(hNoAlerts >= 350 && hNoAlerts <= 500 && h - hNoAlerts === 46, `collapsed height ≈ ${hNoAlerts} px (window incl. header + footer); + ${h - hNoAlerts} px for 2 warning lines`);
+    ok(hNoAlerts >= 300 && hNoAlerts <= 430 && h > hNoAlerts, `collapsed height ≈ ${hNoAlerts} px (+ ${h - hNoAlerts} px for 2 warning lines)`);
+
+    // CSS (the real style.css): no horizontal overflow, fixed footer, original palette only
+    const css = fs.readFileSync(path.join(REPO, "plugin/css/style.css"), "utf8");
+    const rule = (sel) => { const i = css.indexOf(sel + " {"); return i < 0 ? "" : css.slice(i, css.indexOf("}", i)); };
+    ok(/overflow-x:\s*hidden/.test(rule(".pd-scroll")) && /overflow-y:\s*auto/.test(rule(".pd-scroll")) && /min-height:\s*0/.test(rule(".pd-scroll")), ".pd-scroll: vertical scrolling only (overflow-x hidden)");
+    ok(/flex:\s*0 0 auto/.test(rule(".pd-footer")) && /overflow:\s*hidden/.test(rule(".pd .dialog-body")), "footer outside the scrolling area → always visible");
+    const pdCss = css.slice(css.indexOf("Product settings dialog (variant \"product\")"));
+    ok(!/margin:[^;]*-\d/.test(pdCss.replace(/margin: -2px 0 4px/, "")), "no negative margins in the dialog styles (the cause of the horizontal scroll)");
+    const allowed = new Set(["#323232", "#ddd", "#555", "#9a9a9a", "#ccc", "#9aa3b5", "#4a4a4a", "#ffd479", "#aaa", "#6fd37a", "#ff4d4d", "#fff"]);
+    const colours = [...new Set((pdCss.match(/#[0-9a-fA-F]{3,6}\b/g) || []).map((c) => c.toLowerCase()))];
+    ok(colours.every((c) => allowed.has(c)), "dialog + editor styles use only the original plugin palette: " + colours.join(" "));
+    ok(!/#3478e8|#25262a|#2c2e33/i.test(css), "mockup colours (blue primary, charcoal) are gone");
+    ok(!/data:image\/svg|ICON_PATHS|pdIcon/.test(src), "no SVG icon code left in index.js");
 
     // Extend / Re-extend: prompt + confirmation directly, then extendRow unchanged
     const calls = []; let asked = null;

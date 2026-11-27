@@ -2063,7 +2063,8 @@ function previewPlacementForPage(page, subject, pixelSize, framesMode) {
 // changed or saved): the product INDD when it exists (real merged text),
 // else the Template Set (its placeholder text — approximate). Red subject
 // frames always come from the Template Set (product INDDs have them removed).
-// Returns { source: "product"|"template", pages: [{ layout, layoutId, frameBounds, pageBounds, avoid, zone }] }.
+// Returns { source: "product"|"template", pages: [{ layout, layoutId, page, frameBounds, pageBounds, avoid, zone, templatePage }],
+//   mismatches: [{ page, layoutId, reasons }], templateNewer: bool, templateName }.
 async function readPlacementGeometry(productInddPath, templatePath) {
     const subType = subTypeFromPath(templatePath);
     const lid = (l) => [l.subType, l.size, l.position].map((v) => String(v || "").toLowerCase()).join("/");
@@ -2090,17 +2091,53 @@ async function readPlacementGeometry(productInddPath, templatePath) {
         }
     };
     const templatePages = await readDoc(templatePath);
+    const templateName = String(templatePath || "").split("/").pop();
     if (productInddPath && await pathExists(productInddPath)) {
         try {
             const productPages = await readDoc(productInddPath);
-            for (const p of productPages) {
-                const t = templatePages.find((x) => x.layoutId === p.layoutId);
-                p.zone = t ? t.zone : null;
-            }
-            if (productPages.length) return { source: "product", pages: productPages };
+            // Red frames come from the template page that corresponds to each
+            // product page (same layout, same occurrence) — and any page whose
+            // geometry no longer matches the template is reported, never mixed silently.
+            const { mismatches } = matchProductToTemplate(productPages, templatePages);
+            let templateNewer = false;
+            try { templateNewer = (await fileModifiedMs(templatePath)) > (await fileModifiedMs(productInddPath)) + 2000; } catch (e) {}
+            if (productPages.length) return { source: "product", pages: productPages, mismatches, templateNewer, templateName };
         } catch (e) {}
     }
-    return { source: "template", pages: templatePages };
+    return { source: "template", pages: templatePages, mismatches: [], templateNewer: false, templateName };
+}
+
+// PURE. Product pages ↔ template pages: same layoutId, k-th occurrence ↔ k-th
+// occurrence (two pages of the same size and variant keep their OWN red frame).
+// Sets p.zone / p.templatePage; → { mismatches: [{ page, layoutId, reasons }] }
+// for a product page with no corresponding template page or a different image
+// frame (page-relative, ±0.5 pt) — the INDD was made from another template version.
+function matchProductToTemplate(productPages, templatePages) {
+    const rel = (b, pb) => (b && pb ? [b[0] - pb[0], b[1] - pb[1], b[2] - pb[0], b[3] - pb[1]] : null);
+    const near = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) <= 0.5);
+    const seen = {};
+    const mismatches = [];
+    for (const p of productPages || []) {
+        const k = seen[p.layoutId] || 0;
+        seen[p.layoutId] = k + 1;
+        const same = (templatePages || []).filter((x) => x.layoutId === p.layoutId);
+        const t = same[k];
+        p.zone = t ? t.zone : null;
+        p.templatePage = t ? t.page : null;
+        const reasons = [];
+        if (!t) reasons.push(same.length ? `the current template has only ${same.length} page${same.length === 1 ? "" : "s"} with this layout` : "this layout is not in the current template");
+        else if (!near(rel(p.frameBounds, p.pageBounds), rel(t.frameBounds, t.pageBounds))) reasons.push("its image frame differs from the current template");
+        if (reasons.length) mismatches.push({ page: p.page, layoutId: p.layoutId, reasons });
+    }
+    return { mismatches };
+}
+
+// Last-modified time of a file (ms), or NaN.
+async function fileModifiedMs(path) {
+    const entry = await require("uxp").storage.localFileSystem.getEntryWithUrl(fileUrl(path));
+    const meta = entry && typeof entry.getMetadata === "function" ? await entry.getMetadata() : null;
+    const d = meta && (meta.dateModified || meta.modified);
+    return d ? new Date(d).getTime() : NaN;
 }
 
 // ---------- generate the product INDDs (Generate All / Regenerate) ----------
@@ -3942,7 +3979,7 @@ module.exports = {
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb, resolveTemplateColors, recordTemplateColors, planSharedTextColor, TEXT_COLOR_CONFIG,
     csvCell, newRunId, tagRunLines, planGenerationLogAppend, historyLine, recordGenerationRun, GENERATION_LOG,
-    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
+    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, matchProductToTemplate, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
     checkExtensionBackend, EXTENSION_ENGINE, extensionBackendConfig,
 };

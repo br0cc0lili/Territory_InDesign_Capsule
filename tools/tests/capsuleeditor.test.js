@@ -124,28 +124,28 @@ function fakeDom() {
     ok(fields[0].value === "0" && fields[2].value === "0.932566" && fields[1].value === "0.299543", "drag left past the edge → box x clamped to 0, size kept: x " + fields[0].value);
     // type a focal point
     fields[4].value = "0.4"; fields[4].fire("input"); fields[4].fire("change");
-    ok(previewCalls >= 1, "Layout Navigator rendered from the existing preview when the window opens");
+    ok(previewCalls >= 1, "the existing placement preview runs when the window opens (selected layout's status)");
     const callsBefore = previewCalls;
     button("Preview Placement").fire("click");
     ok(previewCalls === callsBefore + 1 && lastPreviewValues.focalPoint.x === 0.4 && lastPreviewValues.boundingBox.x === 0, "Preview Placement → preview(edited values)");
-    ok(dom.all.filter((n) => /capsule-cell( |$)/.test(n.className.trim()) || n.className.indexOf("capsule-cell ") === 0).length >= 2, "one diagram per layout");
-    ok(!!dom.all.find((n) => n.className.indexOf("capsule-cell-current") !== -1), "current layout highlighted");
-    // Layout Navigator: a click selects the layout (selector synced) — nothing applied, no extra preview run
-    const cards = () => dom.all.filter((n) => n.className.indexOf("ce-card") !== -1 && n.attrs.role === "button" && n.parent && n.parent.parent);
-    const lastCards = () => { const g = dom.all.filter((n) => n.className.indexOf("ce-grid") !== -1).pop(); return g.children; };
+    ok(!dom.all.some((n) => /ce-grid|ce-card|ce-nav/.test(n.className)), "no Layout Navigator card grid");
+    const detailsBox = dom.all.find((n) => n.className === "ce-group capsule-previews");
+    ok(detailsBox.children.filter((n) => n.className === "capsule-diagram").length === 1, "Placement details: ONE diagram — the selected layout's");
     const sel = dom.all.find((n) => n.tagName === "select");
+    ok(sel.children.length === 2 && sel.value === "service/1080x1920/up#2", "Current layout dropdown: one entry per page, current = page 2");
+    const chip = () => dom.all.filter((n) => (n.className || "").indexOf("ce-layout-status") === 0).pop().textContent;
+    ok(chip() === "Content-Aware Fill", "selected layout's one status: Content-Aware Fill (fill layout)");
     const nCalls = previewCalls;
     let settledEarly = false; open.then(() => { settledEarly = true; });
-    lastCards()[0].fire("click");
+    sel.value = "service/1200x1200/up#1"; sel.fire("change");
     await new Promise((r) => realSetTimeout(r, 5));
-    ok(sel.value === "service/1200x1200/up" && previewCalls === nCalls && !settledEarly, "card click → current layout = that card, selector synced; no preview re-run, nothing applied, window stays open");
-    ok(lastCards()[0].className.indexOf("ce-card-selected") !== -1 && lastCards()[1].className.indexOf("ce-card-selected") === -1, "selected card marked (blue border)");
-    ok(dom.all.some((n) => n.className === "ce-selected-title" && /^1200×1200 Up · Subject may be cropped$/.test(n.textContent)), "selected layout panel: name + one clear status (subject runs past the image frame → Subject may be cropped)");
+    ok(chip() === "Subject may be cropped" && previewCalls === nCalls && !settledEarly, "choosing another layout → its status; no preview re-run, nothing applied, window stays open");
     const detLines = dom.all.filter((n) => n.className === "capsule-cell-note").map((n) => n.textContent);
     ok(detLines.some((l) => /fills 78% of the frame/.test(l)), "frame fill / scale kept in Placement details");
-    const navCount = dom.all.find((n) => n.className === "ce-nav-count");
-    ok(/^2 layouts/.test(navCount.textContent), "navigator header: layout count — " + navCount.textContent);
-    lastCards()[1].fire("click");
+    const allLines = dom.all.filter((n) => (n.className || "").indexOf("ce-layout-line") === 0);
+    ok(allLines.slice(-2).map((n) => n.textContent).join(" | ") === "1200x1200 up — Subject may be cropped | 1080x1920 up — Content-Aware Fill", "All layouts (collapsed): one line per page with its status");
+    allLines[allLines.length - 1].fire("click");
+    ok(sel.value === "service/1080x1920/up#2", "a line selects that layout (dropdown synced)");
     // invalid typed value blocks Apply
     fields[2].value = "1.5"; fields[2].fire("input");
     button("Apply to All Relevant Layouts").fire("click");
@@ -162,18 +162,44 @@ function fakeDom() {
     const dom2 = fakeDom(); global.document = dom2.document;
     const p2 = ed.showCapsuleEditor(opts);
     await new Promise((r) => realSetTimeout(r, 20));
-    const geo = dom2.all.find((n) => n.className === "ce-geo");
+    const geo = dom2.all.find((n) => n.className === "ce-group");
     ok(geo && geo.style.display === "none", "Advanced Geometry (the six numbers) collapsed by default");
     const autoBox = dom2.all.find((n) => n.className === "capsule-auto-box");
-    dom2.all.find((n) => n.attrs.role === "button" && n.textContent === "Hide reference overlays").fire("click");
+    dom2.all.find((n) => n.tagName === "button" && n.textContent === "Hide reference overlays").fire("click");
     ok(autoBox.style.display === "none", "Hide reference overlays → Capsule detection box hidden (the editable box stays)");
-    dom2.all.find((n) => n.attrs.role === "button" && n.textContent === "×").fire("click");
-    ok((await p2) === null, "header × → null (nothing saved)");
+    dom2.all.find((n) => n.tagName === "button" && n.textContent === "Cancel").fire("click");
+    ok((await p2) === null, "Cancel → null (nothing saved)");
     const dom3 = fakeDom(); global.document = dom3.document;
-    const p3 = ed.showCapsuleEditor(opts);
+    // template safety: two pages sharing a layout id + an INDD that no longer matches the template
+    const dupOpts = Object.assign({}, opts, {
+        layouts: [{ layoutId: "acme/1000x1000/up", page: 3, label: "1000x1000 up (page 3)" }, { layoutId: "acme/1000x1000/up", page: 4, label: "1000x1000 up (page 4)" }],
+        currentLayoutId: "acme/1000x1000/up",
+        preview: () => [Object.assign({}, preview()[0], { layoutId: "acme/1000x1000/up", page: 3, zone: { bounds: [100, 100, 600, 500] } }),
+            Object.assign({}, preview()[0], { layoutId: "acme/1000x1000/up", page: 4, zone: { bounds: [100, 600, 600, 1000] } })],
+        geometryCheck: { source: "product", mismatches: [{ page: 4, layoutId: "acme/1000x1000/up", reasons: ["its image frame differs from the current template"] }], templateNewer: true, templateName: "ACME_DataMerge.indd" } });
+    const p3 = ed.showCapsuleEditor(dupOpts);
     await new Promise((r) => realSetTimeout(r, 20));
-    dom3.all.find((n) => n.attrs.role === "button" && n.textContent === "Cancel").fire("click");
-    ok((await p3) === null, "Cancel → null (nothing saved)");
+    const sel3 = dom3.all.find((n) => n.tagName === "select");
+    ok(sel3.children.map((o) => o.attrs.value).join() === "acme/1000x1000/up#3,acme/1000x1000/up#4", "two pages with the same layout id → two distinct dropdown entries (page 3, page 4)");
+    const banner = dom3.all.find((n) => /ce-banner/.test(n.className));
+    ok(banner && /doesn't match the current template \(ACME_DataMerge.indd\): page 4 differ; the template was saved after this INDD was generated/.test(banner.textContent), "INDD ≠ template → warning banner (pages + 'template saved later'), not silent");
+    const texts3 = () => dom3.all.filter((n) => n.parent && (n.parent.className || "") === "ce-layout-text").map((n) => n.textContent).join(" | ");
+    ok(/Pages 3, 4 share this layout .* changes all of them/.test(texts3()), "shared layout explained before Apply: 'Pages 3, 4 share this layout — Apply to Current Layout changes all of them'");
+    const zone3 = dom3.all.find((n) => n.className === "ce-zone-box");
+    const z3 = zone3.style.left + zone3.style.width;
+    sel3.value = "acme/1000x1000/up#4"; sel3.fire("change");
+    const chip3 = dom3.all.filter((n) => (n.className || "").indexOf("ce-layout-status") === 0).pop().textContent;
+    ok(chip3 === "Template changed" && /Page 4: its image frame differs/.test(texts3()), "page 4 (mismatch) → status 'Template changed' with the reason");
+    ok(zone3.style.left + zone3.style.width !== z3, "each page shows ITS OWN red frame (page 3 ≠ page 4)");
+    dom3.all.find((n) => n.tagName === "button" && n.textContent === "Apply to Current Layout").fire("click");
+    const r3 = await p3;
+    ok(r3 && r3.action === "apply_layout" && r3.layoutId === "acme/1000x1000/up", "Apply to Current Layout still returns the layout id (the existing data model)");
+    const dom4 = fakeDom(); global.document = dom4.document;
+    const p4 = ed.showCapsuleEditor(opts);
+    await new Promise((r) => realSetTimeout(r, 20));
+    dom4.all.find((n) => n.tagName === "button" && n.textContent === "Apply to All Relevant Layouts").fire("click");
+    const r4 = await p4;
+    ok(r4 && r4.action === "apply_all" && r4.layoutId === "", "Apply to All Relevant Layouts → apply_all, no layout id");
 
     // ---------- pure: layout status, red frame on the photo, details ----------
     const base = { layout: { size: "1200x1200", position: "bottom" }, kind: "zone", pageBounds: [0, 0, 1200, 1200], frameBounds: [0, 0, 1200, 1200],
