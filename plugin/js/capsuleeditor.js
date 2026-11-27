@@ -157,6 +157,16 @@ const within = (inner, outer, tol) => !!inner && !!outer && inner[0] >= outer[0]
 // layout (subject bigger than / off the red frame) is expected — shown as
 // information, not as an error — unless the subject really leaves the image frame.
 function layoutStatus(pv) {
+    const st = primaryLayoutStatus(pv);
+    const also = [];
+    const covered = pv && pv.graphicBounds && pv.frameBounds ? within(pv.frameBounds, pv.graphicBounds, 0.5) : true;
+    const needsExt = !covered || ((pv && pv.notes) || []).some((x) => /doesn't cover the whole image frame/.test(x));
+    if (needsExt && st.label !== "Extension needed") also.push("Extension needed");
+    if (pv && pv.subjectRect && pv.frameBounds && !within(pv.subjectRect, pv.frameBounds, 0.5) && st.label !== "Subject may be cropped") also.push("Subject may be cropped");
+    if (((pv && pv.warnings) || []).some((x) => /resolution is too low/.test(x)) && st.label !== "Low resolution") also.push("Low resolution");
+    return Object.assign(st, { also });
+}
+function primaryLayoutStatus(pv) {
     const w = (pv && pv.warnings) || [], n = (pv && pv.notes) || [];
     const has = (re, list) => (list || w).some((x) => re.test(x));
     if (pv && pv.error) return { level: "review", label: "Needs review", text: String(pv.error) };
@@ -580,6 +590,7 @@ async function showCapsuleEditor(options) {
         const lab = (layouts.find((l) => l.layoutId === pv.layoutId) || {}).label;
         txt.appendChild(el("div", "ce-selected-title", layoutName(pv.layout) + " · " + st.label));
         txt.appendChild(el("div", "ce-selected-desc", st.text + ` Apply to Current Layout changes ${lab ? "this layout (" + lab + ")" : "this layout"} only.`));
+        if (st.also.length) txt.appendChild(el("div", "ce-selected-also", "Also: " + st.also.join(" · ")));
         top.appendChild(txt);
         selected.appendChild(top);
         const det = el("div", "ce-details");

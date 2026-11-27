@@ -187,6 +187,9 @@ function fakeDom() {
     ok(edge.level === "info" && edge.label === "Fills edge to edge", "subject bigger than the red frame on an edge-to-edge layout → information, not an error");
     ok(S({ subjectRect: [300, -50, 900, 900], warnings: ["part of the subject is outside the red frame (the layout must be filled edge to edge)"] }).label === "Subject may be cropped", "subject really leaves the image frame → Subject may be cropped");
     ok(S({ kind: "fill", graphicBounds: null, subjectRect: null }).label === "Content-Aware Fill", "Fill layout → Content-Aware Fill");
+    const both = S({ graphicBounds: [0, 0, 1000, 1200], warnings: ["the photo's resolution is too low to enlarge the subject to fill the red frame — it is shown smaller"] });
+    ok(both.label === "Low resolution" && both.also.join() === "Extension needed", "low resolution + photo doesn't cover the frame → card 'Low resolution', 'Also: Extension needed' in the selected panel (found in InDesign: Dachbox)");
+    ok(S({}).also.length === 0, "Ready → nothing else listed");
     const z = ed.zoneOnPhoto(base);
     ok(close(z.x, 400 / 1600) && close(z.y, 300 / 1400) && close(z.width, 800 / 1600) && close(z.height, 800 / 1400), "red frame projected onto the photo through the placed photo bounds: " + J(z));
     ok(ed.zoneOnPhoto(Object.assign({}, base, { zone: null })) === null && ed.zoneOnPhoto(Object.assign({}, base, { graphicBounds: null })) === null, "no red frame / no placed photo → nothing drawn");

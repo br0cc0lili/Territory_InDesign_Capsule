@@ -2394,6 +2394,12 @@ dialog.ce {
     margin-top: 2px;
 }
 
+.ce-selected-also {
+    font-size: 12px;
+    color: #E8B04B;
+    margin-top: 4px;
+}
+
 .ce-details { margin: 0 0 8px 14px; }
 .ce .capsule-cell-note { font-size: 11px; line-height: 15px; color: #A8AAB3; }
 .ce-info { margin: 0 0 8px 14px; }
