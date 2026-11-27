@@ -646,7 +646,9 @@ function iconUrl(name, color, size) {
     const s = size || 16;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
         String(ICON_PATHS[name] || "").replace(/COLOR/g, color) + "</svg>";
-    return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+    // base64: UXP's <img> rejects "data:image/svg+xml;utf8,…" (error event) but loads base64 SVG
+    const b64 = typeof btoa === "function" ? btoa(svg) : Buffer.from(svg, "utf8").toString("base64");
+    return "data:image/svg+xml;base64," + b64;
 }
 function pdIcon(name, color, size) {
     const img = document.createElement("img");
@@ -663,7 +665,7 @@ function pdIcon(name, color, size) {
 function productDialogSize(entries) {
     let h = 12;
     for (const e of entries || []) {
-        if (e.pdHeader) h += 62;
+        if (e.pdHeader) h += 62 + (Math.max(1, Math.ceil(String(e.pdHeader.title || "").length / 46)) - 1) * 22; // long names wrap
         else if (e.pdSummary) h += (e.pdSummary.rows.length ? e.pdSummary.rows.length * 34 + 16 : 0) + (e.pdSummary.alerts.length ? e.pdSummary.alerts.length * 19 + 8 : 0);
         else if (e.pdPrimary) h += 58;
         else if (e.pdSection) h += 68 + (e.pdSection.note ? 22 : 0) + (e.pdSection.more ? (e.pdSection.more.open ? 28 + e.pdSection.more.items.length * 32 : 28) : 0);
