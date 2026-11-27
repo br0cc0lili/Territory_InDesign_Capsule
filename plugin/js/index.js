@@ -423,6 +423,19 @@ async function entryFor(path) {
 //                 back from Export until recommitted (the Commit time is kept).
 //                 A Commit without commitFile (made before file checks) can't be
 //                 verified and is held back the same way. Cleared with committedAt.
+//   seenFile    — { path, sha256, size, modified }: the INDD version last read
+//                 from disk (cache for the quick size + time check).
+//   contrastFile — { sha256, size, modified, at, apca }: the saved INDD version
+//                 Auto Text Color last measured (APCA), fingerprinted right after
+//                 Generate / Image Extension saved it — kept in this store, not
+//                 in the INDD (no circularity). apca:false = no APCA evaluation
+//                 stored (Auto Text Color off) — nothing to validate.
+//   contrastReview — { sha256, at }: "Reviewed manually" — the designer
+//                 confirmed the contrast of exactly that INDD version at Commit.
+//                 Never an APCA pass; void as soon as the file changes again.
+// contrastState(): measured · reviewed · stale (changed after the APCA check) ·
+//   unknown (no record: made before contrast tracking) · none. Commit needs an
+//   explicit review for stale / unknown; Export only takes measured / reviewed / none.
 // Flow: Not generated → Ready / Review → Committed → Exported.
 // Checks happen on Generate, Preview and Commit. An INDD on disk with no
 // record is "Unchecked" and is NOT treated as Ready.
@@ -445,6 +458,14 @@ function setStatus(inddPath, patch) {
         patch = Object.assign({}, patch, { acknowledgedWarnings: null, acknowledgedAt: null, commitFile: null, commitFileChanged: null });
     }
     statuses[key] = Object.assign({}, statuses[key] || {}, patch, { updatedAt: new Date().toISOString() });
+    remember(STORE.statuses, statuses);
+}
+
+// Bookkeeping from file checks (seenFile, commitFileChanged, a voided review):
+// stored without touching updatedAt — that marks the last real status change.
+function setStatusQuiet(inddPath, patch) {
+    const key = statusKey(inddPath);
+    statuses[key] = Object.assign({}, statuses[key] || {}, patch);
     remember(STORE.statuses, statuses);
 }
 
@@ -477,8 +498,9 @@ function reviewSplit(s) {
 //       as Needs Review (amber) with the earlier Commit as a grey history line,
 //       and held back from Export until recommitted
 function displayState(state, s) {
+    if (state === "ready" && contrastState(s) === "stale") return "review"; // old APCA scores: not Ready
     if (state !== "committed" && state !== "exported") return state;
-    if (commitFileIssue(s)) return state + "-review";
+    if (commitFileIssue(s) || contrastNeedsReview(s)) return state + "-review";
     const { acknowledged, open } = reviewSplit(s);
     return open.length ? state + "-review" : acknowledged.length ? state + "-ack" : state;
 }
@@ -491,7 +513,36 @@ function commitFileIssue(s) {
     if (s.commitFileChanged) return "changed";
     if (!s.commitFile || !s.commitFile.sha256) return "unverified";
     if (fileIssues.has(String(s.commitFile.path || "").toLowerCase())) return "unreadable";
+    if (s.seenFile && s.seenFile.sha256 && s.seenFile.sha256 !== s.commitFile.sha256) return "changed";
     return "";
+}
+
+// PURE. Is the stored APCA result valid for the INDD version on disk (seenFile)?
+//   "measured" — Auto Text Color measured exactly this version
+//   "reviewed" — the designer reviewed exactly this version by hand (not an APCA pass)
+//   "stale"    — APCA results exist, but the file changed after they were measured
+//   "unknown"  — no record of which version was measured (made before contrast tracking)
+//   "none"     — no APCA evaluation stored (Auto Text Color off): nothing to validate
+function contrastState(s) {
+    if (!s) return "unknown";
+    const cur = s.seenFile && s.seenFile.sha256;
+    const cf = s.contrastFile;
+    if (cf && cf.apca === false) return "none";
+    if (cf && cur && cf.sha256 === cur) return "measured";
+    if (s.contrastReview && cur && s.contrastReview.sha256 === cur) return "reviewed";
+    return cf ? "stale" : "unknown";
+}
+function contrastNeedsReview(s) {
+    const c = contrastState(s);
+    return c === "stale" || c === "unknown";
+}
+
+// PURE. The contrast line of a product: stale (amber) or reviewed by hand (grey).
+function contrastLine(s) {
+    const c = contrastState(s);
+    if (c === "stale") return ["detail-warning", "⚠ Contrast not re-measured — the .indd changed after the last APCA check"];
+    if (c === "reviewed") return ["detail-muted", `Contrast reviewed manually ${shortTime(s.contrastReview.at)} (not an APCA measurement)`];
+    return null;
 }
 
 // ---------- committed file integrity ----------
@@ -550,36 +601,68 @@ async function inddFingerprint(path, withHash) {
 // Committed INDDs that can't be read right now (kept in memory only: may be temporary).
 const fileIssues = new Set();
 
-// Re-checks committed products' INDDs against their Commit fingerprint —
-// quick (size + modification time) unless they differ or fullHash (Export):
-// then the content hash decides. A changed INDD gets commitFileChanged
-// (saved); its Commit time is kept. Reads only — never writes the INDD.
-// Returns how many products changed state.
+// Records what an INDD looks like on disk now (fp from inddFingerprint with
+// hash): a committed product whose INDD no longer matches its Commit gets
+// commitFileChanged; a manual contrast review of an older version is voided.
+// Quiet (updatedAt unchanged). Returns true when the product's state changed.
+function observeFile(inddPath, fp) {
+    const s = getStatus(inddPath) || {};
+    const patch = {};
+    if (!s.seenFile || s.seenFile.sha256 !== fp.sha256 || s.seenFile.size !== fp.size || s.seenFile.modified !== fp.modified) patch.seenFile = fp;
+    if ((s.committedAt || s.exportedAt) && s.commitFile && s.commitFile.sha256 && fp.sha256 !== s.commitFile.sha256 && !s.commitFileChanged) patch.commitFileChanged = new Date().toISOString();
+    if (s.contrastReview && s.contrastReview.sha256 !== fp.sha256) patch.contrastReview = null; // the file changed again
+    if (!Object.keys(patch).length) return false;
+    const before = contrastState(s) + "|" + commitFileIssue(s);
+    setStatusQuiet(inddPath, patch);
+    const after = getStatus(inddPath);
+    return before !== contrastState(after) + "|" + commitFileIssue(after);
+}
+
+// Re-checks products' INDDs on disk: committed ones against their Commit
+// fingerprint, measured / reviewed ones against their contrast record.
+// Quick (size + modification time vs the last version seen) unless they
+// differ or fullHash (Export): then the content hash decides. Reads only —
+// never writes the INDD. Returns how many products changed state.
 async function checkCommitFiles(recs, fullHash) {
     let changed = 0;
     for (const rec of recs) {
         const p = products.get(rec);
         const s = p && getStatus(p.inddPath);
-        if (!s || !(s.committedAt || s.exportedAt) || !s.commitFile || !s.commitFile.sha256 || s.commitFileChanged) continue;
-        const key = String(s.commitFile.path || "").toLowerCase();
+        if (!s) continue;
+        const committed = !!((s.committedAt || s.exportedAt) && s.commitFile && s.commitFile.sha256 && !s.commitFileChanged);
+        const tracked = committed || !!(s.contrastFile && s.contrastFile.apca) || !!s.contrastReview;
+        if (!tracked) continue;
+        const key = String(p.inddPath).toLowerCase();
         const was = fileIssues.has(key);
         const quick = fullHash ? null : await inddFingerprint(p.inddPath, false);
-        if (quick && quick.size === s.commitFile.size && quick.modified === s.commitFile.modified) {
+        if (quick && s.seenFile && quick.size === s.seenFile.size && quick.modified === s.seenFile.modified) {
             fileIssues.delete(key);
             if (was) changed++;
             continue;
         }
         const now = await inddFingerprint(p.inddPath, true);
-        if (!now) { fileIssues.add(key); if (!was) changed++; continue; }
+        if (!now) { if (committed) { fileIssues.add(key); if (!was) changed++; } continue; }
         fileIssues.delete(key);
         if (was) changed++;
-        if (now.sha256 !== s.commitFile.sha256) {
-            setStatus(p.inddPath, { commitFileChanged: new Date().toISOString() });
-            changed++;
-        }
+        if (observeFile(p.inddPath, now)) changed++;
     }
     return changed;
 }
+
+// After Generate / Image Extension saved an INDD: fingerprint the final file
+// as the version its contrast was measured on (apca: Auto Text Color ran).
+// measured=false (e.g. an extension applied without Auto Text Color): only the
+// version on disk is recorded — older APCA results then count as stale.
+async function recordContrastFile(inddPath, measured, apca) {
+    const fp = await inddFingerprint(inddPath, true);
+    if (!fp) return;
+    const s = getStatus(inddPath) || {};
+    const patch = { seenFile: fp };
+    if (measured) { patch.contrastFile = Object.assign({}, fp, { at: new Date().toISOString(), apca: !!apca }); patch.contrastReview = null; }
+    else if (s.contrastReview && s.contrastReview.sha256 !== fp.sha256) patch.contrastReview = null;
+    setStatusQuiet(inddPath, patch);
+}
+
 
 // ---------- restore ----------
 
@@ -2637,6 +2720,7 @@ function extensionControls(s) {
 // not all acknowledged (grey: history, not the current state) — null otherwise.
 function commitHistoryLine(state, s) {
     const d = displayState(state, s);
+    if (d !== "committed-review" && d !== "exported-review") return null;
     const issue = commitFileIssue(s);
     if (issue) {
         const what = { changed: "the .indd was changed after Commit", unreadable: "the .indd can't be read",
@@ -2644,6 +2728,8 @@ function commitHistoryLine(state, s) {
         return ["detail-muted", d === "exported-review" ? `Exported ${shortTime(s.exportedAt)} — ${what}; Recommit .indd before exporting again`
             : `Committed ${shortTime(s.committedAt)} — ${what}; not exported until you Recommit .indd`];
     }
+    if (contrastNeedsReview(s)) return ["detail-muted", d === "exported-review" ? `Exported ${shortTime(s.exportedAt)} — contrast not verified for this file version; Recommit .indd before exporting again`
+        : `Committed ${shortTime(s.committedAt)} — contrast not verified for this file version; not exported until you Recommit .indd`];
     if (d === "committed-review") return ["detail-muted", `Committed ${shortTime(s.committedAt)} — warnings not acknowledged; not exported until you Recommit .indd`];
     if (d === "exported-review") return ["detail-muted", `Exported ${shortTime(s.exportedAt)} — warnings not acknowledged since; Recommit .indd before exporting again`];
     return null;
@@ -2675,6 +2761,8 @@ function detailLines(rec, state, s) {
     const pending = capsulePendingLine(rec, s);
     if (pending) lines.push(pending);
     lines.push(...warningSummary(s));
+    const contrast = contrastLine(s);
+    if (contrast) lines.push(contrast);
     const history = commitHistoryLine(state, s);
     if (history) lines.push(history);
     return lines;
@@ -2719,7 +2807,8 @@ function warningSummary(s) {
         lines.push(["detail-error", `✗ Image extension failed · ${failed}`]);
     }
     const open = group(split.open);
-    for (const g of WARNING_GROUPS) if (open.counts.has(g)) lines.push([g.cls, `${g.text} · ${open.counts.get(g)}`]);
+    const stale = contrastState(s) === "stale";
+    for (const g of WARNING_GROUPS) if (open.counts.has(g)) lines.push([g.cls, `${g.text} · ${open.counts.get(g)}` + (stale && g.notice === "contrast notice" ? " (old scores — measured before the file changed)" : "")]);
     if (open.other) lines.push(["detail-warning", `⚠ Other warnings · ${open.other}`]);
     // all acknowledged groups on ONE grey line (one "View details")
     const ack = group(split.acknowledged);
@@ -2752,7 +2841,8 @@ function productStatusLines(s, state) {
     const history = state ? commitHistoryLine(state, s) : null;
     const d = state ? displayState(state, s) : "";
     const done = d === "committed" || d === "committed-ack" ? `Committed ${shortTime(s.committedAt)}` : d === "exported" || d === "exported-ack" ? `Exported ${shortTime(s.exportedAt)}` : "";
-    return out.concat(warningSummary(s), history ? [history] : done ? [["detail-muted", done]] : []);
+    const contrast = contrastLine(s);
+    return out.concat(warningSummary(s), contrast ? [contrast] : [], history ? [history] : done ? [["detail-muted", done]] : []);
 }
 
 // Page-level details for "View details" (collapsed): readable, without plan
@@ -2771,8 +2861,12 @@ function productDetailText(rec, p, s) {
     if (split.acknowledged.length) {
         out.push(`Acknowledged at Commit${s.acknowledgedAt ? " " + shortTime(s.acknowledgedAt) : ""}: ${split.acknowledged.length} warning${split.acknowledged.length === 1 ? "" : "s"} (marked ✓ below — not fixed, accepted as they are)`);
     }
+    const cs = contrastState(s);
+    if (cs === "stale") out.push("Contrast: the .indd changed after the last APCA check — the contrast scores below are OLD (not re-measured). Regenerate / Re-extend to re-measure, or review it at Commit.");
+    else if (cs === "reviewed") out.push(`Contrast: reviewed manually ${shortTime(s.contrastReview.at)} for this file version — not an APCA measurement.`);
+    else if (cs === "unknown" && s) out.push("Contrast: no record of an APCA check for this file version (made before contrast tracking) — Commit asks for a review.");
     for (const w of ((s && s.warnings) || []).slice(0, 8)) {
-        out.push((split.acknowledged.indexOf(w) !== -1 ? "✓ " : "• ") + String(w)
+        out.push((split.acknowledged.indexOf(w) !== -1 ? "✓ " : "• ") + (cs === "stale" && /low text contrast/i.test(w) ? "(old score) " : "") + String(w)
             .replace(/\s*—\s*extension required.*$/i, "")
             .replace(/\s*\(?plan EXT_[0-9a-f]{8}\)?/gi, "")
             .replace(/[,;]?\s*[+−-]?\d+(\.\d+)?\s*px/gi, ""));
@@ -2990,6 +3084,8 @@ async function runGenerate(rows, title, runType) {
             result.logRecord = { error: "generation_log.csv could not be written: " + errorText(e) };
         }
         recordGeneration(result);
+        // the version each generated INDD's contrast was measured on (after its final save)
+        for (const g of result.generated) await recordContrastFile(g.inddPath, true, !!g.textColor);
         await refreshProducts();
         const wp = result.workflowPlacement;
         if (wp && wp.active && wp.fallbackPages) { placementState = { state: "fallback", text: `${wp.fallbackPages} page${wp.fallbackPages === 1 ? "" : "s"} placed with Local Placement (plan outdated or missing).` }; showPlacementStatus(); }
@@ -3075,7 +3171,10 @@ async function openRow(rec) {
 //                "Acknowledge & Commit" (recorded only if still found now)
 // Final export passes each product's acknowledged warnings: any other warning
 // found now keeps that product out (render.exportFromIndds → unacknowledged).
-async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
+//   contrastReviewed: "commit" only — the designer confirmed "I reviewed the
+//                contrast in the current document" (stored as Reviewed manually
+//                for the fingerprinted version; required when contrast is stale / unknown)
+async function runExport(items, mode, title, skipIfWarnings, acknowledge, contrastReviewed) {
     const channel = mode === "commit" ? channels.generate : channels.export;
     const verb = { preview: "Previewing", commit: "Committing", export: "Exporting" }[mode];
     setBusy(true);
@@ -3090,7 +3189,20 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
         });
         // Commit: fingerprint each committed INDD AFTER exportFromIndds saved it.
         const prints = {};
-        if (mode === "commit") for (const o of result.items) if (o.committed) prints[o.inddPath] = await inddFingerprint(o.inddPath, true);
+        if (mode === "commit") {
+            for (const o of result.items) {
+                if (o.error) continue;
+                prints[o.inddPath] = await inddFingerprint(o.inddPath, true);
+                const fp = prints[o.inddPath];
+                if (fp && fp.sha256) observeFile(o.inddPath, fp);
+                // stale / unknown contrast: no Commit without an explicit manual review
+                o.contrast = contrastState(getStatus(o.inddPath));
+                if (o.committed && fp && fp.sha256 && (o.contrast === "stale" || o.contrast === "unknown") && !contrastReviewed) {
+                    o.committed = false;
+                    o.needsContrastReview = true;
+                }
+            }
+        }
         const now = new Date().toISOString();
         for (const o of result.items) {
             if (o.error && !o.warnings.length) continue; // couldn't check — keep the old status
@@ -3110,6 +3222,7 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge) {
                 patch.acknowledgedAt = ack.length ? now : null;
                 const fp = prints[o.inddPath];
                 patch.commitFile = fp && fp.sha256 ? Object.assign({}, fp, { at: now }) : null; // unreadable → unverified → not exportable
+                if (fp && fp.sha256 && contrastReviewed && (o.contrast === "stale" || o.contrast === "unknown")) patch.contrastReview = { sha256: fp.sha256, at: now };
                 patch.commitFileChanged = null;
                 fileIssues.delete(String(o.inddPath).toLowerCase());
             }
@@ -3155,21 +3268,35 @@ async function commitRow(rec) {
         // First pass refuses to commit a product with warnings…
         let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true);
         let o = result.items[0];
-        if (!o.committed && !o.error && o.warnings.length) {
+        const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
+        if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
             // …so the designer decides explicitly.
             const shown = o.warnings.slice();
             const n = shown.length;
             const before = getStatus(item.inddPath) || {};
             const recommit = !!before.committedAt;
             const known = (before.acknowledgedWarnings || []).filter((w) => shown.indexOf(w) !== -1).length;
-            const go = await showDialog(`${recommit ? "Recommit" : "Commit"} ${rec.headline} with warnings?`,
-                `This product has ${n} warning${n === 1 ? "" : "s"}` + (known ? ` (${known} acknowledged at the last Commit)` : "") + `:\n• ${shown.join("\n• ")}\n\n` +
-                `Acknowledging does not fix ${n === 1 ? "it" : "them"}: low text contrast stays exactly as measured (the APCA scores above). ` +
-                `It records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} for this output. ` +
-                "The product then shows Committed with grey notices; the scores and texts stay in Details. " +
-                "Regenerate, Image Extension or any new warning sends it back to Needs Review." +
-                (recommit ? "\n\nCancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : ".") : ""),
-                [{ label: "Acknowledge & Commit", value: "go", danger: true }]);
+            const stale = o.contrast === "stale";
+            const parts = [];
+            if (n) {
+                parts.push(`This product has ${n} warning${n === 1 ? "" : "s"}` + (known ? ` (${known} acknowledged at the last Commit)` : "") + ":\n• " +
+                    shown.map((w) => (stale && /low text contrast/i.test(w) ? "(old score) " : "") + w).join("\n• "));
+                parts.push(`Acknowledging does not fix ${n === 1 ? "it" : "them"}` + (stale ? "." : ": low text contrast stays exactly as measured (the APCA scores above).") +
+                    ` It records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} for this output.`);
+            }
+            if (contrastCheck) {
+                parts.push((stale
+                    ? "⚠ This .indd changed after its last contrast check (APCA) — e.g. text colour or background edited by hand. The stored contrast scores are out of date"
+                    : "⚠ There is no record of a contrast check (APCA) for this version of the .indd (made before contrast tracking)") +
+                    ", and Commit does not measure contrast. To measure it again: Regenerate .indd or Re-extend Image with Auto Text Color.");
+                parts.push("Committing now means: \"I reviewed the contrast in the current document and accept the result.\" " +
+                    "It is saved as Reviewed manually for this exact file — not as an APCA pass — and is cancelled if the file changes again.");
+            }
+            parts.push("The product then shows Committed" + (n ? " with grey notices; the texts stay in Details" : "") + ". " +
+                "Regenerate, Image Extension, any new warning or another change to the file sends it back to Needs Review." +
+                (recommit ? "\n\nCancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : ".") : ""));
+            const go = await showDialog(`${recommit ? "Recommit" : "Commit"} ${rec.headline}${contrastCheck ? " — review contrast?" : " with warnings?"}`, parts.join("\n\n"),
+                [{ label: contrastCheck ? "Reviewed Manually — Commit" : "Acknowledge & Commit", value: "go", danger: true }]);
             if (go !== "go") {
                 const still = getStatus(item.inddPath);
                 setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit` +
@@ -3177,7 +3304,7 @@ async function commitRow(rec) {
                     : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
                 return;
             }
-            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown);
+            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck);
             o = result.items[0];
         }
         summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : `✗ Commit of ${rec.headline} failed`,
@@ -3230,6 +3357,7 @@ async function extendRow(rec, mode, prompt) {
             await render.writeLog(result.logLines, outputEntry.nativePath + "/image_extension_apply_log.jsonl");
         } catch (e) {}
         setMessage(recordExtendResult(rec, previous, result, choice).join("\n"), channels.generate);
+        if (result.saved) await recordContrastFile(p.inddPath, !!result.textColor, true);
     } catch (e) {
         setStatus(p.inddPath, { image: previous });
         setMessage(errorText(e), channels.generate);
@@ -3307,6 +3435,7 @@ el.btnExtendAll.addEventListener("click", async () => {
                     { prompt, background: true, textColor: textColorOptions() });
                 log.push(...result.logLines);
                 const msg = recordExtendResult(rec, previous, result, "extend");
+                if (result.saved) await recordContrastFile(p.inddPath, !!result.textColor, true);
                 if (result.pages.some((x) => x.applied)) extended++; else failed++;
                 lines.push(...msg.filter((l) => l.startsWith("✗")));
             } catch (e) {
@@ -3343,6 +3472,8 @@ async function toggleExtension(rec, visible) {
             warnings: result.warnings, committedAt: null, exportedAt: null,
             image: mergeImageStatus(old, result.image),
         });
+        // the background changed, contrast was not re-measured → older APCA results are stale
+        if (result.saved) await recordContrastFile(p.inddPath, false);
         setMessage(`${visible ? "Extension shown" : "Extension hidden"} — ${rec.headline}` +
             (result.saved ? "" : " (INDD has other unsaved edits — not saved; Commit saves it)"), channels.generate);
     } catch (e) {
@@ -3579,10 +3710,12 @@ el.btnCommitAll.addEventListener("click", async () => {
     try {
         const result = await runExport(items, "commit", `Committing ${items.length} ready product(s)…`, true);
         const committed = result.items.filter((o) => o.committed).length;
+        const contrast = result.items.filter((o) => !o.committed && o.needsContrastReview && !o.warnings.length).length;
         const toReview = result.items.filter((o) => !o.committed && o.warnings.length).length;
-        const failed = result.items.filter((o) => !o.committed && !o.warnings.length).length;
+        const failed = result.items.filter((o) => !o.committed && !o.warnings.length && !o.needsContrastReview).length;
         summarize(`✓ Committed ${committed} product(s)` +
             (toReview ? ` · ⚠ ${toReview} need review (skipped)` : "") +
+            (contrast ? ` · ⚠ ${contrast} need a contrast review — commit ${contrast === 1 ? "it" : "them"} one by one` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             (committed ? " — ready for Export" : ""), result, channels.generate);
     } catch (e) {
@@ -3603,8 +3736,12 @@ el.btnExport.addEventListener("click", async () => {
     const committed = committedRows();
     await checkCommitFiles(exportableRows(), true);
     const eligible = exportableRows();
-    const held = { warnings: 0, changed: 0, unreadable: 0, unverified: 0, unsaved: 0 };
-    for (const r of committed) if (eligible.indexOf(r) === -1) held[commitFileIssue(getStatus(products.get(r).inddPath)) || "warnings"]++;
+    const held = { warnings: 0, changed: 0, unreadable: 0, unverified: 0, unsaved: 0, contrast: 0 };
+    for (const r of committed) {
+        if (eligible.indexOf(r) !== -1) continue;
+        const st = getStatus(products.get(r).inddPath);
+        held[commitFileIssue(st) || (contrastNeedsReview(st) ? "contrast" : "warnings")]++;
+    }
     const items = eligible.map(itemFor).filter(Boolean);
     try {
         const result = await runExport(items, "export", `Exporting ${items.length} committed product(s)…`, false);
@@ -3617,7 +3754,7 @@ el.btnExport.addEventListener("click", async () => {
         const heldCount = Object.values(held).reduce((a, b) => a + b, 0);
         const why = [held.warnings && `${held.warnings} with warnings not acknowledged`, held.changed && `${held.changed} changed after Commit`,
             held.unsaved && `${held.unsaved} open with unsaved changes`, held.unreadable && `${held.unreadable} .indd not readable`,
-            held.unverified && `${held.unverified} without a file record`].filter(Boolean).join(", ");
+            held.unverified && `${held.unverified} without a file record`, held.contrast && `${held.contrast} contrast not verified`].filter(Boolean).join(", ");
         const failed = result.items.length - exported - refused;
         await render.writeLog(result.logLines, outputEntry.nativePath + "/export_log.csv");
         summarize(`✓ Exported ${exported} product(s)` +

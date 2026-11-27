@@ -172,9 +172,13 @@ const render = {
                 committed: !!options.checkOnly && !skipped, exported: !options.checkOnly && !options.preview && !skipped };
         }) };
     },
-    async setExtensionVisible(item, visible) { return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: visible ? "extended" : "extension_hidden" }, saved: true }; },
-    async extendProductImage(item) { return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: "extended", versions: [{ version: 2 }] },
-        generations: [], pages: [{ applied: true }], units: [], newGenerations: 0, batchMode: "consistent", prompt: "", logLines: [] }; },
+    async setExtensionVisible(item, visible) { if (check.extendWrites) fs.appendFileSync(item.inddPath, visible ? " +shown" : " +hidden"); return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: visible ? "extended" : "extension_hidden" }, saved: true }; },
+    async extendProductImage(item) {
+        if (check.extendWrites) fs.appendFileSync(item.inddPath, " +extension");
+        return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: "extended", versions: [{ version: 2 }] }, saved: !!check.extendWrites,
+            textColor: check.extendMeasures ? { names: ["White RGB"], pages: 1, lowContrast: 0, waitingForExtension: 0 } : null,
+            generations: [], pages: [{ applied: true }], units: [], newGenerations: 0, batchMode: "consistent", prompt: "", logLines: [] };
+    },
 };
 const check = { warnings: {} };
 
@@ -240,7 +244,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows, checkCommitFiles, commitFileIssue, sha256Hex, refreshProducts };";
+src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows, checkCommitFiles, commitFileIssue, sha256Hex, refreshProducts, contrastState, recordContrastFile, capsulePendingLine };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -917,11 +921,137 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             check.unsaved = {};
         }
 
+        // ----- contrast validity: which saved INDD version the APCA scores belong to -----
+        {
+            const A6 = rowOf("A6 Avant"), A6I = inddOf("A6 Avant");
+            const shaOf = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+            const exportOnce = async () => { const n0 = calls.exports.length; await nodes["btn-export"].fire("click"); return calls.exports.slice(n0).map((c) => c.paths.map((x) => path.basename(x)).join()).join("|"); };
+            const edit = (f, what) => { fs.appendFileSync(f, " " + what); fs.utimesSync(f, new Date(), new Date(Date.now() + 1000 + Math.random() * 100000)); };
+            const reopen = async (r) => { answers.push(null); await P.productActions(r); };
+            check.extendWrites = true;
+
+            // freshly generated INDD with valid APCA data
+            fs.writeFileSync(QI, "INDD Q5 generated " + "c".repeat(300));
+            fresh(QI, [C1]); check.warnings[QI] = [C1];
+            await P.recordContrastFile(QI, true, true); // what runGenerate does after Generate saved the INDD
+            let sq = P.getStatus(QI);
+            ok(sq.contrastFile.sha256 === shaOf(QI) && sq.contrastFile.apca === true && P.contrastState(sq) === "measured", "after Generate: contrast record = SHA-256 of the final saved INDD (stored in the plugin, not in the INDD)");
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(Q);
+            ok(lastDialog().title === "Commit Q5 with warnings?" && !/contrast check \(APCA\)/.test(lastDialog().message) && /stays exactly as measured \(the APCA scores above\)/.test(lastDialog().message),
+                "fresh APCA data: normal acknowledgement, scores presented as measured — no contrast review asked");
+            ok(label()[0] === "✓ Committed" && !P.getStatus(QI).contrastReview && P.exportableRows().indexOf(Q) !== -1, "fresh APCA data: Committed, exportable, no manual review recorded");
+            await reopen(Q); await P.previewRow(Q);
+            ok(label()[0] === "✓ Committed" && P.contrastState(P.getStatus(QI)) === "measured", "unchanged INDD: Product settings / Preview / Details keep Committed + measured contrast");
+
+            // manual text colour change (edit + save in InDesign)
+            const updatedBefore = P.getStatus(QI).updatedAt;
+            edit(QI, "headline recoloured by hand");
+            await reopen(Q);
+            sq = P.getStatus(QI);
+            ok(P.contrastState(sq) === "stale" && sq.commitFileChanged && label()[0] === "⚠ Needs Review" && P.exportableRows().indexOf(Q) === -1,
+                "text colour changed by hand → contrast stale, Commit invalid, Needs Review, not exportable");
+            ok(amber(lines()).some((t) => t === "⚠ Contrast not re-measured — the .indd changed after the last APCA check"), "list: amber 'Contrast not re-measured'");
+            ok(amber(settings().alerts).some((t) => /Contrast not re-measured/.test(t)), "Product settings: the same amber line");
+            const det = P.productDetailText(Q, P.products().get(Q), sq);
+            ok(/the contrast scores below are OLD/.test(det) && det.indexOf("(old score) " + C1) !== -1, "Details: stored APCA scores marked as old, not current");
+            ok(sq.updatedAt === updatedBefore, "file checks don't move the status time (Capsule 'Regenerate to apply' line unaffected)");
+
+            // Recommit after the external edit: explicit contrast review, Cancel keeps everything
+            answers.push(null);
+            await P.commitRow(Q);
+            const rd = lastDialog();
+            ok(rd.title === "Recommit Q5 — review contrast?" && rd.buttons.join() === "Reviewed Manually — Commit" && /changed after its last contrast check \(APCA\)/.test(rd.message)
+                && /"I reviewed the contrast in the current document and accept the result\."/.test(rd.message) && /not as an APCA pass/.test(rd.message) && rd.message.indexOf("(old score) " + C1) !== -1,
+                "Recommit after edit: asks for a manual contrast review, old scores marked, says it is not an APCA pass");
+            sq = P.getStatus(QI);
+            ok(sq.commitFileChanged && !sq.contrastReview && label()[0] === "⚠ Needs Review", "Cancel → nothing recorded, still Needs Review, earlier Commit kept as history");
+            answers.push({ pick: /^Reviewed Manually — Commit$/ });
+            await P.commitRow(Q);
+            sq = P.getStatus(QI);
+            ok(sq.contrastReview && sq.contrastReview.sha256 === shaOf(QI) && sq.commitFile.sha256 === shaOf(QI) && P.contrastState(sq) === "reviewed",
+                "Reviewed Manually — Commit → 'Reviewed manually' bound to this exact file version");
+            ok(sq.contrastFile.sha256 !== shaOf(QI) && sq.acknowledgedWarnings.join() === C1, "… not recorded as an APCA pass (contrast record still the old version); warning acknowledged");
+            ok(label()[0] === "✓ Committed" && grey(lines()).some((t) => /^Contrast reviewed manually \d{4}-.* \(not an APCA measurement\)$/.test(t)) && grey(settings().alerts).some((t) => /reviewed manually/.test(t)),
+                "list + Product settings: Committed + grey 'Contrast reviewed manually (not an APCA measurement)'");
+            ok(P.exportableRows().indexOf(Q) !== -1, "manually reviewed + committed → exportable");
+
+            ok(P.contrastState({ contrastFile: { sha256: "a", apca: true }, seenFile: { sha256: "c" }, contrastReview: { sha256: "b", at: "x" } }) === "stale"
+                && P.contrastState({ seenFile: { sha256: "c" }, contrastReview: { sha256: "b", at: "x" } }) === "unknown"
+                && P.contrastState({ contrastFile: { sha256: "a", apca: true }, seenFile: { sha256: "b" }, contrastReview: { sha256: "b", at: "x" } }) === "reviewed"
+                && P.contrastState({ contrastFile: { sha256: "a", apca: false }, seenFile: { sha256: "b" } }) === "none",
+                "a manual review only counts for the exact file version it was made on; no APCA run → nothing to validate");
+            // another file change voids the manual review
+            edit(QI, "background image moved");
+            await P.refreshProducts();
+            sq = P.getStatus(QI);
+            ok(!sq.contrastReview && P.contrastState(sq) === "stale" && label()[0] === "⚠ Needs Review" && P.exportableRows().indexOf(Q) === -1, "background/image changed again → manual review void, stale, not exportable");
+            answers.push(null);
+            await P.commitRow(Q);
+            ok(lastDialog().title === "Recommit Q5 — review contrast?", "… Recommit asks for the review again");
+
+            // a fresh measurement (Re-extend with Auto Text Color) makes it 'measured' again
+            check.extendMeasures = true;
+            await P.extendRow(Q, "use_existing");
+            check.extendMeasures = false;
+            sq = P.getStatus(QI);
+            ok(P.contrastState(sq) === "measured" && sq.contrastFile.sha256 === shaOf(QI) && !sq.contrastReview, "Re-extend with Auto Text Color → contrast measured on the new file version");
+            // Hide Extension changes the background without measuring → stale
+            await P.toggleExtension(Q, false);
+            ok(P.contrastState(P.getStatus(QI)) === "stale", "Hide / Show Extension (background changed, not re-measured) → stale");
+            // an extension applied without Auto Text Color → stale too
+            await P.extendRow(Q, "use_existing");
+            ok(P.contrastState(P.getStatus(QI)) === "stale", "Image Extension without Auto Text Color → older APCA scores stale");
+
+            // uncommitted product: manual background change → no longer Ready
+            fs.writeFileSync(RI, "INDD A3 generated " + "d".repeat(300));
+            fresh(RI, []); check.warnings[RI] = [];
+            await P.recordContrastFile(RI, true, true);
+            ok(label(R3, RI)[0] === "✓ Ready", "A3 freshly generated, no warnings: Ready");
+            edit(RI, "photo swapped by hand");
+            await P.refreshProducts();
+            ok(label(R3, RI)[0] === "⚠ Needs Review" && amber(lines(R3, RI)).some((t) => /Contrast not re-measured/.test(t)), "uncommitted, background changed by hand → Needs Review (not Ready)");
+            const ca0 = calls.exports.length;
+            await nodes["btn-commit-all"].fire("click");
+            ok(!P.getStatus(RI).committedAt, "Commit All Ready never commits stale contrast silently");
+            answers.push({ pick: /^Reviewed Manually — Commit$/ });
+            await P.commitRow(R3);
+            ok(/review contrast\?$/.test(lastDialog().title) && lastDialog().message.indexOf("Acknowledging") === -1 && label(R3, RI)[0] === "✓ Committed", "no warnings, stale contrast: review-only dialog → Committed (reviewed manually)");
+
+            // legacy INDD: no record of which version was measured
+            fs.writeFileSync(A6I, "INDD A6 legacy " + "e".repeat(300));
+            P.setStatus(A6I, { status: "ready", warnings: [], committedAt: null, exportedAt: null, contrastFile: null, contrastReview: null, seenFile: null });
+            check.warnings[A6I] = []; check.unsaved = {};
+            ok(P.contrastState(P.getStatus(A6I)) === "unknown" && label(A6, A6I)[0] === "✓ Ready", "legacy INDD (no contrast record): unknown — row stays Ready, Commit will ask");
+            await nodes["btn-commit-all"].fire("click");
+            ok(!P.getStatus(A6I).committedAt && /1 need a contrast review — commit it one by one/.test(text("gen-message")), "Commit All Ready skips it: 'need a contrast review — commit it one by one'");
+            answers.push(null);
+            await P.commitRow(A6);
+            ok(lastDialog().title === "Commit A6 Avant — review contrast?" && /no record of a contrast check \(APCA\) for this version/.test(lastDialog().message) && !P.getStatus(A6I).committedAt,
+                "legacy: Commit asks for one explicit review; Cancel → not committed");
+            answers.push({ pick: /^Reviewed Manually — Commit$/ });
+            await P.commitRow(A6);
+            ok(P.contrastState(P.getStatus(A6I)) === "reviewed" && label(A6, A6I)[0] === "✓ Committed", "legacy: reviewed manually → Committed");
+
+            // export eligibility across products (+ a Commit made by an earlier build without a contrast record)
+            P.setStatus(QI, { committedAt: null }); // Q5 stale & uncommitted
+            const st6 = P.getStatus(A6I);
+            P.setStatus(A6I, { contrastReview: null }); // as committed by a build without contrast checks
+            const sent = await exportOnce();
+            ok(sent === "A3.indd" && P.rowState(R3) === "exported" && P.rowState(A6) === "committed" && /1 contrast not verified/.test(text("export-message")),
+                "Export All: A3 (reviewed) exported; A6 (committed without contrast record) held back 'contrast not verified': " + text("export-message").split("\n")[0]);
+            P.setStatus(A6I, { contrastReview: st6.contrastReview });
+            check.extendWrites = false;
+        }
+
         // ----- plugin reload: the acknowledgement persists with the right product -----
         check.warnings[QI] = [C1, C2]; fresh(QI, [C1, C2]);
+        await P.recordContrastFile(QI, true, true); // freshly measured
         answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         const saved = JSON.stringify(P.getStatus(QI));
+        const eligibleBefore = P.exportableRows().map((r) => r.headline).sort().join();
+        const a6Before = JSON.stringify(P.getStatus(inddOf("A6 Avant")).contrastReview);
         ok(JSON.parse(saved).commitFile && JSON.parse(saved).commitFile.sha256, "before reload: Q5 committed with a fingerprint");
         for (const n of Object.values(nodes)) n.listeners = {}; // the old panel is gone
         const sandbox2 = Object.assign({}, sandbox); delete sandbox2.__panel;
@@ -935,8 +1065,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(Q2 && JSON.stringify(s2) === saved && s2.acknowledgedWarnings.join("|") === [C1, C2].join("|"), "reload: acknowledgement read back from the saved status store (localStorage), unchanged");
         ok(P2.STATE_LABEL[P2.displayState(P2.rowState(Q2), s2)][0] === "✓ Committed" && P2.detailLines(Q2, P2.rowState(Q2), s2).some((l) => l[1] === "2 contrast notices · acknowledged"), "reload: still '✓ Committed' + grey notices");
         ok(!P2.getStatus(RI).acknowledgedWarnings && !P2.getStatus(inddOf("A6 Avant")).acknowledgedWarnings, "reload: other products carry no acknowledgement (keyed by their own INDD path)");
-        ok(P2.exportableRows().map((r) => r.headline).sort().join() === ["Q5"].concat(P2.rows().filter((r) => r.headline === "A6 Avant" && P2.rowState(r) === "committed" && !P2.commitFileIssue(P2.getStatus(inddOf("A6 Avant")))).map((r) => r.headline)).sort().join(),
-            "reload: export eligibility unchanged");
+        ok(P2.exportableRows().map((r) => r.headline).sort().join() === eligibleBefore, "reload: export eligibility unchanged: " + eligibleBefore);
+        ok(JSON.stringify(P2.getStatus(inddOf("A6 Avant")).contrastReview) === a6Before && P2.contrastState(P2.getStatus(inddOf("A6 Avant"))) === "reviewed", "reload: 'Reviewed manually' persists for the same file version");
         ok(s2.commitFile && s2.commitFile.sha256 && JSON.stringify(s2.commitFile) === JSON.stringify(JSON.parse(saved).commitFile), "reload: the Commit fingerprint is read back unchanged");
         // the INDD changes while the plugin is closed → found when it is reopened (refresh on load)
         for (const n of Object.values(nodes)) n.listeners = {};
