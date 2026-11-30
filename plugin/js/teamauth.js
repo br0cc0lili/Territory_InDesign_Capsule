@@ -76,7 +76,12 @@ function validateConfig(raw) {
     if (!raw || typeof raw !== "object") return { error: "team.config.json is not valid JSON" };
     let api, cb;
     try { api = new URL(String(raw.apiUrl)); cb = new URL(String(raw.callbackUrl)); } catch (e) { return { error: "team.config.json needs apiUrl and callbackUrl" }; }
-    if (api.protocol !== "https:" || cb.protocol !== "https:" || api.host !== cb.host || api.search || cb.search) return { error: "team.config.json: apiUrl and callbackUrl must be https addresses on the same host" };
+    // Both on the team's App Builder namespace: <namespace>.adobeioruntime.net (direct Runtime) or
+    // <namespace>.adobeio-static.net (CDN). apiUrl uses the direct host: the CDN replaces 403 answers
+    // (e.g. "not enabled for Poster Batch Capsule") with an HTML 503 page. callbackUrl = the
+    // redirect URI registered in Developer Console.
+    const ns = (u) => { const m = /^([0-9]+-[a-z0-9-]+)\.(adobeioruntime\.net|adobeio-static\.net)$/.exec(u.hostname); return m ? m[1] : null; };
+    if (api.protocol !== "https:" || cb.protocol !== "https:" || api.port || cb.port || api.search || cb.search || !ns(api) || ns(api) !== ns(cb)) return { error: "team.config.json: apiUrl and callbackUrl must be https addresses of the same App Builder namespace" };
     if (!/^[A-Za-z0-9_-]{4,128}$/.test(String(raw.imsClientId || ""))) return { error: "team.config.json needs imsClientId" };
     if (!/^[A-Z0-9]{8,40}@AdobeOrg$/.test(String(raw.orgId || ""))) return { error: "team.config.json needs orgId (…@AdobeOrg)" };
     return {
