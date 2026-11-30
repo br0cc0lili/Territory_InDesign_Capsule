@@ -1469,8 +1469,12 @@ function closeWithoutSaving(doc) {
     } catch (closeErr) {}
 }
 
+// Same file? Unicode-normalised (NFC), case-insensitive, no trailing slash.
+// macOS / InDesign report paths decomposed (NFD: "a" + "¨") while the product
+// paths built from the Excel names are composed (NFC: "ä") — without this, an
+// open INDD with an umlaut in its name was not found (2026-11-30 host test).
 function samePath(a, b) {
-    return String(a).replace(/\/+$/, "").toLowerCase() === String(b).replace(/\/+$/, "").toLowerCase();
+    return normalisedPath(a) === normalisedPath(b);
 }
 
 // ---------- phase A: populate + validate ----------
@@ -2601,7 +2605,7 @@ async function inddOpenState(path) {
         const { app } = indesign();
         try {
             for (let i = 0; i < app.documents.length; i++) {
-                if (String(app.documents.item(i).name || "").toLowerCase() === basename(path).toLowerCase()) return { open: true, modified: true, uncertain: true };
+                if (normalisedPath(app.documents.item(i).name || "") === normalisedPath(basename(path))) return { open: true, modified: true, uncertain: true };
             }
         } catch (e) {}
         return { open: false, modified: false };

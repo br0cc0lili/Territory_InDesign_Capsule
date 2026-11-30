@@ -206,6 +206,23 @@ const run = (items, opts) => render.exportFromIndds(items, "/out", null, opts);
     reset(); d = userOpen(A, true); quirks.fullNameRejects = true;
     sv = await render.saveOpenDocument(A);
     ok(!sv.saved && !log.save.length && d.modified && !closedPaths().length, "path lookup fails: nothing saved blindly (Commit's own checks then refuse the unsaved document)");
+    // umlauts: InDesign reports the open document's path decomposed (NFD), the product path is composed (NFC)
+    const UNFC = "/out/InDesign/DANIS/DANIS_2026_Fahrradträger_Dachbox.indd", UNFD = UNFC.normalize("NFD");
+    FILES[UNFD] = () => [goodPage(0)]; FILES[UNFC] = FILES[UNFD];
+    reset(); quirks.alias[UNFC] = UNFD; d = userOpen(UNFD, true);
+    let os = await render.inddOpenState(UNFC);
+    ok(UNFC !== UNFD && os.open === true && os.modified === true && !os.uncertain, "umlaut name: the open (NFD) document IS found for the NFC product path — open + unsaved changes, not just 'uncertain'");
+    sv = await render.saveOpenDocument(UNFC);
+    ok(sv.saved && log.save.join() === UNFD && opened.indexOf(d) !== -1 && !closedPaths().length, "umlaut name: Save & Review saves that document (once), leaves it open");
+    reset(); quirks.alias[UNFC] = UNFD; d = userOpen(UNFD, false);
+    const hu = await render.acquireDocument(UNFC, { visible: false });
+    ok(hu.wasOpen && !hu.owned && !hu.lookupMissed && hu.doc === d, "umlaut name: found by the path lookup itself (no fallback needed)");
+    reset(); quirks.alias[UNFC] = UNFD; d = userOpen(UNFD, true);
+    r = await run([item(UNFC)], { acknowledged: { [UNFC]: [] } });
+    ok(!r.items[0].exported && r.items[0].unsavedEdits && !log.exportFile.length && !log.save.length && d.modified, "umlaut name: Export refuses the open document with unsaved edits");
+    reset(); quirks.alias[UNFC] = UNFD; d = userOpen(UNFD, true);
+    err = ""; try { await render.extendProductImage(item(UNFC), "/out", "use_existing", null, { background: true }); } catch (e) { err = String(e.message || e); }
+    ok(/unsaved changes/.test(err) && !log.save.length && !closedPaths().length, "umlaut name: Extend All refuses it (not saved, not closed)");
     // carried warnings (Generate-only, e.g. Missing Detection Data) count like page warnings
     reset();
     const MDD = "Missing Detection Data: no Capsule JSON imported for this photo — the original default placement was used";
