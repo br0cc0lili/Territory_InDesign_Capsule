@@ -253,6 +253,22 @@ describe('api gateway', () => {
     expect(broken.error).toBeUndefined()
   })
 
+  test('REAL extension-expand-status probe: config only — no storage, no Workflow client, no IMS token, no tile', async () => {
+    Files.init.mockImplementation(async () => { throw new Error('storage must not be touched') })
+    Core.AuthClient.generateAccessToken.mockImplementation(async () => { throw new Error('no token may be requested') })
+    const xw = require('../actions/image-extension/workflow-extension')
+    const startTile = jest.spyOn(xw, 'startTile')
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async () => { throw new Error('no network') })
+    const r = await call({ action: 'extension-expand-status', input: { probe: true, jobId: 'EXJ_ignored' } }, { state: fakeState() })
+    expect(r.statusCode).toBe(200)
+    expect(r.body).toMatchObject({ engine: 'creative-workflow', configured: true, tiling: true })
+    expect(Files.init).not.toHaveBeenCalled()
+    expect(Core.AuthClient.generateAccessToken).not.toHaveBeenCalled()
+    expect(startTile).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    startTile.mockRestore(); fetchSpy.mockRestore(); Files.init.mockReset(); Core.AuthClient.generateAccessToken.mockReset()
+  })
+
   test('free actions get no credential', async () => {
     const run = jest.fn(async () => ({ statusCode: 200, body: {} }))
     await call({ action: 'get-upload-url', input: { planId: 'EXT_00000000', contentType: 'image/png' } }, { state: fakeState(), run: () => run })
