@@ -2083,7 +2083,7 @@ async function editSubjectRow(rec) {
         status === "manual" ? `Adjusted${edited.length ? ` (layout-specific: ${edited.join(", ")})` : ""} — Reset to Capsule Detection brings back the imported values.` : "As imported from Capsule.",
     ];
     const geometryCheck = { source: geometry.source, mismatches: geometry.mismatches || [], unverified: geometry.unverified || [],
-        verified: geometry.verified !== false, unverifiedReason: geometry.unverifiedReason || "", templateNewer: !!geometry.templateNewer, templateName: geometry.templateName || "" };
+        verified: geometry.verified !== false, unverifiedReason: geometry.unverifiedReason || "", templateUnusable: !!geometry.templateUnusable, templateNewer: !!geometry.templateNewer, templateName: geometry.templateName || "" };
     const result = await capsuleEditor.showCapsuleEditor({
         title: `Edit Subject Placement — ${rec.headline}`,
         productName: rec.headline, status, notes: (entry.auto.warnings || []).slice(),
@@ -2120,8 +2120,9 @@ async function applyCapsuleEdit(rec, result, layouts, geometryCheck) {
     for (const r of existing) if ((await render.inddOpenState(products.get(r).inddPath)).open) open.push(r);
     const lines = [`Subject change for ${photoLabel(rec.imagePath)} — ${result.action === "apply_layout" ? `layout ${layoutLabel} only` : "all layouts"}.`,
         `Products using this photo: ${names(affected)}.`];
-    const mismatchText = geometryCheck && capsuleEditor.templateMismatchText ? capsuleEditor.templateMismatchText(geometryCheck) : "";
-    if (mismatchText) lines.push(`⚠ ${mismatchText}. Save & Regenerate rebuilds the INDD from the current template; Save Only keeps the current INDD.`);
+    const tn = geometryCheck && capsuleEditor.templateApplyNote ? capsuleEditor.templateApplyNote(geometryCheck) : null;
+    if (tn && tn.warn) lines.push(`⚠ ${tn.text}. Save & Regenerate rebuilds the INDD from the current template; Save Only keeps the current INDD.`);
+    else if (tn) lines.push(`${tn.text}.`);
     if (existing.length) lines.push("Regenerating will replace the current INDD and may discard manual edits.");
     if (completed.length) lines.push(`⚠ Completed artwork: ${names(completed)} ${completed.length === 1 ? "is" : "are"} Committed / Exported. Regenerating sends ${completed.length === 1 ? "it" : "them"} back for review — commit and export again. JPGs already exported are not deleted.`);
     if (extended.length) lines.push(`⚠ Image Extension results exist for ${names(extended)}. They were made for the old placement: the regenerated INDD starts without them — extend again (or check Use Existing Extension) before Commit.`);

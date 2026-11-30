@@ -241,9 +241,14 @@ function fakeDom() {
     ok(ed.templateMismatchText({ mismatches: [{ page: 2 }] }) === "Template layout changed · Regenerate required", "template check: geometry differs → 'Template layout changed · Regenerate required'");
     ok(ed.templateMismatchText({ mismatches: [], templateNewer: true, verified: true, unverified: [] }) === "" && ed.templateLine({ mismatches: [], templateNewer: true, verified: true }) === null,
         "template only saved later (same geometry) → no text, no line");
-    ok(ed.templateMismatchText({ mismatches: [], verified: false }) === "Template not verified" && ed.templateLine({ mismatches: [], verified: false }).text === "⚠ Template not verified", "geometry couldn't be read → 'Template not verified'");
-    ok(ed.templateMismatchText({ mismatches: [], verified: true, unverified: [{ page: 1 }] }) === "Template not verified" && ed.templateLine({ mismatches: [], verified: true, unverified: [{ page: 1 }] }) === null,
-        "a page that can't be compared → 'Template not verified' for Apply only (no editor line)");
+    const grey = { cls: "detail-muted", text: "Template not verified" }, apx = { text: "Template not verified · Preview may be approximate", warn: false };
+    ok(JSON.stringify(ed.templateLine({ mismatches: [], verified: false })) === JSON.stringify(grey) && JSON.stringify(ed.templateApplyNote({ mismatches: [], verified: false })) === JSON.stringify(apx),
+        "geometry couldn't be read (doesn't affect Save & Regenerate) → grey 'Template not verified', never amber, never a match");
+    ok(JSON.stringify(ed.templateLine({ mismatches: [], verified: true, unverified: [{ page: 1 }] })) === JSON.stringify(grey) && ed.templateApplyNote({ mismatches: [], verified: true, unverified: [{ page: 1 }] }).warn === false,
+        "a page that can't be compared → the same grey line (editor + Apply), reason in details");
+    ok(ed.templateLine({ mismatches: [], verified: false, templateUnusable: true }).text === "⚠ Template not verified" && ed.templateLine({ mismatches: [], verified: false, templateUnusable: true }).cls === "detail-warning"
+        && ed.templateApplyNote({ verified: false, templateUnusable: true }).warn === true, "template that can't rebuild the INDD → amber 'Template not verified'");
+    ok(ed.templateLine({ mismatches: [{ page: 2 }], verified: false }).text === "⚠ Template layout changed · Regenerate required", "a confirmed mismatch always wins over 'not verified'");
     // subject box notes: only what affects the result
     const box = (x, y, w, h) => ({ x, y, width: w, height: h });
     ok(ed.subjectNote(box(0, 0.2, 0.4, 0.5), box(0, 0.2, 0.4, 0.5)) === null, "box touching one photo edge → no note");

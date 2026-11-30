@@ -231,26 +231,31 @@ function classifyImportNotes(notes) {
     return { top, details };
 }
 
-// PURE. The editor's template line: geometry that differs → amber "Template
-// layout changed · Regenerate required"; geometry that couldn't be read →
-// amber "Template not verified"; a template that was only saved later (same
-// geometry) → nothing.
+// PURE. The editor's template line (geometry only — file times never count):
+//   frames differ → amber "Template layout changed · Regenerate required";
+//   the template can't rebuild this INDD (no readable layouts) → amber "Template not verified";
+//   something couldn't be compared → grey "Template not verified" (never shown as a match,
+//   but it doesn't make Preview or Apply unsafe: Save & Regenerate always builds from the template);
+//   identical geometry (also a template only saved later) → nothing.
+function templateUnsure(c) { return c.verified === false || (c.unverified || []).length > 0; }
 function templateLine(check) {
     const c = check || {};
     if ((c.mismatches || []).length) return { cls: "detail-warning", text: "⚠ Template layout changed · Regenerate required" };
-    if (c.verified === false) return { cls: "detail-warning", text: "⚠ Template not verified" };
+    if (c.templateUnusable) return { cls: "detail-warning", text: "⚠ Template not verified" };
+    if (templateUnsure(c)) return { cls: "detail-muted", text: "Template not verified" };
     return null;
 }
 
-// PURE. One sentence when the product INDD doesn't match the current template
-// (frames differ, or the template was saved after the INDD) — "" when it matches.
-// check: { mismatches: [{ page }], templateNewer, templateName }
-function templateMismatchText(check) {
+// PURE. The Apply dialog's template line: { text, warn } or null (same rules as templateLine).
+// check: { mismatches, unverified, verified, templateUnusable }
+function templateApplyNote(check) {
     const c = check || {};
-    if ((c.mismatches || []).length) return "Template layout changed · Regenerate required";
-    if (c.verified === false || (c.unverified || []).length) return "Template not verified";
-    return ""; // saved later with the same geometry: nothing to say
+    if ((c.mismatches || []).length) return { text: "Template layout changed · Regenerate required", warn: true };
+    if (c.templateUnusable) return { text: "Template not verified", warn: true };
+    if (templateUnsure(c)) return { text: "Template not verified · Preview may be approximate", warn: false };
+    return null;
 }
+function templateMismatchText(check) { const n = templateApplyNote(check); return n ? n.text : ""; }
 
 // PURE. The technical lines for "Placement details" (collapsed by default).
 function placementDetails(pv) {
@@ -450,6 +455,7 @@ async function showCapsuleEditor(options) {
     scroll.appendChild(allBox);
     const infoLines = (options.info || []).concat(importNotes.details,
         check.verified === false && check.unverifiedReason ? ["Template not verified: " + check.unverifiedReason + "."] : [],
+        (check.unverified || []).map((u) => `Template not verified — page ${u.page}: ${u.reasons.join("; ")}`),
         (check.mismatches || []).map((m) => `Template changed — page ${m.page}: ${m.reasons.join("; ")}`));
     if (infoLines.length) {
         const infoBox = el("div", "ce-group");
@@ -677,5 +683,5 @@ async function showCapsuleEditor(options) {
 
 module.exports = {
     EDITOR, fitSize, boxToPreview, previewToBox, pointToPreview, previewToPoint, hitTest, dragBox, dragPoint,
-    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, templateMismatchText, templateLine, subjectNote, classifyImportNotes, isWholeBox, showCapsuleEditor,
+    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, templateMismatchText, templateApplyNote, templateLine, subjectNote, classifyImportNotes, isWholeBox, showCapsuleEditor,
 };

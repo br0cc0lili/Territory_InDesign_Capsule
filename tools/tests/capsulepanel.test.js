@@ -465,8 +465,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     editorAnswers.push(() => ({ action: "apply_layout", layoutId: "service/1080x1920/up", values: { boundingBox: { x: 0.3, y: 0.3, width: 0.3, height: 0.3 }, focalPoint: edited.focalPoint } }));
     answers.push(null);
     await P.editSubjectRow(rowOf("A6 Avant"));
-    ok(/⚠ Template not verified\./.test(dialogs[dialogs.length - 1].message) && !/Template layout changed/.test(dialogs[dialogs.length - 1].message),
-        "Apply: unverifiable template geometry → one short 'Template not verified' line");
+    ok(/(^|\n)Template not verified · Preview may be approximate\./.test(dialogs[dialogs.length - 1].message) && !/⚠ Template|Template layout changed/.test(dialogs[dialogs.length - 1].message),
+        "Apply: a page that can't be compared → one short neutral 'Template not verified' line (no ⚠)");
     delete GEOMETRY.mismatches; delete GEOMETRY.templateNewer; delete GEOMETRY.templateName; delete GEOMETRY.unverified; delete GEOMETRY.verified;
     // editor Cancel → nothing
     editorAnswers.push(null);

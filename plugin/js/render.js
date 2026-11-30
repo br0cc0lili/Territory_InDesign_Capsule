@@ -2124,13 +2124,14 @@ async function readPlacementGeometry(productInddPath, templatePath) {
                 const frame = findImageFrame(page);
                 if (!frame) continue;
                 const avoid = [findHeadlineFrame(page), findFooterFrame(page)].filter(Boolean).map(textAvoidBounds).map((a) => a.bounds).filter(Boolean);
-                // text frames as frames (not their text) + whether they size themselves to the text
+                // text frames as frames (not their text) + how they size themselves to the text
                 const textFrames = {};
                 for (const [role, tf] of [["headline", findHeadlineFrame(page)], ["footer", findFooterFrame(page)]]) {
                     if (!tf) continue;
-                    let autoOff = false;
-                    try { const A = indesign().AutoSizingTypeEnum; autoOff = !!A && String(tf.textFramePreferences.autoSizingType) === String(A.OFF); } catch (e) {}
-                    try { textFrames[role] = { bounds: Array.from(tf.geometricBounds, Number), autoOff }; } catch (e) {}
+                    let sizing = null, ref = null;
+                    try { sizing = enumName(indesign().AutoSizingTypeEnum, tf.textFramePreferences.autoSizingType); } catch (e) {}
+                    try { ref = enumName(indesign().AutoSizingReferenceEnum, tf.textFramePreferences.autoSizingReferencePoint); } catch (e) {}
+                    try { textFrames[role] = { bounds: Array.from(tf.geometricBounds, Number), sizing, ref }; } catch (e) {}
                 }
                 pages.push({ layout: pg.layout, layoutId: lid(pg.layout), page: pg.index + 1,
                     frameBounds: Array.from(frame.geometricBounds, Number), pageBounds: Array.from(page.bounds, Number), avoid, textFrames,
@@ -2151,14 +2152,16 @@ async function readPlacementGeometry(productInddPath, templatePath) {
             let templateNewer = false;
             try { templateNewer = (await fileModifiedMs(templatePath)) > (await fileModifiedMs(productInddPath)) + 2000; } catch (e) {}
             if (productPages.length && !templatePages.length) {
-                // nothing to compare against — never report that as "changed", never as "matches"
+                // nothing to compare against — never report that as "changed", never as "matches";
+                // Regenerate can't rebuild this INDD from such a template (templateUnusable)
                 return { source: "product", pages: productPages, mismatches: [], unverified: [], verified: false,
-                    unverifiedReason: "the template has no readable layouts", templateNewer, templateName };
+                    unverifiedReason: "the template has no readable layouts", templateUnusable: true, templateNewer, templateName };
             }
             // Red frames come from the template page that corresponds to each
             // product page (same layout, same occurrence) — and any page whose
             // geometry no longer matches the template is reported, never mixed silently.
-            const { mismatches, unverified } = matchProductToTemplate(productPages, templatePages, { templateNewer });
+            // Geometry only — file times don't decide anything (templateNewer is informational).
+            const { mismatches, unverified } = matchProductToTemplate(productPages, templatePages);
             if (productPages.length) return { source: "product", pages: productPages, mismatches, unverified, verified: true, unverifiedReason: "", templateNewer, templateName };
             unreadable = "the product INDD has no readable layouts";
         } catch (e) { unreadable = "the product INDD couldn't be read"; }
@@ -2168,21 +2171,46 @@ async function readPlacementGeometry(productInddPath, templatePath) {
     return { source: "template", pages: templatePages, mismatches: [], unverified: [], verified: true, unverifiedReason: "", templateNewer: false, templateName };
 }
 
+// Name of an InDesign enum value ("OFF", "TOP_LEFT_POINT", …), or null.
+function enumName(E, v) {
+    if (!E || v === undefined || v === null) return null;
+    for (const k of Object.keys(E)) { try { if (String(E[k]) === String(v)) return k; } catch (e) {} }
+    return null;
+}
+
+// PURE. The edges of a text frame that its auto-sizing never moves — the
+// geometry of the frame that Generate can't change by filling in text.
+// sizing: AutoSizingTypeEnum name, ref: AutoSizingReferenceEnum name.
+// → ["top","left",…] ("vcenter"/"hcenter" for a centred anchor), or null when unknown.
+function fixedTextEdges(sizing, ref) {
+    if (sizing === "OFF") return ["top", "left", "bottom", "right"];
+    const r = String(ref || "");
+    const v = /^TOP_/.test(r) ? "top" : /^BOTTOM_/.test(r) ? "bottom" : /^(LEFT_CENTER|CENTER|RIGHT_CENTER)_POINT$/.test(r) ? "vcenter" : null;
+    const h = /(^|_)LEFT_(CENTER_)?POINT$/.test(r) ? "left" : /(^|_)RIGHT_(CENTER_)?POINT$/.test(r) ? "right" : /^(TOP_CENTER|CENTER|BOTTOM_CENTER)_POINT$/.test(r) ? "hcenter" : null;
+    if (sizing === "HEIGHT_ONLY") return v ? ["left", "right", v] : null;
+    if (sizing === "WIDTH_ONLY") return h ? ["top", "bottom", h] : null;
+    if (sizing === "HEIGHT_AND_WIDTH" || sizing === "HEIGHT_AND_WIDTH_PROPORTIONALLY") return v && h ? [v, h] : null;
+    return null;
+}
+
 // PURE. Product pages ↔ template pages: same layoutId, k-th occurrence ↔ k-th
 // occurrence (two pages of the same size and variant keep their OWN red frame).
-// Sets p.zone / p.templatePage; → { mismatches: [{ page, layoutId, reasons }] }
-// for a product page with no corresponding template page or a different image
-// frame (page-relative, ±0.5 pt) — the INDD was made from another template version.
-// opts.templateNewer: the template was saved after the INDD. Then the red
-// subject frame and the text frames are compared too (before that, a
-// difference is a manual edit in the INDD, not a template change). A text frame
-// that sizes itself to its text, or a red frame on one side only, can't be
-// compared reliably → reported as unverified, never as "matches" or "changed".
+// Sets p.zone / p.templatePage. Compares the geometry Placement uses, always
+// (file times play no part — an older or replaced template is checked the same way):
+//   image frame   — page-relative, ±0.5 pt (unchanged);
+//   red frame     — not compared: Generate removes it from product INDDs, and the
+//                   preview takes it from the CURRENT template page (p.zone = t.zone),
+//                   so the preview and Save & Regenerate always use the same one; a
+//                   layout without a red frame is simply not subject-aware (no warning);
+//   headline / footer frame — the edges the template's auto-sizing keeps fixed
+//                   (all four when auto-sizing is off; text filled in only moves the others);
+//                   a frame on one side only is a difference.
+// Only when a frame's auto-sizing can't be read is that page unverified — never "matches".
 // → { mismatches: [{ page, layoutId, reasons }], unverified: [{ page, layoutId, reasons }] }
-function matchProductToTemplate(productPages, templatePages, opts) {
-    const strict = !!(opts && opts.templateNewer);
+function matchProductToTemplate(productPages, templatePages) {
     const rel = (b, pb) => (b && pb ? [b[0] - pb[0], b[1] - pb[1], b[2] - pb[0], b[3] - pb[1]] : null);
     const near = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) <= 0.5);
+    const edge = { top: (b) => b[0], left: (b) => b[1], bottom: (b) => b[2], right: (b) => b[3], vcenter: (b) => (b[0] + b[2]) / 2, hcenter: (b) => (b[1] + b[3]) / 2 };
     const seen = {};
     const mismatches = [], unverified = [];
     for (const p of productPages || []) {
@@ -2190,22 +2218,20 @@ function matchProductToTemplate(productPages, templatePages, opts) {
         seen[p.layoutId] = k + 1;
         const same = (templatePages || []).filter((x) => x.layoutId === p.layoutId);
         const t = same[k];
-        const productZone = p.zone;
         p.zone = t ? t.zone : null;
         p.templatePage = t ? t.page : null;
         const reasons = [], unsure = [];
         if (!t) reasons.push(same.length ? `the current template has only ${same.length} page${same.length === 1 ? "" : "s"} with this layout` : "this layout is not in the current template");
-        else if (!near(rel(p.frameBounds, p.pageBounds), rel(t.frameBounds, t.pageBounds))) reasons.push("its image frame differs from the current template");
-        if (t && strict) {
-            const pz = productZone && productZone.bounds, tz = t.zone && t.zone.bounds;
-            if (pz && tz) { if (!near(rel(pz, p.pageBounds), rel(tz, t.pageBounds))) reasons.push("its red subject frame differs from the current template"); }
-            else if (pz || tz) unsure.push(`red subject frame only in the ${pz ? "INDD" : "template"}`);
+        else {
+            if (!near(rel(p.frameBounds, p.pageBounds), rel(t.frameBounds, t.pageBounds))) reasons.push("its image frame differs from the current template");
             for (const role of ["headline", "footer"]) {
                 const pf = (p.textFrames || {})[role], tf = (t.textFrames || {})[role];
                 if (!pf && !tf) continue;
                 if (!pf || !tf) { reasons.push(`its ${role} frame is ${tf ? "new in" : "missing from"} the current template`); continue; }
-                if (!tf.autoOff) { unsure.push(`the ${role} frame sizes itself to its text`); continue; }
-                if (!near(rel(pf.bounds, p.pageBounds), rel(tf.bounds, t.pageBounds))) reasons.push(`its ${role} frame differs from the current template`);
+                const edges = fixedTextEdges(tf.sizing, tf.ref);
+                if (!edges) { unsure.push(`the ${role} frame's auto-sizing can't be read`); continue; }
+                const pr = rel(pf.bounds, p.pageBounds), tr = rel(tf.bounds, t.pageBounds);
+                if (!pr || !tr || edges.some((e) => Math.abs(edge[e](pr) - edge[e](tr)) > 0.5)) reasons.push(`its ${role} frame differs from the current template`);
             }
         }
         if (reasons.length) mismatches.push({ page: p.page, layoutId: p.layoutId, reasons });
@@ -4203,7 +4229,7 @@ module.exports = {
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb, resolveTemplateColors, recordTemplateColors, planSharedTextColor, TEXT_COLOR_CONFIG,
     csvCell, newRunId, tagRunLines, planGenerationLogAppend, historyLine, recordGenerationRun, GENERATION_LOG,
-    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, matchProductToTemplate, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
+    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, matchProductToTemplate, fixedTextEdges, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
     checkExtensionBackend, EXTENSION_ENGINE, extensionBackendConfig,
 };
