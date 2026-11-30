@@ -40,6 +40,11 @@ ta.configure({ sha256Hex });
     ok(!!ta.validateConfig(Object.assign({}, GOOD, { orgId: "nope" })).error && !!ta.validateConfig(Object.assign({}, GOOD, { imsClientId: "" })).error, "orgId / client id required");
     ok(!JSON.stringify(ta.validateConfig(Object.assign({}, GOOD, { pluginKey: "x", clientSecret: "y" })).cfg).match(/pluginKey|clientSecret/), "config keeps no keys even if present in the file");
 
+    const shipped = JSON.parse(fs.readFileSync(REPO + "/plugin/team.config.json", "utf8"));
+    const sv = ta.validateConfig(shipped);
+    ok(!!sv.cfg && /^[0-9a-f]{32}$/.test(shipped.imsClientId), "shipped team.config.json is valid (public client id)");
+    ok(/\/territory-capsule\/auth-callback$/.test(shipped.callbackUrl) && /\/territory-capsule\/api$/.test(shipped.apiUrl), "shipped config points at territory-capsule/auth-callback (= registered redirect URI) and territory-capsule/api");
+    ok(Object.keys(shipped).sort().join(",") === "apiUrl,callbackUrl,imsClientId,orgId" && !/key|secret|token/i.test(JSON.stringify(shipped)), "shipped config holds only public values (no key, secret or token)");
     const au = new URL(T.authorizeUrl(ta.validateConfig(GOOD).cfg, "STATE", "CHAL"));
     const q = au.searchParams;
     ok(au.origin === "https://ims-na1.adobelogin.com" && au.pathname === "/ims/authorize/v2", "authorize: Adobe IMS v2");
