@@ -267,3 +267,31 @@ application:
             limits:
               timeout: 120000
               memory: 2048
+      # ---- Poster Batch Capsule production plugin — Adobe user sign-in (SEPARATE package) ----
+      # Web URLs: .../api/v1/web/territory-capsule/<action>. The packages above are NOT changed;
+      # the TEST plugin keeps its x-plugin-key actions. No PLUGIN_SHARED_KEY and no workflow IDs
+      # as inputs here: `api` uses require-adobe-auth (final: true has no effect there), so it
+      # takes nothing from its params except the platform headers and the injected credential
+      # (see actions/capsule-auth/api.js). Limits + kill switch: App Builder State, key capsule-cfg.
+      # Deploy ONLY with package-qualified names, after approval:
+      #   aio app deploy --action territory-capsule/auth-callback --action territory-capsule/api
+      territory-capsule:
+        license: Apache-2.0
+        actions:
+          auth-callback:
+            function: actions/capsule-auth/callback.js
+            web: 'yes'
+            runtime: nodejs:22
+            annotations:
+              require-adobe-auth: false
+              final: true
+          api:
+            function: actions/capsule-auth/api.js
+            web: 'yes'
+            runtime: nodejs:22
+            annotations:
+              require-adobe-auth: true
+              include-ims-credentials: true
+            limits:
+              timeout: 120000
+              memory: 2048
