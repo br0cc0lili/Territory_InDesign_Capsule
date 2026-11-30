@@ -2555,6 +2555,17 @@ function ownershipDecision(handle, mode, saveAllowed) {
     return { action: "refuse", reason: "open in InDesign with unsaved changes — save it and Recommit .indd first (nothing exported, nothing saved)" };
 }
 
+// Commit's confirmed "Save & Review": saves the designer's open INDD ONCE and
+// leaves it open. → { saved, reason } — not open (by path) / no unsaved changes:
+// nothing saved (Commit's own checks still refuse an open INDD with unsaved changes).
+async function saveOpenDocument(path) {
+    const doc = await findOpenDocumentAsync(path);
+    if (!doc) return { saved: false, reason: "not open" };
+    if (!docModified(doc)) return { saved: false, reason: "no unsaved changes" };
+    await saveWhenIdle(doc);
+    return { saved: true, reason: "" };
+}
+
 // True if the product INDD at `path` is open in InDesign.
 function isInddOpen(path) {
     return !!findOpenDocument(path);
@@ -4144,7 +4155,7 @@ async function recordGenerationRun(outputRoot, result, runType, products) {
 
 module.exports = {
     checkAudiFont, generateIndds, exportFromIndds, openIndd, inddPathFor, pathExists,
-    isInddOpen, inddOpenState, closeIndd, acquireDocument, releaseDocument, ownershipDecision, assignInddNames, withInddSuffix, capsuleMissingWarning, backupIndds, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
+    isInddOpen, inddOpenState, closeIndd, saveOpenDocument, acquireDocument, releaseDocument, ownershipDecision, assignInddNames, withInddSuffix, capsuleMissingWarning, backupIndds, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
     addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds,
     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,

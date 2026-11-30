@@ -194,6 +194,18 @@ const run = (items, opts) => render.exportFromIndds(items, "/out", null, opts);
     try { await render.extendProductImage(item(A), "/out", "use_existing", null, { background: true }); } catch (e) {}
     ok(closedPaths().join() === A && !opened.length, "Extend All, INDD not open: plugin's own copy closed afterwards");
 
+    // Save & Review: saveOpenDocument saves the designer's open INDD once and never closes it
+    reset(); d = userOpen(A, true);
+    let sv = await render.saveOpenDocument(A);
+    ok(sv.saved && log.save.join() === A && opened.indexOf(d) !== -1 && d.modified === false && !closedPaths().length, "Save & Review: saved exactly once, document left open, nothing closed");
+    sv = await render.saveOpenDocument(A);
+    ok(!sv.saved && sv.reason === "no unsaved changes" && log.save.length === 1, "second call on the now-saved document: no duplicate save");
+    reset();
+    sv = await render.saveOpenDocument(A);
+    ok(!sv.saved && sv.reason === "not open" && !log.save.length && !log.open.length, "INDD not open: nothing opened, nothing saved");
+    reset(); d = userOpen(A, true); quirks.fullNameRejects = true;
+    sv = await render.saveOpenDocument(A);
+    ok(!sv.saved && !log.save.length && d.modified && !closedPaths().length, "path lookup fails: nothing saved blindly (Commit's own checks then refuse the unsaved document)");
     // carried warnings (Generate-only, e.g. Missing Detection Data) count like page warnings
     reset();
     const MDD = "Missing Detection Data: no Capsule JSON imported for this photo — the original default placement was used";

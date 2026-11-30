@@ -165,11 +165,19 @@ const render = {
     },
     previewPlacementForPage: realRender.previewPlacementForPage,
     capsuleMissingWarning: realRender.capsuleMissingWarning,
+    async saveOpenDocument(p) {
+        if (p !== unsavedPath.value) return { saved: false, reason: "not open" };
+        calls.saves = (calls.saves || []).concat([p]);
+        fs.appendFileSync(p, " saved-edit-" + calls.saves.length); fs.utimesSync(p, new Date(), new Date(Date.now() + 3000 + calls.saves.length * 1000));
+        unsavedPath.value = "";
+        return { saved: true, reason: "" };
+    },
     // Review / Commit (no InDesign): every check returns check.warnings for the INDD
     async exportFromIndds(items, out, onProgress, options) {
         calls.exports = (calls.exports || []).concat([{ paths: items.map((i) => i.inddPath), options }]);
         return { logLines: [], items: items.map((i) => {
-            const w = (options.checkOnly && !options.skipIfWarnings && check.atCommit ? check.atCommit : check.warnings[i.inddPath] || []).slice();
+            const saved = (calls.saves || []).indexOf(i.inddPath) !== -1 && check.afterSave && check.afterSave[i.inddPath];
+            const w = (saved ? check.afterSave[i.inddPath] : options.checkOnly && !options.skipIfWarnings && check.atCommit ? check.atCommit : check.warnings[i.inddPath] || []).slice();
             for (const x of (options.carriedWarnings || {})[i.inddPath] || []) if (w.indexOf(x) === -1) w.push(x);
             // like render.ownershipDecision: an INDD open with unsaved changes — Commit only when confirmed, never exported
             const openUnsaved = i.inddPath === unsavedPath.value && !options.preview;
@@ -178,6 +186,7 @@ const render = {
             }
             if (openUnsaved) calls.savedOpen = (calls.savedOpen || []).concat([i.inddPath]);
             const unacknowledged = options.acknowledged ? w.filter((x) => (options.acknowledged[i.inddPath] || []).indexOf(x) === -1) : undefined;
+            if (check.forceNotCommitted && options.checkOnly) return { inddPath: i.inddPath, warnings: w, error: "", folder: "", image: null, committed: false, exported: false };
             const unsavedEdits = !!(options.acknowledged && check.unsaved && check.unsaved[i.inddPath]);
             const skipped = (options.skipIfWarnings && w.length) || (unacknowledged && unacknowledged.length) || unsavedEdits;
             return { inddPath: i.inddPath, warnings: w, error: "", folder: "", image: null, unacknowledged, unsavedEdits,
@@ -1064,29 +1073,90 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         // ----- open documents, Generate-only warnings, Extend with unsaved edits -----
         {
             const MDD = "Missing Detection Data: no Capsule JSON imported for this photo — the original default placement was used";
-            // Commit of an INDD open with unsaved changes: asks before saving; Cancel leaves everything
+            // ----- A5: unsaved changes → Save & Review → validate the SAVED file → review → Commit -----
+            const shaOf = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+            const nSaves = () => (calls.saves || []).length;
+            const closed0 = calls.closed.length;
+            // Cancel before saving: nothing saved, edits stay unsaved, no "failed"
             fs.writeFileSync(RI, "INDD A3 open " + "o".repeat(200));
             fresh(RI, []); check.warnings[RI] = []; await P.recordContrastFile(RI, true, true);
+            const b0 = shaOf(RI);
             unsavedPath.value = RI;
             answers.push(null);
             await P.commitRow(R3);
             let dl = lastDialog();
-            ok(dl.title === "Commit A3?" && dl.buttons.join() === "Save & Commit" && /is open in InDesign with unsaved changes/.test(dl.message) && /Cancel leaves the document and your changes as they are/.test(dl.message)
-                && !P.getStatus(RI).committedAt && !(calls.savedOpen || []).length && /left as they are/.test(text("gen-message")),
-                "Commit, INDD open with unsaved changes: asks 'Save & Commit'; Cancel → not committed, nothing saved");
-            answers.push({ pick: /^Save & Commit$/ });
+            ok(dl.title === "Unsaved Changes" && dl.buttons.join() === "Save & Review" && /has unsaved changes\.\nSave them, then review before committing\./.test(dl.message),
+                "unsaved changes → compact 'Unsaved Changes' dialog with Save & Review / Cancel");
+            ok(!P.getStatus(RI).committedAt && nSaves() === 0 && shaOf(RI) === b0 && unsavedPath.value === RI && /nothing saved/.test(text("gen-message")) && !/failed/.test(text("gen-message")),
+                "Cancel before saving → nothing saved (file bytes unchanged), edits still unsaved, not committed, no 'failed'");
+            // Save & Review → saving changes the file → APCA stale → ONE 'Contrast Not Verified' → Reviewed & Commit
+            const nd5 = dialogs.length;
+            answers.push({ pick: /^Save & Review$/ }, { pick: /^Reviewed & Commit$/ });
             await P.commitRow(R3);
-            ok(P.getStatus(RI).committedAt && (calls.savedOpen || []).join() === RI, "Save & Commit → the confirmed save happens, then Commit");
-            // Commit All Ready: no confirmation in a batch → skipped
+            let sa = P.getStatus(RI);
+            const b1 = shaOf(RI);
+            ok(nSaves() === 1 && b1 !== b0 && unsavedPath.value === "", "Save & Review → saved exactly once; the file bytes / fingerprint really changed");
+            ok(dialogs.length === nd5 + 2 && dialogs[nd5].title === "Unsaved Changes" && dialogs[nd5 + 1].title === "Contrast Not Verified", "then exactly one review dialog: 'Contrast Not Verified' (APCA measured on the old bytes)");
+            ok(sa.committedAt && sa.commitFile.sha256 === b1 && sa.seenFile.sha256 === b1 && sa.contrastReview.sha256 === b1 && sa.contrastFile.sha256 === b0 && P.contrastState(sa) === "reviewed",
+                "Commit fingerprint = the SAVED file; manual review bound to it; the old APCA record is NOT presented as a fresh measurement");
+            ok(label(R3, RI)[0] === "✓ Committed" && P.exportableRows().indexOf(R3) !== -1 && calls.closed.length === closed0, "→ Committed, exportable; no document closed");
+            // Save & Review → valid context, no warnings → Commit directly after the save (no further popup)
+            fs.writeFileSync(RI, "INDD A3 none " + "n".repeat(220));
+            fresh(RI, []); await P.recordContrastFile(RI, true, false); // no APCA evaluation (Auto Text Color off) → nothing to validate
+            unsavedPath.value = RI;
+            const nd6 = dialogs.length, s6 = nSaves();
+            answers.push({ pick: /^Save & Review$/ });
+            await P.commitRow(R3);
+            sa = P.getStatus(RI);
+            ok(dialogs.length === nd6 + 1 && nSaves() === s6 + 1 && sa.committedAt && sa.commitFile.sha256 === shaOf(RI) && /✓ Committed A3/.test(text("gen-message")),
+                "Save & Review, no warnings, nothing to validate → committed straight after the save (only the save dialog)");
+            // Cancel AFTER saving: the save stays, no new Commit / acknowledgement, history kept but not exportable, no 'failed'
+            fs.writeFileSync(RI, "INDD A3 committed " + "k".repeat(240));
             fresh(RI, []); await P.recordContrastFile(RI, true, true);
-            await nodes["btn-commit-all"].fire("click");
-            ok(!P.getStatus(RI).committedAt && /1 open with unsaved changes — commit it one by one \(Save & Commit\)/.test(text("gen-message")), "Commit All Ready skips an INDD open with unsaved changes (says so)");
-            // Export All: committed INDD now open with unsaved changes → refused, not saved
-            answers.push({ pick: /^Save & Commit$/ });
             await P.commitRow(R3);
-            const ex0 = calls.exports.length, saved0 = (calls.savedOpen || []).length;
+            const before7 = P.getStatus(RI), b7 = shaOf(RI);
+            ok(before7.committedAt && before7.commitFile.sha256 === b7, "(A3 committed on its measured file)");
+            unsavedPath.value = RI;
+            const s7 = nSaves();
+            answers.push({ pick: /^Save & Review$/ }, null);
+            await P.commitRow(R3);
+            sa = P.getStatus(RI);
+            ok(nSaves() === s7 + 1 && shaOf(RI) !== b7 && unsavedPath.value === "", "Cancel after saving: the explicit save happened (once)");
+            ok(sa.committedAt === before7.committedAt && sa.commitFile.sha256 === b7 && sa.commitFileChanged && !sa.contrastReview && !sa.acknowledgedWarnings,
+                "… no new Commit / manual review / acknowledgement; the earlier Commit kept as history, marked 'changed after Commit'");
+            ok(label(R3, RI)[0] === "⚠ Needs Review" && P.exportableRows().indexOf(R3) === -1, "… shows Needs Review and is NOT exportable");
+            ok(/Saved, not committed — A3: review cancelled/.test(text("gen-message")) && !/failed/.test(text("gen-message")), "… message 'Saved, not committed — review cancelled' (never 'Commit failed')");
+            // warnings that only appear after saving are found and must be acknowledged
+            const TF = "service_footer 1200x1200: headline/subline doesn't fit its frame";
+            fs.writeFileSync(RI, "INDD A3 newwarn " + "w".repeat(260));
+            fresh(RI, []); await P.recordContrastFile(RI, true, false);
+            check.afterSave = { [RI]: [TF] };
+            unsavedPath.value = RI;
+            answers.push({ pick: /^Save & Review$/ }, { pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(R3);
+            dl = lastDialog(); sa = P.getStatus(RI);
+            ok(dl.title === "Commit with Warnings" && /^1 warning will stay visible/.test(dl.message) && detailsOf(dl).indexOf(TF) !== -1 && sa.committedAt && sa.acknowledgedWarnings.join() === TF && sa.commitFile.sha256 === shaOf(RI),
+                "new warning after saving → 'Commit with Warnings' lists it → acknowledged + committed on the saved fingerprint");
+            check.afterSave = null;
+            // a check that still finds warnings but doesn't commit → "needs review", never "failed"
+            fresh(RI, [TF]); check.warnings[RI] = [TF]; check.forceNotCommitted = true;
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(R3);
+            check.forceNotCommitted = false; check.warnings[RI] = [];
+            ok(/⚠ Not committed: A3 needs review/.test(text("gen-message")) && !/failed/.test(text("gen-message")), "not committed because of warnings → 'needs review', never 'Commit failed'");
+            ok(calls.closed.length === closed0 && !(calls.savedOpen || []).length, "no document closed; no second save path used (Commit never saves through the export step)");
+            // Commit All Ready: no confirmation in a batch → skipped
+            fresh(RI, []); await P.recordContrastFile(RI, true, false);
+            unsavedPath.value = RI;
+            await nodes["btn-commit-all"].fire("click");
+            ok(!P.getStatus(RI).committedAt && /1 open with unsaved changes — commit it one by one \(Save & Review\)/.test(text("gen-message")) && unsavedPath.value === RI, "Commit All Ready skips an INDD open with unsaved changes (says so), saves nothing");
+            // Export All: committed INDD now open with unsaved changes → refused, not saved
+            unsavedPath.value = "";
+            await P.commitRow(R3);
+            unsavedPath.value = RI;
+            const s9 = nSaves();
             await nodes["btn-export"].fire("click");
-            ok(P.rowState(R3) === "committed" && (calls.savedOpen || []).length === saved0 && /open with unsaved changes/.test(text("export-message")), "Export All: committed INDD open with unsaved changes → not exported, not saved");
+            ok(P.rowState(R3) === "committed" && nSaves() === s9 && /open with unsaved changes/.test(text("export-message")), "Export All: committed INDD open with unsaved changes → not exported, not saved");
             // single Extend with unsaved changes: stops before touching the INDD
             const e0 = calls.extend || 0;
             await P.extendRow(R3, "use_existing");

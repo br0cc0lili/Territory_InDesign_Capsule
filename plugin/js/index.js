@@ -3218,10 +3218,8 @@ async function openRow(rec) {
 //   contrastReviewed: "commit" only — the designer confirmed "I reviewed the
 //                contrast in the current document" (stored as Reviewed manually
 //                for the fingerprinted version; required when contrast is stale / unknown)
-//   saveOpenEdits: "commit" only — INDDs open with unsaved changes whose saving
-//                the designer confirmed (Save & Commit)
 // Two items for the same INDD are processed once (result.duplicates).
-async function runExport(items, mode, title, skipIfWarnings, acknowledge, contrastReviewed, saveOpenEdits) {
+async function runExport(items, mode, title, skipIfWarnings, acknowledge, contrastReviewed) {
     const seenPaths = new Set(), duplicates = [];
     items = items.filter((i) => { const k = String(i.inddPath).toLowerCase(); if (seenPaths.has(k)) { duplicates.push(i); return false; } seenPaths.add(k); return true; });
     const channel = mode === "commit" ? channels.generate : channels.export;
@@ -3236,7 +3234,7 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge, contra
             skipIfWarnings: !!skipIfWarnings,
             acknowledged: mode === "export" ? Object.fromEntries(items.map((i) => [i.inddPath, ((getStatus(i.inddPath) || {}).acknowledgedWarnings) || []])) : null,
             carriedWarnings: Object.fromEntries(items.map((i) => [i.inddPath, inputWarnings(getStatus(i.inddPath))])),
-            saveOpenEdits: mode === "commit" ? (saveOpenEdits || []) : [],
+            saveOpenEdits: [], // never: Commit saves only through Save & Review (render.saveOpenDocument), before its checks
         });
         result.duplicates = duplicates;
         // Commit: fingerprint each committed INDD AFTER exportFromIndds saved it.
@@ -3317,19 +3315,20 @@ async function previewRow(rec) {
 async function commitRow(rec) {
     const item = itemFor(rec);
     try {
-        // First pass refuses to commit a product with warnings…
-        // An INDD open in InDesign with unsaved changes is saved only when the designer says so.
-        let saveOpen = [];
+        // Unsaved changes → Save & Review: the open INDD is saved ONCE (never closed);
+        // everything below then validates the SAVED file — fingerprint, warnings
+        // (incl. carried ones), APCA validity — like any other Commit.
+        let savedNow = false;
         const openState = await render.inddOpenState(item.inddPath);
         if (openState.open && openState.modified) {
-            const go = await showDialog(`Commit ${rec.headline}?`,
-                `${item.inddPath.split("/").pop()} is open in InDesign with unsaved changes` + (openState.uncertain ? " (or a document with the same name is)" : "") + ".\n\n" +
-                "Commit saves those changes into the .indd first, then checks and commits it. Cancel leaves the document and your changes as they are.",
-                [{ label: "Save & Commit", value: "go" }]);
-            if (go !== "go") { setMessage(`Not committed — ${rec.headline}: the open document and its unsaved changes were left as they are.`, channels.generate); return; }
-            saveOpen = [item.inddPath];
+            const go = await showDialog("Unsaved Changes",
+                `${item.inddPath.split("/").pop()} has unsaved changes` + (openState.uncertain ? " (or an open document with the same name has)" : "") + ".\nSave them, then review before committing.",
+                [{ label: "Save & Review", value: "go" }]);
+            if (go !== "go") { setMessage(`Not committed — ${rec.headline}: unsaved changes left as they are (nothing saved).`, channels.generate); return; }
+            savedNow = !!(await render.saveOpenDocument(item.inddPath)).saved;
         }
-        let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true, null, false, saveOpen);
+        // First pass refuses to commit a product with warnings / unverified contrast…
+        let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true);
         let o = result.items[0];
         const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
         if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
@@ -3361,16 +3360,25 @@ async function commitRow(rec) {
                         { label: "Acknowledge & Commit", value: "go" }]);
             if (go !== "go") {
                 const still = getStatus(item.inddPath);
+                if (savedNow) { // the explicit save stays; no new Commit or acknowledgement
+                    setMessage(`Saved, not committed — ${rec.headline}: review cancelled. The saved .indd needs review before Export.`, channels.generate);
+                    return;
+                }
                 setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit` +
                     (displayState(rowState(rec), still).endsWith("-review") ? " (its warnings still need review before Export)." : " and acknowledgement.")
                     : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
                 return;
             }
-            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck, saveOpen);
+            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck);
             o = result.items[0];
         }
-        summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : o.unsavedEdits ? `⚠ Not committed: ${rec.headline} — ${o.error}` : `✗ Commit of ${rec.headline} failed`,
-            result, channels.generate);
+        // "failed" only for a real error — never for something that just needs review
+        const head = o.committed ? `✓ Committed ${rec.headline} — ready for Export`
+            : o.unsavedEdits ? `⚠ Not committed: ${rec.headline} — ${o.error}`
+            : o.needsContrastReview ? `⚠ Not committed: ${rec.headline} — contrast not verified for this version`
+            : !o.error && o.warnings.length ? `⚠ Not committed: ${rec.headline} needs review`
+            : `✗ Commit of ${rec.headline} failed`;
+        summarize(head + (savedNow && !o.committed ? " (the .indd was saved)" : ""), result, channels.generate);
     } catch (e) {
         setMessage(errorText(e), channels.generate);
     }
@@ -3784,7 +3792,7 @@ el.btnCommitAll.addEventListener("click", async () => {
         summarize(`✓ Committed ${committed} product(s)` +
             (toReview ? ` · ⚠ ${toReview} need review (skipped)` : "") +
             (contrast ? ` · ⚠ ${contrast} need a contrast review — commit ${contrast === 1 ? "it" : "them"} one by one` : "") +
-            (unsaved ? ` · ⚠ ${unsaved} open with unsaved changes — commit ${unsaved === 1 ? "it" : "them"} one by one (Save & Commit)` : "") +
+            (unsaved ? ` · ⚠ ${unsaved} open with unsaved changes — commit ${unsaved === 1 ? "it" : "them"} one by one (Save & Review)` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             (committed ? " — ready for Export" : ""), result, channels.generate);
     } catch (e) {
