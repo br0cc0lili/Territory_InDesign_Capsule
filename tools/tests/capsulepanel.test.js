@@ -673,15 +673,11 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(JSON.stringify(settings().alerts.map((l) => [l[0], l[1]])) === JSON.stringify([["detail-warning", "⚠ Low text contrast · 2"]]), "Product settings before Commit: the same amber line");
         ok((allText(rowNode()).match(/needs review/gi) || []).length === 1, "no duplicate 'Needs Review' labels in the row");
 
-        // ----- Commit with warnings: Cancel, then Acknowledge & Commit -----
-        answers.push(null);
+        // ----- Commit with warnings: no popup — clicking Commit is the acknowledgement -----
+        const nd1 = dialogs.length;
         await P.commitRow(Q);
-        const cd = lastDialog();
-        ok(cd.title === "Commit Q5 with warnings?" && cd.buttons.join() === "Acknowledge & Commit" && cd.message.indexOf(C1) !== -1 && /Acknowledging does not fix them: low text contrast stays exactly as measured/.test(cd.message) && /back to Needs Review/.test(cd.message),
-            "Commit with warnings: explicit acknowledgement, says it doesn't fix the contrast (scores listed)");
-        ok(P.rowState(Q) === "review" && !P.getStatus(QI).committedAt && !P.getStatus(QI).acknowledgedWarnings, "Cancel → still Needs Review, nothing acknowledged");
-        answers.push({ pick: /^Acknowledge & Commit$/ });
-        await P.commitRow(Q);
+        ok(dialogs.length === nd1 && /✓ Committed Q5 — ready for Export · 2 warnings acknowledged \(grey notices — not fixed\)/.test(text("gen-message")),
+            "Commit with warnings: no popup — committed directly; message: 2 warnings acknowledged (grey notices — not fixed)");
         let st = P.getStatus(QI);
         const firstCommit = st.committedAt;
         ok(P.rowState(Q) === "committed" && st.acknowledgedWarnings.join("|") === [C1, C2].join("|") && st.acknowledgedAt === st.committedAt, "Acknowledge & Commit → Committed; the exact warning texts recorded");
@@ -735,17 +731,11 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             "counts match the labels: Q5 counted as Need Review, not Committed: " + text("status-counts"));
 
         // ----- Recommit with warnings: Cancel keeps the earlier Commit + acknowledgement -----
-        answers.push(null);
-        await P.commitRow(Q);
-        const rd = lastDialog();
-        st = P.getStatus(QI);
-        ok(rd.title === "Recommit Q5 with warnings?" && /3 warnings \(2 acknowledged at the last Commit\)/.test(rd.message) && /Cancel keeps the earlier Commit and its acknowledgement/.test(rd.message) && /does not fix/.test(rd.message),
-            "Recommit asks again: says which were acknowledged, that it fixes nothing, and what Cancel keeps");
-        ok(st.committedAt === firstCommit && st.acknowledgedWarnings.join("|") === [C1, C2].join("|") && /keeps its earlier Commit \(its warnings still need review before Export\)/.test(text("gen-message")), "Recommit → Cancel: earlier Commit + acknowledgement preserved, said so");
-        answers.push({ pick: /^Acknowledge & Commit$/ });
+        const nd2 = dialogs.length;
         await P.commitRow(Q);
         st = P.getStatus(QI);
         ok(st.acknowledgedWarnings.length === 3 && st.committedAt !== firstCommit && label()[0] === "✓ Committed" && P.exportableRows().map((r) => r.headline).join() === "Q5", "Acknowledge & Recommit → Committed, all 3 acknowledged, back in the Export queue");
+        ok(dialogs.length === nd2, "Recommit with warnings: no popup either");
         ok(JSON.stringify(lines().slice(1)) === JSON.stringify([["detail-muted", "2 contrast notices, 1 text-fit notice · acknowledged", true]]), "all acknowledged groups on one grey line (one 'View details')");
 
         // ----- Export-time guard: a warning that appears after Commit blocks that product only -----
@@ -757,7 +747,6 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(calls.exports[ex1].paths.join() === QI && calls.exports[ex1].options.acknowledged[QI].length === 3, "Export All sends Q5 with its 3 acknowledged warnings");
         ok(!st.exportedAt && st.committedAt && label()[0] === "⚠ Needs Review" && amber(lines()).join() === "⚠ Text doesn't fit · 1", "warning new at export time → not exported, Needs Review, Commit record kept");
         check.warnings[QI] = [C1, C2, T1];
-        answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         await nodes["btn-export"].fire("click");
         ok(P.rowState(Q) === "exported" && label()[0] === "✓ Exported" && P.getStatus(QI).acknowledgedWarnings.length === 3, "after Recommit → exported; acknowledgement kept");
@@ -772,10 +761,6 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             "legacy Commit with warnings, no acknowledgement → Needs Review (amber) + historical Commit (grey); never treated as acknowledged");
         ok(JSON.stringify(amber(settings().alerts)) === JSON.stringify(["⚠ Low text contrast · 1"]) && grey(settings().alerts).some((t) => /^Committed 2026-11-01/.test(t)), "legacy: Product settings shows the same");
         ok(P.exportableRows().length === 0, "legacy: held back from Export");
-        answers.push(null);
-        await P.commitRow(Q);
-        ok(P.getStatus(QI).committedAt === "2026-11-01T10:00:00Z" && !P.getStatus(QI).acknowledgedWarnings && /Cancel keeps the earlier Commit\.$/.test(lastDialog().message), "legacy: Recommit → Cancel keeps the historical Commit record");
-        answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         ok(P.getStatus(QI).acknowledgedWarnings.join() === C1 && label()[0] === "✓ Committed" && P.exportableRows().map((r) => r.headline).join() === "Q5", "legacy: acknowledge & recommit → Committed, exportable");
 
@@ -789,12 +774,11 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(label()[0] === "⚠ Needs Review" && lines().find((l) => /^Image ↗/.test(l[1]))[0] === "detail-warning" && settings().rows.find((r) => r.label === "Extension available").icon === "warn",
             "not acknowledged: amber Image line + ⚠ icon in both places");
 
-        // ----- only what the dialog showed is acknowledged -----
+        // ----- Commit acknowledges exactly the warnings its own check finds -----
         fresh(QI, [C1]); check.warnings[QI] = [C1]; check.atCommit = [C1, T1];
-        answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         check.atCommit = null;
-        ok(P.getStatus(QI).acknowledgedWarnings.join("|") === C1 && label()[0] === "⚠ Needs Review" && amber(lines()).join() === "⚠ Text doesn't fit · 1", "a warning found after the dialog is not acknowledged — stays amber");
+        ok(P.getStatus(QI).acknowledgedWarnings.join("|") === [C1, T1].join("|") && label()[0] === "✓ Committed", "Commit acknowledges exactly the warnings its own check found (C1 + T1)");
         P.setStatus(QI, { warnings: [C1.replace("37.03", "36.50")] });
         ok(label()[0] === "⚠ Needs Review" && amber(lines()).join() === "⚠ Low text contrast · 1", "changed warning content (different APCA score) is not covered by the old acknowledgement");
 
@@ -833,7 +817,6 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             fs.writeFileSync(QI, "INDD Q5 v1 " + "x".repeat(200)); fs.writeFileSync(RI, "INDD A3 v1 " + "y".repeat(200)); fs.writeFileSync(A6I, "INDD A6 v1 " + "z".repeat(200));
             check.warnings[QI] = [C1]; check.warnings[RI] = []; check.warnings[A6I] = [];
             fresh(QI, [C1]); fresh(RI, []); fresh(A6I, []);
-            answers.push({ pick: /^Acknowledge & Commit$/ });
             await P.commitRow(Q);
             await P.commitRow(R3);
             const fq = P.getStatus(QI).commitFile;
@@ -860,12 +843,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
                 "list + Product settings: 'the .indd was changed after Commit' (grey history), no green Committed");
             ok(P.exportableRows().map((r) => r.headline).join() === "A3", "changed INDD is not eligible for Export");
             ok(fs.readFileSync(QI, "utf8").endsWith(" edited in InDesign"), "the INDD itself is left as it is (nothing regenerated or overwritten)");
-            // cancelled Recommit keeps the history; Acknowledge & Commit takes a new fingerprint
-            answers.push(null);
-            await P.commitRow(Q);
-            sq = P.getStatus(QI);
-            ok(lastDialog().title === "Recommit Q5 with warnings?" && sq.commitFileChanged && sq.committedAt === committedAt && label()[0] === "⚠ Needs Review", "Recommit → Cancel: still changed / Needs Review, earlier Commit kept");
-            answers.push({ pick: /^Acknowledge & Commit$/ });
+            // Recommit takes a new fingerprint of the edited INDD
             await P.commitRow(Q);
             sq = P.getStatus(QI);
             ok(!sq.commitFileChanged && sq.commitFile.sha256 === sha(fs.readFileSync(QI)) && label()[0] === "✓ Committed" && P.exportableRows().length === 2, "Acknowledge & Recommit → new fingerprint of the edited INDD, exportable again");
@@ -912,7 +890,6 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             check.unsaved = { [A6I]: true };
             fs.writeFileSync(RI, "INDD A3 v2 " + "y".repeat(210));
             fresh(RI, []); await P.commitRow(R3);
-            answers.push({ pick: /^Acknowledge & Commit$/ });
             await P.commitRow(Q);
             const sent4 = await exportOnce();
             ok(sent4.split(",").sort().join() === "A3.indd,A6 Avant.indd,Q5.indd" && P.rowState(R3) === "exported" && P.rowState(Q) === "exported" && P.rowState(A6) === "committed",
@@ -936,10 +913,9 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             await P.recordContrastFile(QI, true, true); // what runGenerate does after Generate saved the INDD
             let sq = P.getStatus(QI);
             ok(sq.contrastFile.sha256 === shaOf(QI) && sq.contrastFile.apca === true && P.contrastState(sq) === "measured", "after Generate: contrast record = SHA-256 of the final saved INDD (stored in the plugin, not in the INDD)");
-            answers.push({ pick: /^Acknowledge & Commit$/ });
             await P.commitRow(Q);
-            ok(lastDialog().title === "Commit Q5 with warnings?" && !/contrast check \(APCA\)/.test(lastDialog().message) && /stays exactly as measured \(the APCA scores above\)/.test(lastDialog().message),
-                "fresh APCA data: normal acknowledgement, scores presented as measured — no contrast review asked");
+            ok(/1 warning acknowledged/.test(text("gen-message")) && !/Reviewed manually/.test(text("gen-message")) && !P.getStatus(QI).contrastReview,
+                "fresh APCA data: committed directly; contrast counts as measured — no manual review recorded");
             ok(label()[0] === "✓ Committed" && !P.getStatus(QI).contrastReview && P.exportableRows().indexOf(Q) !== -1, "fresh APCA data: Committed, exportable, no manual review recorded");
             await reopen(Q); await P.previewRow(Q);
             ok(label()[0] === "✓ Committed" && P.contrastState(P.getStatus(QI)) === "measured", "unchanged INDD: Product settings / Preview / Details keep Committed + measured contrast");
@@ -957,20 +933,12 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             ok(/the contrast scores below are OLD/.test(det) && det.indexOf("(old score) " + C1) !== -1, "Details: stored APCA scores marked as old, not current");
             ok(sq.updatedAt === updatedBefore, "file checks don't move the status time (Capsule 'Regenerate to apply' line unaffected)");
 
-            // Recommit after the external edit: explicit contrast review, Cancel keeps everything
-            answers.push(null);
-            await P.commitRow(Q);
-            const rd = lastDialog();
-            ok(rd.title === "Recommit Q5 — review contrast?" && rd.buttons.join() === "Reviewed Manually — Commit" && /changed after its last contrast check \(APCA\)/.test(rd.message)
-                && /"I reviewed the contrast in the current document and accept the result\."/.test(rd.message) && /not as an APCA pass/.test(rd.message) && rd.message.indexOf("(old score) " + C1) !== -1,
-                "Recommit after edit: asks for a manual contrast review, old scores marked, says it is not an APCA pass");
-            sq = P.getStatus(QI);
-            ok(sq.commitFileChanged && !sq.contrastReview && label()[0] === "⚠ Needs Review", "Cancel → nothing recorded, still Needs Review, earlier Commit kept as history");
-            answers.push({ pick: /^Reviewed Manually — Commit$/ });
+            // Recommit after the external edit: direct; contrast recorded as Reviewed manually (not APCA)
             await P.commitRow(Q);
             sq = P.getStatus(QI);
+            ok(/contrast not measured for this file version — recorded as Reviewed manually/.test(text("gen-message")), "Recommit after edit: message says contrast was recorded as Reviewed manually, not measured");
             ok(sq.contrastReview && sq.contrastReview.sha256 === shaOf(QI) && sq.commitFile.sha256 === shaOf(QI) && P.contrastState(sq) === "reviewed",
-                "Reviewed Manually — Commit → 'Reviewed manually' bound to this exact file version");
+                "Recommit → 'Reviewed manually' bound to this exact file version");
             ok(sq.contrastFile.sha256 !== shaOf(QI) && sq.acknowledgedWarnings.join() === C1, "… not recorded as an APCA pass (contrast record still the old version); warning acknowledged");
             ok(label()[0] === "✓ Committed" && grey(lines()).some((t) => /^Contrast reviewed manually \d{4}-.* \(not an APCA measurement\)$/.test(t)) && grey(settings().alerts).some((t) => /reviewed manually/.test(t)),
                 "list + Product settings: Committed + grey 'Contrast reviewed manually (not an APCA measurement)'");
@@ -986,9 +954,9 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             await P.refreshProducts();
             sq = P.getStatus(QI);
             ok(!sq.contrastReview && P.contrastState(sq) === "stale" && label()[0] === "⚠ Needs Review" && P.exportableRows().indexOf(Q) === -1, "background/image changed again → manual review void, stale, not exportable");
-            answers.push(null);
             await P.commitRow(Q);
-            ok(lastDialog().title === "Recommit Q5 — review contrast?", "… Recommit asks for the review again");
+            ok(P.contrastState(P.getStatus(QI)) === "reviewed" && P.getStatus(QI).contrastReview.sha256 === shaOf(QI) && /recorded as Reviewed manually/.test(text("gen-message")),
+                "… Recommit records a new manual review for the new file version (said in the message)");
 
             // a fresh measurement (Re-extend with Auto Text Color) makes it 'measured' again
             check.extendMeasures = true;
@@ -1014,9 +982,9 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             const ca0 = calls.exports.length;
             await nodes["btn-commit-all"].fire("click");
             ok(!P.getStatus(RI).committedAt, "Commit All Ready never commits stale contrast silently");
-            answers.push({ pick: /^Reviewed Manually — Commit$/ });
             await P.commitRow(R3);
-            ok(/review contrast\?$/.test(lastDialog().title) && lastDialog().message.indexOf("Acknowledging") === -1 && label(R3, RI)[0] === "✓ Committed", "no warnings, stale contrast: review-only dialog → Committed (reviewed manually)");
+            ok(label(R3, RI)[0] === "✓ Committed" && P.contrastState(P.getStatus(RI)) === "reviewed" && /recorded as Reviewed manually/.test(text("gen-message")),
+                "no warnings, stale contrast: Commit is direct → Committed, contrast recorded as Reviewed manually");
 
             // legacy INDD: no record of which version was measured
             fs.writeFileSync(A6I, "INDD A6 legacy " + "e".repeat(300));
@@ -1024,12 +992,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             check.warnings[A6I] = []; check.unsaved = {};
             ok(P.contrastState(P.getStatus(A6I)) === "unknown" && label(A6, A6I)[0] === "✓ Ready", "legacy INDD (no contrast record): unknown — row stays Ready, Commit will ask");
             await nodes["btn-commit-all"].fire("click");
-            ok(!P.getStatus(A6I).committedAt && /1 need a contrast review — commit it one by one/.test(text("gen-message")), "Commit All Ready skips it: 'need a contrast review — commit it one by one'");
-            answers.push(null);
-            await P.commitRow(A6);
-            ok(lastDialog().title === "Commit A6 Avant — review contrast?" && /no record of a contrast check \(APCA\) for this version/.test(lastDialog().message) && !P.getStatus(A6I).committedAt,
-                "legacy: Commit asks for one explicit review; Cancel → not committed");
-            answers.push({ pick: /^Reviewed Manually — Commit$/ });
+            ok(P.getStatus(A6I).committedAt && P.contrastState(P.getStatus(A6I)) === "reviewed" && !/one by one/.test(text("gen-message")),
+                "legacy (shown Ready): Commit All Ready commits it; contrast recorded as Reviewed manually, never as APCA");
             await P.commitRow(A6);
             ok(P.contrastState(P.getStatus(A6I)) === "reviewed" && label(A6, A6I)[0] === "✓ Committed", "legacy: reviewed manually → Committed");
 
@@ -1047,7 +1011,6 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         // ----- plugin reload: the acknowledgement persists with the right product -----
         check.warnings[QI] = [C1, C2]; fresh(QI, [C1, C2]);
         await P.recordContrastFile(QI, true, true); // freshly measured
-        answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         const saved = JSON.stringify(P.getStatus(QI));
         const eligibleBefore = P.exportableRows().map((r) => r.headline).sort().join();

@@ -405,7 +405,7 @@ async function entryFor(path) {
 //   exportedAt  — set by "Export All Committed" once its final JPGs exist.
 //                 Cleared by a new Commit (which re-queues it for export).
 //   acknowledgedWarnings / acknowledgedAt — the exact warning texts the
-//                 designer accepted with "Acknowledge & Commit" (a Commit
+//                 designer accepted by committing (Commit itself is the acknowledgement; a Commit
 //                 never counts as a fix or a review by itself). Shown as grey
 //                 notices while they are still the product's warnings; any
 //                 other warning stays amber and keeps the product out of
@@ -710,8 +710,9 @@ function hasMatchedRows() {
     return manifestRows.some((r) => r.status === "matched");
 }
 
+// Products the list shows as Ready (not ones whose contrast went stale — those show Needs Review).
 function readyRows() {
-    return manifestRows.filter((r) => rowState(r) === "ready");
+    return manifestRows.filter((r) => rowState(r) === "ready" && displayState("ready", getStatus(products.get(r).inddPath)) === "ready");
 }
 
 function committedRows() {
@@ -3007,8 +3008,8 @@ function updateCounts() {
     for (const rec of manifestRows) {
         const st = rowState(rec);
         // a committed product with unacknowledged warnings counts as Need Review
-        const d = (st === "committed" || st === "exported") ? displayState(st, getStatus(products.get(rec).inddPath)) : st;
-        const key = /-review$/.test(d) ? "review" : st;
+        const d = (st === "committed" || st === "exported" || st === "ready") ? displayState(st, getStatus(products.get(rec).inddPath)) : st;
+        const key = d === "review" || /-review$/.test(d) ? "review" : st;
         if (key in n) n[key]++;
     }
     const parts = [`${n.ready} Ready`, `${n.review} Need Review`];
@@ -3167,8 +3168,8 @@ async function openRow(rec) {
 //   "preview" — temporary low-res JPGs (step 4 area)
 //   "commit"  — save + check, mark Committed, NO JPGs (step 3 area)
 //   "export"  — final JPGs of Committed products, mark Exported (step 4 area)
-//   acknowledge: "commit" only — the warning texts the designer accepted in
-//                "Acknowledge & Commit" (recorded only if still found now)
+//   acknowledge: "commit" only — true: every warning this Commit finds (Commit
+//                itself is the acknowledgement); or a list of accepted texts
 // Final export passes each product's acknowledged warnings: any other warning
 // found now keeps that product out (render.exportFromIndds → unacknowledged).
 //   contrastReviewed: "commit" only — the designer confirmed "I reviewed the
@@ -3215,7 +3216,7 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge, contra
             // acknowledgement: the output didn't change. A warning nobody
             // acknowledged shows as Needs Review and keeps it out of Export.
             if (mode === "commit" && o.committed) {
-                const ack = o.warnings.filter((w) => (acknowledge || []).indexOf(w) !== -1);
+                const ack = acknowledge === true ? o.warnings.slice() : o.warnings.filter((w) => (acknowledge || []).indexOf(w) !== -1);
                 patch.committedAt = now;
                 patch.exportedAt = null;
                 patch.acknowledgedWarnings = ack.length ? ack : null;
@@ -3265,49 +3266,21 @@ async function previewRow(rec) {
 async function commitRow(rec) {
     const item = itemFor(rec);
     try {
-        // First pass refuses to commit a product with warnings…
-        let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true);
-        let o = result.items[0];
-        const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
-        if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
-            // …so the designer decides explicitly.
-            const shown = o.warnings.slice();
-            const n = shown.length;
-            const before = getStatus(item.inddPath) || {};
-            const recommit = !!before.committedAt;
-            const known = (before.acknowledgedWarnings || []).filter((w) => shown.indexOf(w) !== -1).length;
-            const stale = o.contrast === "stale";
-            const parts = [];
-            if (n) {
-                parts.push(`This product has ${n} warning${n === 1 ? "" : "s"}` + (known ? ` (${known} acknowledged at the last Commit)` : "") + ":\n• " +
-                    shown.map((w) => (stale && /low text contrast/i.test(w) ? "(old score) " : "") + w).join("\n• "));
-                parts.push(`Acknowledging does not fix ${n === 1 ? "it" : "them"}` + (stale ? "." : ": low text contrast stays exactly as measured (the APCA scores above).") +
-                    ` It records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} for this output.`);
-            }
-            if (contrastCheck) {
-                parts.push((stale
-                    ? "⚠ This .indd changed after its last contrast check (APCA) — e.g. text colour or background edited by hand. The stored contrast scores are out of date"
-                    : "⚠ There is no record of a contrast check (APCA) for this version of the .indd (made before contrast tracking)") +
-                    ", and Commit does not measure contrast. To measure it again: Regenerate .indd or Re-extend Image with Auto Text Color.");
-                parts.push("Committing now means: \"I reviewed the contrast in the current document and accept the result.\" " +
-                    "It is saved as Reviewed manually for this exact file — not as an APCA pass — and is cancelled if the file changes again.");
-            }
-            parts.push("The product then shows Committed" + (n ? " with grey notices; the texts stay in Details" : "") + ". " +
-                "Regenerate, Image Extension, any new warning or another change to the file sends it back to Needs Review." +
-                (recommit ? "\n\nCancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : ".") : ""));
-            const go = await showDialog(`${recommit ? "Recommit" : "Commit"} ${rec.headline}${contrastCheck ? " — review contrast?" : " with warnings?"}`, parts.join("\n\n"),
-                [{ label: contrastCheck ? "Reviewed Manually — Commit" : "Acknowledge & Commit", value: "go", danger: true }]);
-            if (go !== "go") {
-                const still = getStatus(item.inddPath);
-                setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit` +
-                    (displayState(rowState(rec), still).endsWith("-review") ? " (its warnings still need review before Export)." : " and acknowledgement.")
-                    : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
-                return;
-            }
-            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck);
-            o = result.items[0];
+        // No extra dialog: clicking Commit is the designer's acknowledgement.
+        // Warnings found by this Commit's check are recorded as acknowledged
+        // (grey notices, texts + APCA scores kept); contrast that wasn't
+        // measured on this file version is recorded as Reviewed manually
+        // (never as an APCA pass). Any later change sends it back to Needs Review.
+        const result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, true, true);
+        const o = result.items[0];
+        const s = getStatus(item.inddPath) || {};
+        const notes = [];
+        const n = (s.acknowledgedWarnings || []).length;
+        if (o.committed && n) notes.push(`${n} warning${n === 1 ? "" : "s"} acknowledged (grey notices — not fixed)`);
+        if (o.committed && s.contrastReview && s.contrastReview.at === s.committedAt) {
+            notes.push("contrast not measured for this file version — recorded as Reviewed manually (Regenerate / Re-extend to measure)");
         }
-        summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : `✗ Commit of ${rec.headline} failed`,
+        summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` + (notes.length ? " · " + notes.join(" · ") : "") : `✗ Commit of ${rec.headline} failed`,
             result, channels.generate);
     } catch (e) {
         setMessage(errorText(e), channels.generate);
@@ -3708,7 +3681,7 @@ async function openOutputFolder(subType) {
 el.btnCommitAll.addEventListener("click", async () => {
     const items = readyRows().map(itemFor).filter(Boolean);
     try {
-        const result = await runExport(items, "commit", `Committing ${items.length} ready product(s)…`, true);
+        const result = await runExport(items, "commit", `Committing ${items.length} ready product(s)…`, true, null, true);
         const committed = result.items.filter((o) => o.committed).length;
         const contrast = result.items.filter((o) => !o.committed && o.needsContrastReview && !o.warnings.length).length;
         const toReview = result.items.filter((o) => !o.committed && o.warnings.length).length;
