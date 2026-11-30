@@ -2203,8 +2203,9 @@ function renderTeamAuth(st) {
         text = st.validEnough ? who : `${who} · expires ${time(st.expiresAt)} — sign in again before a batch`;
         if (st.message) text += " · " + st.message;
         else if (sv && sv.enabled === false) text += " · paused by the administrator";
+        else if (sv && sv.enabled === null) text += " · team server can't confirm it is enabled — new work is refused for now";
         else if (sv && sv.serverReady === false) text += " · team server not ready";
-        warn = !st.validEnough || !!st.message || !!(sv && (sv.enabled === false || sv.serverReady === false));
+        warn = !st.validEnough || !!st.message || !!(sv && (sv.enabled !== true || sv.serverReady === false));
         btn = st.validEnough ? "Sign out" : "Sign in again";
     } else {
         text = st.message || "Not signed in"; warn = !!st.message; btn = "Sign in with Adobe";

@@ -90,6 +90,14 @@ ta.configure({ sha256Hex });
     const verifier = w.log.token.form.get("code_verifier");
     const pollSecret = w.log.polls[0].pollSecret;
     ok(st.signedIn && st.validEnough && st.name === "Test Designer" && st.server.enabled && st.server.serverReady, "signed in: name + server check shown");
+    for (const [v, want] of [[true, true], [false, false], [null, null], [undefined, null]]) {
+        T.state.session.server = null;
+        const ww = world({ whoami: { status: 200, body: { signedIn: true, enabled: v, serverReady: true } } });
+        await ta.refreshAccount(ww.deps);
+        if (ta.status().server.enabled !== want) ok(false, "whoami enabled " + v);
+    }
+    ok(true, "whoami enabled true / false / null (unverifiable) kept distinct for the account line");
+    current = w.deps.fetch; // back to the main fake world
     ok(w.log.start.id === T.b64sha(state), "attempt id = sha256(state) — the callback can find this attempt from Adobe's redirect");
     ok(w.log.start.pollHash === T.b64sha(pollSecret), "attempt bound to this plugin session: pollHash = sha256(pollSecret)");
     ok(opened.get("code_challenge") === T.b64sha(verifier), "PKCE: challenge in the browser, verifier only in the token exchange");
@@ -119,6 +127,9 @@ ta.configure({ sha256Hex });
     w.log.api.length = 0;
     await wd.createDeps(bc.config, () => { throw new Error("legacy fetch must not be used"); }).post("capsule-detect-status", { jobId: "J" });
     ok(w.log.api.length === 1 && w.log.api[0].body.action === "capsule-detect-status" && w.log.api[0].headers.Authorization === "Bearer USER.TOKEN.SIG", "workflowdetect.createDeps → team api with the token (no x-plugin-key)");
+    T.installImageExtensionAdapter(globalThis); realFetchCalls.length = 0;
+    await wd.createDeps(bc.config).post("capsule-place-status", { jobId: "P" });
+    ok(realFetchCalls.length === 1 && realFetchCalls[0] === GOOD.apiUrl, "with the adapter installed, subject detection / placement calls still go straight to the team api (unaffected)");
 
     // The real Image Extension module through the adapter (imageextension.js unchanged)
     const ext = require(REPO + "/plugin/js/imageextension.js");
@@ -157,9 +168,13 @@ ta.configure({ sha256Hex });
     world({ api: () => ({ ok: false, status: 401, json: async () => ({ error: "x" }) }) });
     try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
     ok(/sign in again/.test(msg) && !ta.status().signedIn, "401 → signed out, asked to sign in again");
-    const n0 = w.log.api.length;
+    const apiCalls = () => realFetchCalls.filter((u) => u === GOOD.apiUrl).length;
+    const n0 = apiCalls();
     try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
-    ok(/Not signed in/.test(msg), "signed out → the adapter refuses before any gateway call");
+    ok(/Not signed in/.test(msg) && apiCalls() === n0, "signed out → the adapter refuses before any gateway call (no request sent)");
+    let wdErr = null;
+    try { await wd.createDeps(X).post("capsule-detect", {}); } catch (e) { wdErr = e; }
+    ok(apiCalls() === n0, "signed out → subject detection / placement send nothing either");
 
     // not signed in / expiring soon → nothing is sent
     bc = await ta.backendConfig({});

@@ -225,7 +225,8 @@ async function refreshAccount(deps) {
     } catch (e) {}
     try {
         const w = await post("whoami", {}, d);
-        s.server = { enabled: w.enabled !== false, serverReady: w.serverReady !== false };
+        // enabled: true / false (paused) / null (the server can't verify its pause switch → new work refused)
+        s.server = { enabled: w.enabled === true ? true : w.enabled === false ? false : null, serverReady: w.serverReady !== false };
         S.message = "";
     } catch (e) {
         S.message = String((e && e.message) || e);
