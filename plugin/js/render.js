@@ -1906,6 +1906,30 @@ async function ensureFolders(root, segments) {
 }
 
 // Adds -2, -3… before the extension while `used` already holds the name.
+// INDD file names for rows, the way Generate assigns them: two rows that would
+// get the same name are told apart by -2, -3 … in manifest order. Generate
+// (also Regenerate of one row), the panel's product list and measuring all use
+// this, so a row always maps to its own INDD. rows: manifest rows (matched ones
+// count); subTypes: template types in order. → Map(rec → { subType → name })
+function assignInddNames(rows, subTypes) {
+    const used = new Set();
+    const out = new Map();
+    for (const rec of rows || []) {
+        if (!rec || rec.status !== "matched") continue;
+        const m = {};
+        for (const t of subTypes) m[t] = uniqueName(buildInddFileName(rec, t), used);
+        out.set(rec, m);
+    }
+    return out;
+}
+// The -N an INDD got from assignInddNames, carried over to its JPG names, so two
+// products with the same name never overwrite each other's JPGs.
+function withInddSuffix(jpgName, rec, subType, inddPath) {
+    const base = buildInddFileName(rec, subType).replace(/\.indd$/i, "");
+    const m = new RegExp("^" + base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(-\\d+)\\.indd$", "i").exec(basename(inddPath || ""));
+    return m ? jpgName.replace(/\.jpg$/i, m[1] + ".jpg") : jpgName;
+}
+
 function uniqueName(name, used) {
     let candidate = name;
     for (let n = 2; used.has(candidate.toLowerCase()); n++) {
@@ -2014,10 +2038,11 @@ function makeRun(totalOps, onProgress) {
 // <root>/InDesign/<DANIS|Service>/<DANIS_Herbst|Service_Herbst>_<year>_<product>.indd
 // (used to find INDDs generated in an earlier session or before a Reload).
 // Returns { subType, inddPath }.
-function inddPathFor(rec, templatePath, outputRootPath) {
+function inddPathFor(rec, templatePath, outputRootPath, allRows) {
     const subType = subTypeFromPath(templatePath);
+    const names = allRows ? assignInddNames(allRows, [subType]).get(rec) : null;
     const inddPath = [outputRootPath.replace(/\/+$/, ""), "InDesign", typeFolder(subType),
-        buildInddFileName(rec, subType)].join("/");
+        (names && names[subType]) || buildInddFileName(rec, subType)].join("/");
     return { subType, inddPath };
 }
 
@@ -2265,7 +2290,8 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
         if (!v.byProduct.has(productId)) return { reason: "no plan for this product (run Check Placement with Creative Workflow again)" };
         return { byPage: v.byProduct.get(productId), batchId: v.batchId, pixelSize: wfStore.items[k].plan.image.pixelSize };
     };
-    const usedIndd = new Set();
+    // names over ALL manifest rows when given (Regenerate of one row keeps its -2)
+    const names = assignInddNames((options && options.allRows) || matchedRows, templates.map((t) => t.subType));
     for (const rec of matchedRows) {
         const headline = rec.headline;
         let subject = null;
@@ -2280,7 +2306,7 @@ async function generateIndds(manifestRows, templatePaths, outputRootPath, onProg
                 : `no subject box — placement without it (${subject.reason})`);
         }
         for (const t of templates) {
-            const inddName = uniqueName(buildInddFileName(rec, t.subType), usedIndd);
+            const inddName = (names.get(rec) || {})[t.subType] || buildInddFileName(rec, t.subType);
             const inddPath = inddFolder[t.subType] + "/" + inddName;
             const label = `${t.name} indd`;
             const fail = (e) => {
@@ -2421,6 +2447,75 @@ function findOpenDocument(path) {
         }
     } catch (e) {}
     return null;
+}
+
+// ---------- document ownership (Commit / Preview / Export / Extend All) ----------
+//
+// In this UXP host document.fullName is a Promise, so the synchronous
+// findOpenDocument() never sees an open INDD. app.open() then hands back the
+// document that is ALREADY open — and the old code closed it without saving
+// (lost edits). acquireDocument() decides who owns the INDD for one plugin
+// operation: the async path lookup first, then — after app.open() — a second
+// check (the document's id was already open, or the open-document count didn't
+// grow). When it can't tell, it closes nothing and refuses the operation.
+//   returns { doc, owned, wasOpen, modified } — modified: state BEFORE the
+//   plugin touched it (unknown → true, the safe side)
+function docModified(doc) {
+    try { return !!doc.modified; } catch (e) { return true; }
+}
+function openDocumentIds() {
+    const { app } = indesign();
+    try {
+        const ids = new Set();
+        for (let i = 0; i < app.documents.length; i++) {
+            const v = app.documents.item(i).id;
+            if (v === undefined || v === null) return null;
+            ids.add(v);
+        }
+        return ids;
+    } catch (e) { return null; }
+}
+function openDocumentCount() {
+    try { return Number(indesign().app.documents.length); } catch (e) { return null; }
+}
+async function acquireDocument(path, options) {
+    const { app } = indesign();
+    const found = await findOpenDocumentAsync(path);
+    if (found) return { doc: found, owned: false, wasOpen: true, modified: docModified(found) };
+    const ids = openDocumentIds();
+    const count = openDocumentCount();
+    const doc = app.open(path, !!(options && options.visible));
+    let wasOpen = null;
+    try { if (ids) { const v = doc.id; if (v !== undefined && v !== null) wasOpen = ids.has(v); } } catch (e) {}
+    if (wasOpen === null && count !== null) {
+        const now = openDocumentCount();
+        if (now !== null) wasOpen = now <= count;
+    }
+    if (wasOpen === null) {
+        const e = new Error(`can't tell whether ${basename(path)} was already open in InDesign — nothing was closed or saved; save or close it yourself and try again`);
+        e.ownershipUnknown = true;
+        throw e;
+    }
+    return wasOpen ? { doc, owned: false, wasOpen: true, modified: docModified(doc), lookupMissed: true }
+        : { doc, owned: true, wasOpen: false, modified: false };
+}
+// Closes the INDD only when this operation opened it (its in-memory state is
+// the plugin's own) — a document that was already open is never closed.
+function releaseDocument(handle) {
+    if (handle && handle.owned && handle.doc) closeWithoutSaving(handle.doc);
+}
+// PURE. What an operation may do with the INDD it acquired:
+//   preview — use it as it is (in-memory edits included); never save, never close
+//   final export — refuse an open INDD with unsaved changes (never save, never
+//     export unsaved changes)
+//   commit — save unsaved changes only when the designer confirmed it
+//     (saveAllowed), otherwise refuse
+// → { action: "use" | "save" | "refuse", reason }
+function ownershipDecision(handle, mode, saveAllowed) {
+    if (!handle.wasOpen || !handle.modified) return { action: "use" };
+    if (mode === "preview") return { action: "use" };
+    if (mode === "commit") return saveAllowed ? { action: "save" } : { action: "refuse", reason: "open in InDesign with unsaved changes — Commit asks before saving them" };
+    return { action: "refuse", reason: "open in InDesign with unsaved changes — save it and Recommit .indd first (nothing exported, nothing saved)" };
 }
 
 // True if the product INDD at `path` is open in InDesign.
@@ -2636,16 +2731,25 @@ function outputFolderFor(outputRootPath, subType) {
 // Returns: { successCount, errorCount, logLines, failures,
 //            items: [{inddPath, exported, committed, warnings: string[], error, folder}] }
 //
-// Exports from the INDD as it is now: an INDD the user has open is exported
-// including their edits — on Commit it's saved first, so INDD and JPGs stay
-// identical — and left open; an INDD that isn't open is opened without a
-// window and closed again. Pages are re-classified from the INDD itself
+// options.carriedWarnings: { [inddPath]: warnings Generate derived from its
+//   inputs (Missing Detection Data, subject placement, resolution) — the INDD
+//   can't show them, so they are added to this check's warnings and count for
+//   skipIfWarnings / acknowledged like the page warnings.
+// options.saveOpenEdits: [inddPath] — Commit: the designer confirmed saving the
+//   unsaved changes of these open INDDs.
+// Who owns the INDD: acquireDocument() / ownershipDecision(). An INDD that was
+// already open is never closed; Preview uses it as it is, final export refuses
+// it with unsaved changes, Commit saves them only when confirmed. An INDD that
+// isn't open is opened without a window and closed again. Pages are re-classified from the INDD itself
 // (planPages discovers them), so an INDD without a footer page yields no footer JPG.
 async function exportFromIndds(items, outputRootPath, onProgress, options) {
     const preview = !!(options && options.preview);
     const skipIfWarnings = !!(options && options.skipIfWarnings);
     const checkOnly = !!(options && options.checkOnly);
     const acknowledged = (options && options.acknowledged) || null;
+    const carried = (options && options.carriedWarnings) || {};
+    const saveOpen = ((options && options.saveOpenEdits) || []).map((x) => String(x).toLowerCase());
+    const mode = preview ? "preview" : checkOnly ? "commit" : "export";
     const root = outputRootPath.replace(/\/+$/, "");
     const run = makeRun(items.length, onProgress);
     const usedJpg = new Set();
@@ -2658,15 +2762,26 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
         const outcome = { inddPath, exported: false, committed: false, warnings: [], error: "", folder: "", image: null };
         outcomes.push(outcome);
         let doc = null;
-        let openedHere = false;
+        let handle = null;
         try {
             if (!(await pathExists(inddPath))) throw new Error("INDD not found — generate it first");
-            doc = findOpenDocument(inddPath);
-            if (!doc) {
-                doc = indesign().app.open(inddPath, false);
-                openedHere = true;
+            handle = await acquireDocument(inddPath, { visible: false });
+            doc = handle.doc;
+            outcome.wasOpen = handle.wasOpen;
+            const decision = ownershipDecision(handle, mode, saveOpen.indexOf(String(inddPath).toLowerCase()) !== -1);
+            if (decision.action === "refuse") {
+                outcome.unsavedEdits = true;
+                outcome.error = decision.reason;
+                run.line(headline, label, inddPath, "skipped", decision.reason);
+                run.tick(`${headline} — unsaved changes (${mode === "commit" ? "not committed" : "not exported"})`);
+                continue;
             }
-            usePoints(doc);
+            if (!handle.owned) {
+                // never change the designer's open document just to measure in points
+                let pts = false;
+                try { pts = String(doc.viewPreferences.horizontalMeasurementUnits) === String(indesign().MeasurementUnits.POINTS) && String(doc.viewPreferences.verticalMeasurementUnits) === String(indesign().MeasurementUnits.POINTS); } catch (e) {}
+                if (!pts) usePoints(doc);
+            } else usePoints(doc);
 
             const plan = planPages(doc, subType);
             if (plan.problems.length) throw new Error("INDD structure problem: " + plan.problems.join(" / "));
@@ -2679,6 +2794,7 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
                 }
             }
             outcome.image = summarizeImageStates(imageStates);
+            for (const w of carried[inddPath] || []) if (outcome.warnings.indexOf(w) === -1) outcome.warnings.push(w);
             if (acknowledged) outcome.unacknowledged = outcome.warnings.filter((w) => (acknowledged[inddPath] || []).indexOf(w) === -1);
             if (acknowledged && outcome.unacknowledged.length) {
                 run.line(headline, label, inddPath, "skipped", "not acknowledged at Commit — " + outcome.unacknowledged.join(" / "));
@@ -2691,15 +2807,9 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
                 continue;
             }
 
-            if (acknowledged && !openedHere && doc.modified) {
-                outcome.unsavedEdits = true;
-                run.line(headline, label, inddPath, "skipped", "open with unsaved changes made after Commit — Recommit .indd first");
-                run.tick(`${headline} — unsaved changes (not exported)`);
-                continue;
-            }
-            if (!preview && !openedHere && doc.modified) {
-                await saveWhenIdle(doc);
-                run.line(headline, label, inddPath, "info", "open INDD had unsaved edits — saved");
+            if (mode === "commit" && handle.wasOpen && handle.modified) {
+                await saveWhenIdle(doc); // confirmed by the designer (ownershipDecision → save)
+                run.line(headline, label, inddPath, "info", "open INDD had unsaved edits — saved (confirmed)");
             }
             if (checkOnly) {
                 outcome.committed = true;
@@ -2719,7 +2829,7 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
                     const dir = preview
                         ? outcome.folder
                         : await ensureFolders(root, ["output", typeFolder(subType), pg.layout.size]);
-                    outPath = dir + "/" + uniqueName(buildOutputFileName(rec, pg.layout), usedJpg);
+                    outPath = dir + "/" + uniqueName(withInddSuffix(buildOutputFileName(rec, pg.layout), rec, subType, inddPath), usedJpg);
                     exportPageAsJPEG(doc, page, outPath, preview ? PREVIEW_RESOLUTION : FINAL_RESOLUTION);
                     const notes = pageWarnings(page).map((w) => "WARNING: " + w);
                     run.success(headline, pageLabel, outPath, notes.join(" / "));
@@ -2734,8 +2844,8 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
             outcome.error = String((e && e.message) || e);
             run.error(headline, label, inddPath, e);
         } finally {
-            if (openedHere) {
-                closeWithoutSaving(doc);
+            if (handle && handle.owned) {
+                releaseDocument(handle);
                 await settle(250);
             }
         }
@@ -2751,11 +2861,11 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
 async function openForExtension(inddPath) {
     const { app } = indesign();
     if (!(await pathExists(inddPath))) throw new Error("INDD not found — generate it first");
-    let doc = findOpenDocument(inddPath);
+    let doc = (await findOpenDocumentAsync(inddPath)) || findOpenDocument(inddPath);
     if (doc) {
         try { app.activeDocument = doc; } catch (e) {}
     } else {
-        doc = app.open(inddPath, true);
+        doc = app.open(inddPath, true); // an INDD that is open already comes back as it is — never closed here
     }
     usePoints(doc);
     return doc;
@@ -2793,11 +2903,13 @@ function checkProductPages(doc, plan) {
 //     after saving, if it wasn't open already (Extend All Images)
 async function extendProductImage(item, outputRootPath, mode, onProgress, options) {
     const background = !!(options && options.background);
-    const wasOpen = !!findOpenDocument(item.inddPath);
-    let doc;
-    if (background && !wasOpen) {
+    let doc, handle = null;
+    if (background) {
         if (!(await pathExists(item.inddPath))) throw new Error("INDD not found — generate it first");
-        doc = indesign().app.open(item.inddPath, false);
+        handle = await acquireDocument(item.inddPath, { visible: false });
+        // never save the designer's unsaved changes along with an extension
+        if (handle.wasOpen && handle.modified) throw new Error("open in InDesign with unsaved changes — save or close it, then extend again (nothing changed)");
+        doc = handle.doc;
         usePoints(doc);
     } else {
         doc = await openForExtension(item.inddPath);
@@ -2805,8 +2917,8 @@ async function extendProductImage(item, outputRootPath, mode, onProgress, option
     try {
         return await extendOpenProduct(doc, item, outputRootPath, mode, onProgress, options);
     } finally {
-        if (background && !wasOpen) {
-            closeWithoutSaving(doc); // saved already when anything was applied
+        if (handle && handle.owned) {
+            releaseDocument(handle); // saved already when anything was applied; an INDD that was open stays open
             await settle(250);
         }
     }
@@ -3813,11 +3925,11 @@ async function measureProductGeometry(manifestRows, templatePaths, options) {
     const opts = options || {};
     const rows = (manifestRows || []).filter((r) => r && r.status === "matched");
     const templates = await inspectTemplates(templatePaths);
-    const usedIndd = new Set();
+    const names = assignInddNames(rows, templates.map((t) => t.subType));
     const ids = new Map(); // rec → { subType → productId }, same naming as generateIndds
     for (const rec of rows) {
         const m = {};
-        for (const t of templates) m[t.subType] = uniqueName(buildInddFileName(rec, t.subType), usedIndd).replace(/\.indd$/i, "");
+        for (const t of templates) m[t.subType] = String((names.get(rec) || {})[t.subType] || buildInddFileName(rec, t.subType)).replace(/\.indd$/i, "");
         ids.set(rec, m);
     }
     const total = rows.length * templates.length;
@@ -3992,7 +4104,7 @@ async function recordGenerationRun(outputRoot, result, runType, products) {
 
 module.exports = {
     checkAudiFont, generateIndds, exportFromIndds, openIndd, inddPathFor, pathExists,
-    isInddOpen, inddOpenState, closeIndd, backupIndds, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
+    isInddOpen, inddOpenState, closeIndd, acquireDocument, releaseDocument, ownershipDecision, assignInddNames, withInddSuffix, capsuleMissingWarning, backupIndds, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
     addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds,
     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,

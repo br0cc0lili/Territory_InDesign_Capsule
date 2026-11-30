@@ -483,6 +483,30 @@ function rowState(rec) {
     return s.status === "review" ? "review" : "ready";
 }
 
+// Warnings Generate derives from its INPUTS (Capsule data, subject placement,
+// photo resolution, a subject change after an extension): the INDD can't show
+// them, so the page check behind Preview / Commit / Export can't find them
+// again. They are kept with the product (inputWarnings) and added to every
+// later check (render.exportFromIndds carriedWarnings, Extend, Hide / Show),
+// so Generate, Preview, Commit and Export agree on the warning state.
+const INPUT_WARNING = /Missing Detection Data|before the subject change|red subject frame|subject is bigger|part of the subject|busy image|covers the whole photo|resolution|\bppi\b/i;
+function inputWarnings(s) {
+    if (!s) return [];
+    const list = Array.isArray(s.inputWarnings) ? s.inputWarnings.slice() : (s.warnings || []).filter((w) => INPUT_WARNING.test(w));
+    // the subject status says Missing Detection Data → the warnings say it too
+    const c = s.subject && s.subject.capsule;
+    if (c && (c.status === "missing" || c.status === "stale") && !list.some((w) => /Missing Detection Data/.test(w)) && render && render.capsuleMissingWarning) {
+        const w = String(render.capsuleMissingWarning({ capsule: c }) || "").replace(/^WARNING /, "");
+        if (w) list.push(w);
+    }
+    return list;
+}
+function withInputWarnings(checkWarnings, s) {
+    const out = (checkWarnings || []).slice();
+    for (const w of inputWarnings(s)) if (out.indexOf(w) === -1) out.push(w);
+    return out;
+}
+
 // PURE. The product's current warnings split into those acknowledged at its
 // Commit (same text, still committed) and those still open.
 function reviewSplit(s) {
@@ -2139,7 +2163,8 @@ async function applyCapsuleEdit(rec, result, layouts, geometryCheck) {
         for (const g of res.generated) {
             if (extendedPaths.indexOf(String(g.inddPath).toLowerCase()) === -1) continue;
             const s = getStatus(g.inddPath) || {};
-            setStatus(g.inddPath, { status: "review", warnings: (s.warnings || []).concat([EXTENSION_AFTER_SUBJECT_CHANGE]) });
+            setStatus(g.inddPath, { status: "review", warnings: (s.warnings || []).concat([EXTENSION_AFTER_SUBJECT_CHANGE]),
+                inputWarnings: inputWarnings(s).concat([EXTENSION_AFTER_SUBJECT_CHANGE]) });
         }
         renderTable();
         if (res.generated.length === 1) { try { await render.openIndd(res.generated[0].inddPath); } catch (e) {} }
@@ -2532,7 +2557,8 @@ async function refreshProducts() {
     for (const rec of manifestRows) {
         if (rec.status !== "matched") continue;
         let found;
-        try { found = render.inddPathFor(rec, templatePaths[0], outputEntry.nativePath); } catch (e) { continue; }
+        // same naming as Generate (two rows with one name → -2), so every row maps to its own INDD
+        try { found = render.inddPathFor(rec, templatePaths[0], outputEntry.nativePath, manifestRows); } catch (e) { continue; }
         products.set(rec, {
             inddPath: found.inddPath,
             subType: found.subType,
@@ -2671,6 +2697,15 @@ function subjectLine(s) {
     return line;
 }
 
+// The subject line with its review state: Missing Detection Data acknowledged at
+// Commit → grey (like the other notices), otherwise amber. [line, isDetection]
+function subjectLineFor(s) {
+    const line = subjectLine(s);
+    const detection = !!(line && /Missing Detection Data/.test(line[1]));
+    if (detection && reviewSplit(s).acknowledged.some((w) => /Missing Detection Data/.test(w)) && !reviewSplit(s).open.some((w) => /Missing Detection Data/.test(w))) line[0] = "detail-muted";
+    return [line, detection];
+}
+
 // The original plugin's subject status line (any subject source).
 function originalSubjectLine(subj) {
     if (subj.inFrame) return ["detail-muted", "Subject ✓ In red frame"];
@@ -2756,11 +2791,16 @@ function detailLines(rec, state, s) {
     if (s && s.error) lines.push(["detail-error", "✗ " + String(s.error).split(" — ")[0].slice(0, 80)]);
     const image = s && s.image;
     if (image) lines.push(imageLineFor(s));
-    if (s && s.subject && s.subject.mode === "frames" && s.subject.zones && !s.subject.inFrame) lines.push(subjectLine(s));
+    let skipDetection = false;
+    if (s && s.subject && s.subject.mode === "frames" && s.subject.zones && !s.subject.inFrame) {
+        const [line, detection] = subjectLineFor(s);
+        if (line) lines.push(line);
+        skipDetection = detection;
+    }
     // Capsule data imported / edited after this INDD was generated.
     const pending = capsulePendingLine(rec, s);
     if (pending) lines.push(pending);
-    lines.push(...warningSummary(s));
+    lines.push(...warningSummary(s, { skipDetection }));
     const contrast = contrastLine(s);
     if (contrast) lines.push(contrast);
     const history = commitHistoryLine(state, s);
@@ -2787,9 +2827,12 @@ const WARNING_GROUPS = [
 // Warnings acknowledged at Commit: one grey line for all of them —
 // "4 contrast notices, 1 text-fit notice · acknowledged" (third element { acknowledged: true }:
 // the product list adds "View details"). The texts themselves are unchanged.
-function warningSummary(s) {
+// options.skipDetection: the subject line already shows Missing Detection Data.
+function warningSummary(s, options) {
     const image = s && s.image;
-    const shown = (w) => !(image && IMAGE_WARNING.test(w)) && !(s.subject && s.subject.wholePhoto && /covers the whole photo/.test(w));
+    const skipDetection = !!(options && options.skipDetection);
+    const shown = (w) => !(image && IMAGE_WARNING.test(w)) && !(s.subject && s.subject.wholePhoto && /covers the whole photo/.test(w)) &&
+        !(skipDetection && /Missing Detection Data/.test(w));
     const split = reviewSplit(s);
     const group = (list) => {
         const counts = new Map();
@@ -2824,7 +2867,7 @@ function warningSummary(s) {
 //   Image ↗ Extension available · 5 pages · 4 plans | Image ✓ Extended · 5 pages
 function productStatusLines(s, state) {
     const out = [];
-    const subj = subjectLine(s);
+    const [subj, detection] = subjectLineFor(s);
     if (subj) out.push(subj);
     const image = s && s.image;
     if (image) {
@@ -2842,7 +2885,7 @@ function productStatusLines(s, state) {
     const d = state ? displayState(state, s) : "";
     const done = d === "committed" || d === "committed-ack" ? `Committed ${shortTime(s.committedAt)}` : d === "exported" || d === "exported-ack" ? `Exported ${shortTime(s.exportedAt)}` : "";
     const contrast = contrastLine(s);
-    return out.concat(warningSummary(s), contrast ? [contrast] : [], history ? [history] : done ? [["detail-muted", done]] : []);
+    return out.concat(warningSummary(s, { skipDetection: detection }), contrast ? [contrast] : [], history ? [history] : done ? [["detail-muted", done]] : []);
 }
 
 // Page-level details for "View details" (collapsed): readable, without plan
@@ -3050,6 +3093,7 @@ function recordGeneration(result) {
         setStatus(g.inddPath, {
             status: g.warnings.length ? "review" : "ready",
             warnings: g.warnings.map((w) => w.replace(/^WARNING /, "")),
+            inputWarnings: g.warnings.map((w) => w.replace(/^WARNING /, "")).filter((w) => INPUT_WARNING.test(w)),
             error: "",
             committedAt: null,
             exportedAt: null,
@@ -3076,7 +3120,7 @@ async function runGenerate(rows, title, runType) {
         if (!(await waitForInDesign())) throw new Error(NOT_READY);
         const result = await render.generateIndds(rows, templatePaths, outputEntry.nativePath,
             progressTo(channels.generate), { placementMode: placementMode(), textColor: textColorOptions(),
-                placementSource: placementSource() });
+                placementSource: placementSource(), allRows: manifestRows });
         try {
             result.logRecord = await render.recordGenerationRun(outputEntry.nativePath, result, runType || "generate", rows.map((r) => r.headline));
         } catch (e) {
@@ -3174,7 +3218,12 @@ async function openRow(rec) {
 //   contrastReviewed: "commit" only — the designer confirmed "I reviewed the
 //                contrast in the current document" (stored as Reviewed manually
 //                for the fingerprinted version; required when contrast is stale / unknown)
-async function runExport(items, mode, title, skipIfWarnings, acknowledge, contrastReviewed) {
+//   saveOpenEdits: "commit" only — INDDs open with unsaved changes whose saving
+//                the designer confirmed (Save & Commit)
+// Two items for the same INDD are processed once (result.duplicates).
+async function runExport(items, mode, title, skipIfWarnings, acknowledge, contrastReviewed, saveOpenEdits) {
+    const seenPaths = new Set(), duplicates = [];
+    items = items.filter((i) => { const k = String(i.inddPath).toLowerCase(); if (seenPaths.has(k)) { duplicates.push(i); return false; } seenPaths.add(k); return true; });
     const channel = mode === "commit" ? channels.generate : channels.export;
     const verb = { preview: "Previewing", commit: "Committing", export: "Exporting" }[mode];
     setBusy(true);
@@ -3186,7 +3235,10 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge, contra
             checkOnly: mode === "commit",
             skipIfWarnings: !!skipIfWarnings,
             acknowledged: mode === "export" ? Object.fromEntries(items.map((i) => [i.inddPath, ((getStatus(i.inddPath) || {}).acknowledgedWarnings) || []])) : null,
+            carriedWarnings: Object.fromEntries(items.map((i) => [i.inddPath, inputWarnings(getStatus(i.inddPath))])),
+            saveOpenEdits: mode === "commit" ? (saveOpenEdits || []) : [],
         });
+        result.duplicates = duplicates;
         // Commit: fingerprint each committed INDD AFTER exportFromIndds saved it.
         const prints = {};
         if (mode === "commit") {
@@ -3205,7 +3257,7 @@ async function runExport(items, mode, title, skipIfWarnings, acknowledge, contra
         }
         const now = new Date().toISOString();
         for (const o of result.items) {
-            if (o.error && !o.warnings.length) continue; // couldn't check — keep the old status
+            if (o.error && !o.warnings.length) continue; // couldn't check (or refused: open with unsaved changes) — keep the old status
             const patch = { status: o.warnings.length ? "review" : "ready", warnings: o.warnings, error: "" };
             // Image coverage (original + extension) re-checked on every page.
             const old = getStatus(o.inddPath);
@@ -3266,7 +3318,18 @@ async function commitRow(rec) {
     const item = itemFor(rec);
     try {
         // First pass refuses to commit a product with warnings…
-        let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true);
+        // An INDD open in InDesign with unsaved changes is saved only when the designer says so.
+        let saveOpen = [];
+        const openState = await render.inddOpenState(item.inddPath);
+        if (openState.open && openState.modified) {
+            const go = await showDialog(`Commit ${rec.headline}?`,
+                `${item.inddPath.split("/").pop()} is open in InDesign with unsaved changes` + (openState.uncertain ? " (or a document with the same name is)" : "") + ".\n\n" +
+                "Commit saves those changes into the .indd first, then checks and commits it. Cancel leaves the document and your changes as they are.",
+                [{ label: "Save & Commit", value: "go" }]);
+            if (go !== "go") { setMessage(`Not committed — ${rec.headline}: the open document and its unsaved changes were left as they are.`, channels.generate); return; }
+            saveOpen = [item.inddPath];
+        }
+        let result = await runExport([item], "commit", `Committing ${rec.headline}…`, true, null, false, saveOpen);
         let o = result.items[0];
         const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
         if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
@@ -3304,10 +3367,10 @@ async function commitRow(rec) {
                     : `⚠ Not committed: ${rec.headline} needs review.`, channels.generate);
                 return;
             }
-            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck);
+            result = await runExport([item], "commit", `Committing ${rec.headline}…`, false, shown, contrastCheck, saveOpen);
             o = result.items[0];
         }
-        summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : `✗ Commit of ${rec.headline} failed`,
+        summarize(o.committed ? `✓ Committed ${rec.headline} — ready for Export` : o.unsavedEdits ? `⚠ Not committed: ${rec.headline} — ${o.error}` : `✗ Commit of ${rec.headline} failed`,
             result, channels.generate);
     } catch (e) {
         setMessage(errorText(e), channels.generate);
@@ -3336,6 +3399,7 @@ async function extendRow(rec, mode, prompt) {
     const choice = mode || "extend";
     prompt = choice === "use_existing" ? "" : String(prompt || "").slice(0, 1024); // Firefly's limit
     const item = itemFor(rec);
+    if (!(await stopIfUnsaved([rec]))) return; // Extend saves the INDD — not with someone's unsaved edits in it
     // Over the automatic limit: say so and let the designer decide.
     if (choice !== "use_existing" && previous.status === "needs_review" && previous.overridable) {
         const pct = previous.maxRatio ? Math.round(previous.maxRatio * 100) : null;
@@ -3371,9 +3435,12 @@ async function extendRow(rec, mode, prompt) {
 function recordExtendResult(rec, previous, result, choice) {
     const p = products.get(rec);
     const failedPages = result.generations.filter((x) => x.error);
+    // a new extension answers "re-check the extension after the subject change"
+    const carried = inputWarnings(getStatus(p.inddPath)).filter((w) => w !== EXTENSION_AFTER_SUBJECT_CHANGE);
+    const all = withInputWarnings(result.warnings, { inputWarnings: carried });
     setStatus(p.inddPath, {
-        status: result.warnings.length ? "review" : "ready",
-        warnings: result.warnings, error: "", committedAt: null, exportedAt: null,
+        status: all.length ? "review" : "ready",
+        warnings: all, inputWarnings: carried, error: "", committedAt: null, exportedAt: null,
         image: mergeImageStatus(previous, result.image),
         // for the row's "✗ Image extension failed · n" (real failures only —
         // not test-limit skips or "no stored extension" for Use Existing)
@@ -3467,9 +3534,10 @@ async function toggleExtension(rec, visible) {
     try {
         if (!(await waitForInDesign())) throw new Error(NOT_READY);
         const result = await render.setExtensionVisible(itemFor(rec), visible);
+        const all = withInputWarnings(result.warnings, getStatus(p.inddPath));
         setStatus(p.inddPath, {
-            status: result.warnings.length ? "review" : "ready",
-            warnings: result.warnings, committedAt: null, exportedAt: null,
+            status: all.length ? "review" : "ready",
+            warnings: all, committedAt: null, exportedAt: null,
             image: mergeImageStatus(old, result.image),
         });
         // the background changed, contrast was not re-measured → older APCA results are stale
@@ -3506,7 +3574,7 @@ function productSummary(statusLines) {
             const adjusted = /\(adjusted\)/.test(rest);
             const text = rest.replace(/\s*·\s*Capsule( \(adjusted\))?$/, "");
             if (sym === "✓") rows.push({ icon: "ok", label: "Subject ready", meta: text + (adjusted ? " · adjusted" : "") });
-            else if (sym === "⚠") rows.push({ icon: "warn", label: /photo changed/.test(text) ? "Photo changed" : "Subject data missing", meta: "Default placement" });
+            else if (sym === "⚠") rows.push({ icon: line[0] === "detail-muted" ? "info" : "warn", label: /photo changed/.test(text) ? "Photo changed" : "Subject data missing", meta: "Default placement" + (line[0] === "detail-muted" ? " · acknowledged" : "") });
             else rows.push({ icon: line[0] === "detail-warning" ? "warn" : "info", label: "Subject placed", meta: text.replace(/\s*\(adjust by hand if needed\)/, "") });
         } else {
             const parts = rest.split(" · ");
@@ -3712,10 +3780,12 @@ el.btnCommitAll.addEventListener("click", async () => {
         const committed = result.items.filter((o) => o.committed).length;
         const contrast = result.items.filter((o) => !o.committed && o.needsContrastReview && !o.warnings.length).length;
         const toReview = result.items.filter((o) => !o.committed && o.warnings.length).length;
-        const failed = result.items.filter((o) => !o.committed && !o.warnings.length && !o.needsContrastReview).length;
+        const unsaved = result.items.filter((o) => !o.committed && o.unsavedEdits).length;
+        const failed = result.items.filter((o) => !o.committed && !o.warnings.length && !o.needsContrastReview && !o.unsavedEdits).length;
         summarize(`✓ Committed ${committed} product(s)` +
             (toReview ? ` · ⚠ ${toReview} need review (skipped)` : "") +
             (contrast ? ` · ⚠ ${contrast} need a contrast review — commit ${contrast === 1 ? "it" : "them"} one by one` : "") +
+            (unsaved ? ` · ⚠ ${unsaved} open with unsaved changes — commit ${unsaved === 1 ? "it" : "them"} one by one (Save & Commit)` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             (committed ? " — ready for Export" : ""), result, channels.generate);
     } catch (e) {
@@ -3759,6 +3829,7 @@ el.btnExport.addEventListener("click", async () => {
         await render.writeLog(result.logLines, outputEntry.nativePath + "/export_log.csv");
         summarize(`✓ Exported ${exported} product(s)` +
             (heldCount ? ` · ⚠ ${heldCount} not exported — ${why} (Recommit .indd to review)` : "") +
+            (result.duplicates && result.duplicates.length ? ` · ⚠ ${result.duplicates.length} duplicate reference(s) to the same .indd exported once` : "") +
             (failed ? ` · ✗ ${failed} failed` : "") +
             " — log: export_log.csv", result, channels.export);
     } catch (e) {

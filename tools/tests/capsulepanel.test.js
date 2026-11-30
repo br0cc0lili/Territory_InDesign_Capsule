@@ -133,7 +133,11 @@ const GEOMETRY = { source: "product", pages: [
 ] };
 const render = {
     checkAudiFont: () => ({ ok: true }),
-    inddPathFor: (rec) => ({ inddPath: inddOf(rec.headline), subType: "service" }),
+    inddPathFor: (rec, tpl, out, allRows) => {
+        const n = (allRows || []).filter((r) => r.status === "matched" && r.headline === rec.headline);
+        const k = n.indexOf(rec);
+        return { inddPath: k > 0 ? `${OUT}/InDesign/Service/${rec.headline}-${k + 1}.indd` : inddOf(rec.headline), subType: "service" };
+    },
     pathExists: async (p) => fs.existsSync(p),
     async generateIndds(rows, tpls, out, onProgress, options) {
         calls.generate.push({ rows: rows.map((r) => r.headline), options });
@@ -160,11 +164,19 @@ const render = {
             .map((r, i) => Object.assign(pmProduct(tg, "Service_" + r.headline.replace(/\W/g, ""), 0.3 + 0.2 * i, false), { imagePath: r.imagePath, contentHash: "fnv1a32:0000000" + i })) } }));
     },
     previewPlacementForPage: realRender.previewPlacementForPage,
+    capsuleMissingWarning: realRender.capsuleMissingWarning,
     // Review / Commit (no InDesign): every check returns check.warnings for the INDD
     async exportFromIndds(items, out, onProgress, options) {
         calls.exports = (calls.exports || []).concat([{ paths: items.map((i) => i.inddPath), options }]);
         return { logLines: [], items: items.map((i) => {
             const w = (options.checkOnly && !options.skipIfWarnings && check.atCommit ? check.atCommit : check.warnings[i.inddPath] || []).slice();
+            for (const x of (options.carriedWarnings || {})[i.inddPath] || []) if (w.indexOf(x) === -1) w.push(x);
+            // like render.ownershipDecision: an INDD open with unsaved changes — Commit only when confirmed, never exported
+            const openUnsaved = i.inddPath === unsavedPath.value && !options.preview;
+            if (openUnsaved && !(options.checkOnly && (options.saveOpenEdits || []).indexOf(i.inddPath) !== -1)) {
+                return { inddPath: i.inddPath, warnings: [], error: "open in InDesign with unsaved changes", folder: "", image: null, unsavedEdits: true, committed: false, exported: false };
+            }
+            if (openUnsaved) calls.savedOpen = (calls.savedOpen || []).concat([i.inddPath]);
             const unacknowledged = options.acknowledged ? w.filter((x) => (options.acknowledged[i.inddPath] || []).indexOf(x) === -1) : undefined;
             const unsavedEdits = !!(options.acknowledged && check.unsaved && check.unsaved[i.inddPath]);
             const skipped = (options.skipIfWarnings && w.length) || (unacknowledged && unacknowledged.length) || unsavedEdits;
@@ -174,6 +186,7 @@ const render = {
     },
     async setExtensionVisible(item, visible) { if (check.extendWrites) fs.appendFileSync(item.inddPath, visible ? " +shown" : " +hidden"); return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: visible ? "extended" : "extension_hidden" }, saved: true }; },
     async extendProductImage(item) {
+        calls.extend = (calls.extend || 0) + 1;
         if (check.extendWrites) fs.appendFileSync(item.inddPath, " +extension");
         return { warnings: (check.warnings[item.inddPath] || []).slice(), image: { status: "extended", versions: [{ version: 2 }] }, saved: !!check.extendWrites,
             textColor: check.extendMeasures ? { names: ["White RGB"], pages: 1, lowContrast: 0, waitingForExtension: 0 } : null,
@@ -244,7 +257,7 @@ const sandbox = {
 vm.createContext(sandbox);
 let src = fs.readFileSync(PLUGIN + "/js/index.js", "utf8");
 src = src.replace("function showDialog(title, message, buttons, options) {", "function showDialog(title, message, buttons, options) { if (globalThis.__dialog) return globalThis.__dialog(title, message, buttons, options);");
-src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows, checkCommitFiles, commitFileIssue, sha256Hex, refreshProducts, contrastState, recordContrastFile, capsulePendingLine };";
+src += "\n;globalThis.__panel = { init, loadWorkflowLinks, openDetectionWorkflow, refreshCapsuleSummary, confirmCapsuleCoverage, importCapsuleFiles, importCapsuleForRow, detectWithWorkflow, editSubjectRow, regenerateRow, productActions, subjectLine, warningSummary, getStatus, setStatus, capsulePendingLine, rows: () => manifestRows, commitRow, previewRow, toggleExtension, extendRow, recordGeneration, renderTable, rowState, displayState, reviewSplit, productDetailText, products: () => products, detailLines, STATE_LABEL, productStatusLines, productSummary, exportableRows, checkCommitFiles, commitFileIssue, sha256Hex, refreshProducts, contrastState, recordContrastFile, capsulePendingLine, runExport, inputWarnings };";
 vm.runInContext(src, sandbox, { filename: "index.js" });
 const P = sandbox.__panel;
 const text = (id) => nodes[id] ? nodes[id].textContent : "";
@@ -403,6 +416,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     ok(JSON.stringify(st.manual.boundingBox) === JSON.stringify(edited.boundingBox) && Math.abs(st.auto.boundingBox.x - 0.067434) < 1e-6, "edit stored separately from the imported box");
     const after = P.getStatus(A6);
     ok(after.status === "review" && after.warnings.some((w) => /before the subject change/.test(w)) && !after.committedAt, "regenerated product with old extension results → Review + 're-check extension' warning");
+    ok(P.inputWarnings(after).some((w) => /before the subject change/.test(w)), "… kept as a carried warning (Preview / Commit re-checks can't drop it)");
 
     // Apply to current layout → Save Only: stored, nothing regenerated
     editorAnswers.push(() => ({ action: "apply_layout", layoutId: "service/1080x1920/up", values: { boundingBox: { x: 0.2, y: 0.3, width: 0.5, height: 0.5 }, focalPoint: edited.focalPoint } }));
@@ -882,7 +896,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             ok(/✓ Exported 1 product\(s\) · ⚠ 1 not exported — 1 changed after Commit/.test(text("export-message")), "Export message: '1 changed after Commit': " + text("export-message").split("\n")[0]);
 
             // legacy Commit without a fingerprint → held back until recommitted
-            P.setStatus(A6I, { status: "ready", warnings: [], committedAt: "2026-11-01T09:00:00Z", exportedAt: null, commitFile: null, commitFileChanged: null, acknowledgedWarnings: null });
+            P.setStatus(A6I, { status: "ready", warnings: [], inputWarnings: [], committedAt: "2026-11-01T09:00:00Z", exportedAt: null, commitFile: null, commitFileChanged: null, acknowledgedWarnings: null });
             delete P.getStatus(A6I).commitFile;
             ok(label(A6, A6I)[0] === "⚠ Needs Review" && P.commitFileIssue(P.getStatus(A6I)) === "unverified" && grey(lines(A6, A6I)).some((t) => /^Committed 2026-11-01 .* — no file record \(committed before file checks\)/.test(t)),
                 "legacy Commit without fingerprint (even without warnings) → Needs Review, 'no file record' history");
@@ -1044,6 +1058,76 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             check.extendWrites = false;
         }
 
+        // ----- open documents, Generate-only warnings, Extend with unsaved edits -----
+        {
+            const MDD = "Missing Detection Data: no Capsule JSON imported for this photo — the original default placement was used";
+            // Commit of an INDD open with unsaved changes: asks before saving; Cancel leaves everything
+            fs.writeFileSync(RI, "INDD A3 open " + "o".repeat(200));
+            fresh(RI, []); check.warnings[RI] = []; await P.recordContrastFile(RI, true, true);
+            unsavedPath.value = RI;
+            answers.push(null);
+            await P.commitRow(R3);
+            let dl = lastDialog();
+            ok(dl.title === "Commit A3?" && dl.buttons.join() === "Save & Commit" && /is open in InDesign with unsaved changes/.test(dl.message) && /Cancel leaves the document and your changes as they are/.test(dl.message)
+                && !P.getStatus(RI).committedAt && !(calls.savedOpen || []).length && /left as they are/.test(text("gen-message")),
+                "Commit, INDD open with unsaved changes: asks 'Save & Commit'; Cancel → not committed, nothing saved");
+            answers.push({ pick: /^Save & Commit$/ });
+            await P.commitRow(R3);
+            ok(P.getStatus(RI).committedAt && (calls.savedOpen || []).join() === RI, "Save & Commit → the confirmed save happens, then Commit");
+            // Commit All Ready: no confirmation in a batch → skipped
+            fresh(RI, []); await P.recordContrastFile(RI, true, true);
+            await nodes["btn-commit-all"].fire("click");
+            ok(!P.getStatus(RI).committedAt && /1 open with unsaved changes — commit it one by one \(Save & Commit\)/.test(text("gen-message")), "Commit All Ready skips an INDD open with unsaved changes (says so)");
+            // Export All: committed INDD now open with unsaved changes → refused, not saved
+            answers.push({ pick: /^Save & Commit$/ });
+            await P.commitRow(R3);
+            const ex0 = calls.exports.length, saved0 = (calls.savedOpen || []).length;
+            await nodes["btn-export"].fire("click");
+            ok(P.rowState(R3) === "committed" && (calls.savedOpen || []).length === saved0 && /open with unsaved changes/.test(text("export-message")), "Export All: committed INDD open with unsaved changes → not exported, not saved");
+            // single Extend with unsaved changes: stops before touching the INDD
+            const e0 = calls.extend || 0;
+            await P.extendRow(R3, "use_existing");
+            ok((calls.extend || 0) === e0 && lastDialog().title === "Unsaved changes", "Extend Image, INDD open with unsaved changes: stops ('Unsaved changes'), nothing extended or saved");
+            unsavedPath.value = "";
+
+            // Missing Detection Data (Generate-only) stays a warning through Commit / Preview / Export
+            fs.writeFileSync(QI, "INDD Q5 mdd " + "m".repeat(200));
+            P.setStatus(QI, { status: "review", warnings: [C1, MDD], inputWarnings: [MDD], error: "", committedAt: null, exportedAt: null, image: { status: "not_required" },
+                subject: { mode: "frames", zones: 1, inFrame: 0, detected: false, capsule: { status: "missing" } } });
+            check.warnings[QI] = [C1]; await P.recordContrastFile(QI, true, true);
+            ok(label()[0] === "⚠ Needs Review" && lines().filter((l) => /Missing Detection Data/.test(l[1])).length === 1 && lines().find((l) => /Missing Detection Data/.test(l[1]))[0] === "detail-warning",
+                "before Commit: Missing Detection Data shown once (subject line), amber: " + JSON.stringify(lines()));
+            await P.previewRow(Q);
+            ok(P.getStatus(QI).warnings.indexOf(MDD) !== -1, "Preview re-check keeps the Generate-only warning (no longer dropped)");
+            answers.push(null);
+            await P.commitRow(Q);
+            dl = lastDialog();
+            ok(dl.title === "Commit Q5 with warnings?" && dl.message.indexOf(MDD) !== -1 && dl.message.indexOf(C1) !== -1 && !P.getStatus(QI).committedAt, "Commit dialog lists Missing Detection Data with the other warnings; Cancel → not committed");
+            answers.push({ pick: /^Acknowledge & Commit$/ });
+            await P.commitRow(Q);
+            const sm = P.getStatus(QI);
+            ok(sm.committedAt && sm.acknowledgedWarnings.indexOf(MDD) !== -1 && label()[0] === "✓ Committed", "Acknowledge & Commit → Missing Detection Data acknowledged with the rest");
+            ok(lines().find((l) => /Missing Detection Data/.test(l[1]))[0] === "detail-muted" && amber(lines()).length === 0 && settings().rows.find((r) => r.label === "Subject data missing").icon === "info",
+                "acknowledged: subject line grey, no amber line left; Product settings row without a warning icon");
+            P.setStatus(QI, { acknowledgedWarnings: [C1] });
+            ok(label()[0] === "⚠ Needs Review" && lines().find((l) => /Missing Detection Data/.test(l[1]))[0] === "detail-warning" && settings().rows.find((r) => r.label === "Subject data missing").icon === "warn",
+                "not acknowledged → Needs Review, amber in the list AND Product settings (never green Committed + amber warning)");
+            const ex1 = calls.exports.length;
+            await nodes["btn-export"].fire("click");
+            ok(!P.getStatus(QI).exportedAt && P.exportableRows().indexOf(Q) === -1, "Export All: unacknowledged Missing Detection Data → not exported");
+            // older status records: no inputWarnings stored, warning already dropped by an old Preview → derived from the subject status
+            P.setStatus(QI, { warnings: [C1], inputWarnings: undefined });
+            delete P.getStatus(QI).inputWarnings;
+            ok(P.inputWarnings(P.getStatus(QI)).join() === MDD, "older record without inputWarnings: Missing Detection Data derived from the subject status (same text as Generate)");
+            // a new extension answers the "subject changed after the extension" warning; Missing Detection Data stays
+            const EXTW = "Extension results from before the subject change exist — extend again or validate them before Commit";
+            P.setStatus(QI, { inputWarnings: [MDD, EXTW], warnings: [C1, MDD, EXTW] });
+            await P.extendRow(Q, "use_existing");
+            ok(P.inputWarnings(P.getStatus(QI)).join() === MDD && P.getStatus(QI).warnings.indexOf(EXTW) === -1 && P.getStatus(QI).warnings.indexOf(MDD) !== -1,
+                "Extend again → 'subject changed' warning cleared, Missing Detection Data kept");
+            P.setStatus(QI, { subject: null, inputWarnings: [], warnings: [] }); // leave Q5 clean for the reload checks
+        }
+
         // ----- plugin reload: the acknowledgement persists with the right product -----
         check.warnings[QI] = [C1, C2]; fresh(QI, [C1, C2]);
         await P.recordContrastFile(QI, true, true); // freshly measured
@@ -1080,6 +1164,17 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         const Q3 = P3.rows().find((r) => r.headline === "Q5");
         ok(P3.getStatus(QI).commitFileChanged && P3.STATE_LABEL[P3.displayState(P3.rowState(Q3), P3.getStatus(QI))][0] === "⚠ Needs Review" && P3.exportableRows().indexOf(Q3) === -1,
             "INDD edited while the plugin was closed → found on reopen: Needs Review, not exportable");
+        // two Excel rows with the same product name → two INDDs (like Generate), exported once each
+        ROWS.push({ headline: "Q5", imagePath: P2, status: "matched" });
+        await nodes["btn-match"].fire("click");
+        const qs = P3.rows().filter((r) => r.headline === "Q5");
+        const qp = qs.map((r) => P3.products().get(r) && P3.products().get(r).inddPath);
+        ok(qs.length === 2 && qp[0] === QI && qp[1] === `${OUT}/InDesign/Service/Q5-2.indd`, "same product name twice: the second row maps to its own INDD (Q5-2), not to the first row's: " + qp.join(" | "));
+        const nE = calls.exports.length;
+        const rdup = await P3.runExport([{ rec: qs[0], subType: "service", inddPath: QI }, { rec: qs[0], subType: "service", inddPath: QI }], "preview", "x");
+        ok(calls.exports[nE].paths.length === 1 && rdup.duplicates.length === 1, "two references to the same INDD in one run → processed once (duplicate reported, nothing overwritten)");
+        ROWS.pop();
+        await nodes["btn-match"].fire("click");
     }
 
     console.log(f ? `${f} FAILED` : "all passed");
