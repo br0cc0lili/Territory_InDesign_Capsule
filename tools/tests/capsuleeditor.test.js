@@ -196,17 +196,17 @@ function fakeDom() {
     await new Promise((r) => realSetTimeout(r, 20));
     const sel3 = dom3.all.find((n) => n.tagName === "select");
     ok(sel3.children.map((o) => o.attrs.value).join() === "acme/1000x1000/up#3,acme/1000x1000/up#4", "two pages with the same layout id → two distinct dropdown entries (page 3, page 4)");
-    const tline = dom3.all.filter((n) => /ce-note/.test(n.className || "") && /Template/.test(n.textContent || ""));
-    ok(tline.length === 1 && tline[0].textContent === "⚠ Template layout changed · Regenerate required" && /detail-warning/.test(tline[0].className) && !dom3.all.some((n) => /ce-banner|\bbanner\b/.test(n.className || "")),
-        "INDD ≠ template → ONE short amber line 'Template layout changed · Regenerate required' (no banner box), not silent");
-    ok(dom3.all.some((n) => n.className === "picker-hint" && /Template changed — page 4: its image frame differs/.test(n.textContent)), "the reason stays available in Photo & Capsule details");
+    const tline = dom3.all.filter((n) => /ce-note/.test(n.className || "") && /template/i.test(n.textContent || ""));
+    ok(tline.length === 1 && tline[0].textContent === "⚠ Layout differs from template · Regenerate recommended" && /detail-warning/.test(tline[0].className) && !dom3.all.some((n) => /ce-banner|\bbanner\b/.test(n.className || "")),
+        "INDD frame ≠ template → ONE short line 'Layout differs from template · Regenerate recommended' (no banner box), not silent");
+    ok(dom3.all.some((n) => n.className === "picker-hint" && /Page 4 differs from the template: its image frame differs/.test(n.textContent)), "the reason stays available in Photo & Capsule details");
     const texts3 = () => dom3.all.filter((n) => n.parent && (n.parent.className || "") === "ce-layout-text").map((n) => n.textContent).join(" | ");
     ok(/Pages 3, 4 share this layout .* changes all of them/.test(texts3()), "shared layout explained before Apply: 'Pages 3, 4 share this layout — Apply to Current Layout changes all of them'");
     const zone3 = dom3.all.find((n) => n.className === "ce-zone-box");
     const z3 = zone3.style.left + zone3.style.width;
     sel3.value = "acme/1000x1000/up#4"; sel3.fire("change");
     const chip3 = dom3.all.filter((n) => (n.className || "").indexOf("ce-layout-status") === 0).pop().textContent;
-    ok(chip3 === "Template changed" && /Template layout changed · Regenerate required\./.test(texts3()), "page 4 (mismatch) → status 'Template changed' · Regenerate required (one line)");
+    ok(chip3 === "Layout differs" && /Layout differs from template · Regenerate recommended\./.test(texts3()) && !/Regenerate required/.test(texts3()), "page 4 (frame differs) → status 'Layout differs' · Regenerate recommended (one line)");
     ok(zone3.style.left + zone3.style.width !== z3, "each page shows ITS OWN red frame (page 3 ≠ page 4)");
     dom3.all.find((n) => n.tagName === "button" && n.textContent === "Apply to Current Layout").fire("click");
     const r3 = await p3;
@@ -238,7 +238,9 @@ function fakeDom() {
     ok(both.label === "Low resolution" && both.also.join() === "Extension needed", "low resolution + photo doesn't cover the frame → card 'Low resolution', 'Also: Extension needed' in the selected panel (found in InDesign: Dachbox)");
     ok(S({}).also.length === 0, "Ready → nothing else listed");
     ok(ed.templateMismatchText({ mismatches: [] }) === "" && ed.templateMismatchText(null) === "", "template check: matching INDD → no text");
-    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }] }) === "Template layout changed · Regenerate required", "template check: geometry differs → 'Template layout changed · Regenerate required'");
+    ok(ed.templateMismatchText({ mismatches: [{ page: 2, structural: false }] }) === "Layout differs from template · Regenerate recommended", "template check: frames differ → 'Layout differs from template · Regenerate recommended'");
+    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }, { page: 3, structural: true }] }) === "Template layout changed · Regenerate required" && ed.templateApplyNote({ mismatches: [{ page: 3, structural: true }] }).warn,
+        "template check: a page whose layout is no longer in the template → 'Template layout changed · Regenerate required'");
     ok(ed.templateMismatchText({ mismatches: [], templateNewer: true, verified: true, unverified: [] }) === "" && ed.templateLine({ mismatches: [], templateNewer: true, verified: true }) === null,
         "template only saved later (same geometry) → no text, no line");
     const grey = { cls: "detail-muted", text: "Template not verified" }, apx = { text: "Template not verified · Preview may be approximate", warn: false };
@@ -248,7 +250,7 @@ function fakeDom() {
         "a page that can't be compared → the same grey line (editor + Apply), reason in details");
     ok(ed.templateLine({ mismatches: [], verified: false, templateUnusable: true }).text === "⚠ Template not verified" && ed.templateLine({ mismatches: [], verified: false, templateUnusable: true }).cls === "detail-warning"
         && ed.templateApplyNote({ verified: false, templateUnusable: true }).warn === true, "template that can't rebuild the INDD → amber 'Template not verified'");
-    ok(ed.templateLine({ mismatches: [{ page: 2 }], verified: false }).text === "⚠ Template layout changed · Regenerate required", "a confirmed mismatch always wins over 'not verified'");
+    ok(ed.templateLine({ mismatches: [{ page: 2 }], verified: false }).text === "⚠ Layout differs from template · Regenerate recommended", "a confirmed mismatch always wins over 'not verified'");
     // subject box notes: only what affects the result
     const box = (x, y, w, h) => ({ x, y, width: w, height: h });
     ok(ed.subjectNote(box(0, 0.2, 0.4, 0.5), box(0, 0.2, 0.4, 0.5)) === null, "box touching one photo edge → no note");

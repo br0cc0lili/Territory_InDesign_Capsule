@@ -237,10 +237,14 @@ function classifyImportNotes(notes) {
 //   something couldn't be compared → grey "Template not verified" (never shown as a match,
 //   but it doesn't make Preview or Apply unsafe: Save & Regenerate always builds from the template);
 //   identical geometry (also a template only saved later) → nothing.
+//   (a page whose layout is no longer in the template → "Template layout changed · Regenerate required";
+//    frames that differ → "Layout differs from template · Regenerate recommended")
 function templateUnsure(c) { return c.verified === false || (c.unverified || []).length > 0; }
+const REQUIRED_TEXT = "Template layout changed · Regenerate required", RECOMMENDED_TEXT = "Layout differs from template · Regenerate recommended";
+function mismatchText(ms) { return (ms || []).some((m) => m.structural) ? REQUIRED_TEXT : RECOMMENDED_TEXT; }
 function templateLine(check) {
     const c = check || {};
-    if ((c.mismatches || []).length) return { cls: "detail-warning", text: "⚠ Template layout changed · Regenerate required" };
+    if ((c.mismatches || []).length) return { cls: "detail-warning", text: "⚠ " + mismatchText(c.mismatches) };
     if (c.templateUnusable) return { cls: "detail-warning", text: "⚠ Template not verified" };
     if (templateUnsure(c)) return { cls: "detail-muted", text: "Template not verified" };
     return null;
@@ -250,7 +254,7 @@ function templateLine(check) {
 // check: { mismatches, unverified, verified, templateUnusable }
 function templateApplyNote(check) {
     const c = check || {};
-    if ((c.mismatches || []).length) return { text: "Template layout changed · Regenerate required", warn: true };
+    if ((c.mismatches || []).length) return { text: mismatchText(c.mismatches), warn: true };
     if (c.templateUnusable) return { text: "Template not verified", warn: true };
     if (templateUnsure(c)) return { text: "Template not verified · Preview may be approximate", warn: false };
     return null;
@@ -456,7 +460,7 @@ async function showCapsuleEditor(options) {
     const infoLines = (options.info || []).concat(importNotes.details,
         check.verified === false && check.unverifiedReason ? ["Template not verified: " + check.unverifiedReason + "."] : [],
         (check.unverified || []).map((u) => `Template not verified — page ${u.page}: ${u.reasons.join("; ")}`),
-        (check.mismatches || []).map((m) => `Template changed — page ${m.page}: ${m.reasons.join("; ")}`));
+        (check.mismatches || []).map((m) => `Page ${m.page} differs from the template: ${m.reasons.join("; ")}`));
     if (infoLines.length) {
         const infoBox = el("div", "ce-group");
         for (const line of infoLines) infoBox.appendChild(el("div", "picker-hint", line));
@@ -566,7 +570,8 @@ async function showCapsuleEditor(options) {
     // the selected layout's status, from the EXISTING placement preview (same calculation as Generate)
     function statusOf(l) {
         const m = mismatchOf(l.page);
-        if (m) return { level: "review", label: "Template changed", text: "Template layout changed · Regenerate required.", also: [] };
+        if (m) return m.structural ? { level: "review", label: "Template changed", text: REQUIRED_TEXT + ".", also: [] }
+            : { level: "review", label: "Layout differs", text: RECOMMENDED_TEXT + ".", also: [] };
         const pv = resultFor(l);
         const pb = previewedBox || box;
         return pv ? layoutStatus(pv, { fullImageChosen: isWholeBox(pb) && !sameBox(pb, auto.boundingBox) }) : { level: "info", label: "No preview", text: "", also: [] };

@@ -160,13 +160,17 @@ const zones = (g) => g.pages.map((p) => (p.zone ? J(p.zone.bounds) : "—"));
     // ----- template changes: geometry, not timestamps -----
     const G = (o, t) => render.readPlacementGeometry(o, t);
     const silent = (g) => g.mismatches.length === 0 && g.unverified.length === 0 && g.verified && ed.templateLine(g) === null && ed.templateMismatchText(g) === "";
-    const changed = (g, re) => g.mismatches.length === 1 && re.test(g.mismatches[0].reasons.join("; ")) && ed.templateLine(g).text === "⚠ Template layout changed · Regenerate required"
+    const changed = (g, re) => g.mismatches.length === 1 && re.test(g.mismatches[0].reasons.join("; "))
+        && ed.templateLine(g).text === (g.mismatches[0].structural ? "⚠ Template layout changed · Regenerate required" : "⚠ Layout differs from template · Regenerate recommended")
         && ed.templateApplyNote(g).warn === true;
     const T5 = "/t5/ACME_PG_DataMerge.indd";
     const a = await G("/o5/ACME_Same.indd", T5);
     ok(a.templateNewer && silent(a) && a.pages[0].zone && J(a.pages[0].zone.bounds) === J(ZA),
         "template saved later, identical geometry → no warning, no notice; the preview uses the template's red frame");
-    ok(changed(await G("/o5/ACME_HeadMoved.indd", T5), /headline frame differs/), "headline frame moved / resized → 'Template layout changed · Regenerate required'");
+    ok(changed(await G("/o5/ACME_HeadMoved.indd", T5), /headline frame differs/), "headline frame moved / resized → 'Layout differs from template · Regenerate recommended'");
+    const wf = await G("/o5/ACME_WithFooter.indd", T5);
+    ok(wf.mismatches[0].structural === true && ed.templateLine(wf).text === "⚠ Template layout changed · Regenerate required",
+        "page whose layout is no longer in the template → 'Template layout changed · Regenerate required'");
     ok(changed(await G("/o5/ACME_FrameMoved.indd", T5), /image frame differs/), "image frame dimension changed → changed (existing check)");
     ok(changed(await G("/o5/ACME_WithFooter.indd", T5), /footer frame is missing from the current template|this layout is not in the current template/), "footer frame on one side only → changed (a footer also changes the layout id)");
     const oz = await G("/o5/ACME_OldZone.indd", T5);

@@ -2206,7 +2206,8 @@ function fixedTextEdges(sizing, ref) {
 //                   (all four when auto-sizing is off; text filled in only moves the others);
 //                   a frame on one side only is a difference.
 // Only when a frame's auto-sizing can't be read is that page unverified — never "matches".
-// → { mismatches: [{ page, layoutId, reasons }], unverified: [{ page, layoutId, reasons }] }
+// Historical red frames are NOT verified: what an existing INDD was placed with can't be read back.
+// → { mismatches: [{ page, layoutId, reasons, structural }], unverified: [{ page, layoutId, reasons }] }
 function matchProductToTemplate(productPages, templatePages) {
     const rel = (b, pb) => (b && pb ? [b[0] - pb[0], b[1] - pb[1], b[2] - pb[0], b[3] - pb[1]] : null);
     const near = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) <= 0.5);
@@ -2234,7 +2235,8 @@ function matchProductToTemplate(productPages, templatePages) {
                 if (!pr || !tr || edges.some((e) => Math.abs(edge[e](pr) - edge[e](tr)) > 0.5)) reasons.push(`its ${role} frame differs from the current template`);
             }
         }
-        if (reasons.length) mismatches.push({ page: p.page, layoutId: p.layoutId, reasons });
+        // structural: the page has no counterpart in the current template (only Regenerate can make them agree)
+        if (reasons.length) mismatches.push({ page: p.page, layoutId: p.layoutId, reasons, structural: !t });
         else if (unsure.length) unverified.push({ page: p.page, layoutId: p.layoutId, reasons: unsure });
     }
     return { mismatches, unverified };
