@@ -3334,32 +3334,31 @@ async function commitRow(rec) {
         const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
         if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
             // …so the designer decides explicitly.
+            // Compact confirmation; the technical part (scores, file record) stays in collapsed details.
             const shown = o.warnings.slice();
             const n = shown.length;
             const before = getStatus(item.inddPath) || {};
             const recommit = !!before.committedAt;
-            const known = (before.acknowledgedWarnings || []).filter((w) => shown.indexOf(w) !== -1).length;
             const stale = o.contrast === "stale";
-            const parts = [];
-            if (n) {
-                parts.push(`This product has ${n} warning${n === 1 ? "" : "s"}` + (known ? ` (${known} acknowledged at the last Commit)` : "") + ":\n• " +
-                    shown.map((w) => (stale && /low text contrast/i.test(w) ? "(old score) " : "") + w).join("\n• "));
-                parts.push(`Acknowledging does not fix ${n === 1 ? "it" : "them"}` + (stale ? "." : ": low text contrast stays exactly as measured (the APCA scores above).") +
-                    ` It records that you reviewed ${n === 1 ? "this warning" : "these warnings"} and accept ${n === 1 ? "it" : "them"} for this output.`);
-            }
+            const plural = n === 1 ? "" : "s";
+            const details = [];
             if (contrastCheck) {
-                parts.push((stale
-                    ? "⚠ This .indd changed after its last contrast check (APCA) — e.g. text colour or background edited by hand. The stored contrast scores are out of date"
-                    : "⚠ There is no record of a contrast check (APCA) for this version of the .indd (made before contrast tracking)") +
-                    ", and Commit does not measure contrast. To measure it again: Regenerate .indd or Re-extend Image with Auto Text Color.");
-                parts.push("Committing now means: \"I reviewed the contrast in the current document and accept the result.\" " +
-                    "It is saved as Reviewed manually for this exact file — not as an APCA pass — and is cancelled if the file changes again.");
+                details.push(stale ? "The .indd changed after its last APCA check — the scores below are old." : "No APCA check is recorded for this version of the .indd.");
+                details.push("Saved as Reviewed manually for this exact file (SHA-256) — cancelled if the file changes. To measure again: Regenerate .indd or Re-extend Image with Auto Text Color.");
             }
-            parts.push("The product then shows Committed" + (n ? " with grey notices; the texts stay in Details" : "") + ". " +
-                "Regenerate, Image Extension, any new warning or another change to the file sends it back to Needs Review." +
-                (recommit ? "\n\nCancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : ".") : ""));
-            const go = await showDialog(`${recommit ? "Recommit" : "Commit"} ${rec.headline}${contrastCheck ? " — review contrast?" : " with warnings?"}`, parts.join("\n\n"),
-                [{ label: contrastCheck ? "Reviewed Manually — Commit" : "Acknowledge & Commit", value: "go", danger: true }]);
+            for (const w of shown) details.push("• " + (stale && /low text contrast/i.test(w) ? "(old score) " : "") + w);
+            if (recommit) details.push("Cancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : "."));
+            const go = contrastCheck
+                ? await showDialog("Contrast Not Verified",
+                    "The text contrast hasn't been checked for this version.\nReview it visually before committing." +
+                    (n ? `\n${n} warning${plural} will be acknowledged.` : ""),
+                    [{ status: [["dialog-note", "Manual review does not count as an APCA check."]] },
+                        { details: details.join("\n") },
+                        { label: "Reviewed & Commit", value: "go" }])
+                : await showDialog(recommit ? "Recommit with Warnings" : "Commit with Warnings",
+                    `${n} warning${plural} will stay visible as notices.\nAcknowledging doesn't fix ${n === 1 ? "it" : "them"}.`,
+                    [{ details: details.join("\n") },
+                        { label: "Acknowledge & Commit", value: "go" }]);
             if (go !== "go") {
                 const still = getStatus(item.inddPath);
                 setMessage(still && still.committedAt ? `Not recommitted — ${rec.headline} keeps its earlier Commit` +

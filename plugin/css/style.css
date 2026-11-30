@@ -357,6 +357,7 @@ dialog {
 }
 
 .dialog-status.detail-muted { color: #ccc; }
+.dialog-status.dialog-note { font-size: 11px; color: #9a9a9a; margin: 0 0 6px; }
 
 .dialog-buttons .dialog-input-label {
     margin-top: 2px;
