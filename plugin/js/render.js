@@ -2129,8 +2129,8 @@ async function readPlacementGeometry(productInddPath, templatePath) {
                 for (const [role, tf] of [["headline", findHeadlineFrame(page)], ["footer", findFooterFrame(page)]]) {
                     if (!tf) continue;
                     let sizing = null, ref = null;
-                    try { sizing = enumName(indesign().AutoSizingTypeEnum, tf.textFramePreferences.autoSizingType); } catch (e) {}
-                    try { ref = enumName(indesign().AutoSizingReferenceEnum, tf.textFramePreferences.autoSizingReferencePoint); } catch (e) {}
+                    try { sizing = enumName(indesign().AutoSizingTypeEnum, tf.textFramePreferences.autoSizingType, AUTO_SIZING_TYPES); } catch (e) {}
+                    try { ref = enumName(indesign().AutoSizingReferenceEnum, tf.textFramePreferences.autoSizingReferencePoint, AUTO_SIZING_REFS); } catch (e) {}
                     try { textFrames[role] = { bounds: Array.from(tf.geometricBounds, Number), sizing, ref }; } catch (e) {}
                 }
                 pages.push({ layout: pg.layout, layoutId: lid(pg.layout), page: pg.index + 1,
@@ -2171,10 +2171,17 @@ async function readPlacementGeometry(productInddPath, templatePath) {
     return { source: "template", pages: templatePages, mismatches: [], unverified: [], verified: true, unverifiedReason: "", templateNewer: false, templateName };
 }
 
-// Name of an InDesign enum value ("OFF", "TOP_LEFT_POINT", …), or null.
-function enumName(E, v) {
-    if (!E || v === undefined || v === null) return null;
-    for (const k of Object.keys(E)) { try { if (String(E[k]) === String(v)) return k; } catch (e) {} }
+// Name of an InDesign enum value ("OFF", "TOP_LEFT_POINT", …) out of the known
+// names, or null. UXP's InDesign enums have NO enumerable keys (Object.keys → [],
+// found in the host), so the names are listed explicitly.
+const AUTO_SIZING_TYPES = ["OFF", "HEIGHT_ONLY", "WIDTH_ONLY", "HEIGHT_AND_WIDTH", "HEIGHT_AND_WIDTH_PROPORTIONALLY"];
+const AUTO_SIZING_REFS = ["TOP_LEFT_POINT", "TOP_CENTER_POINT", "TOP_RIGHT_POINT", "LEFT_CENTER_POINT", "CENTER_POINT",
+    "RIGHT_CENTER_POINT", "BOTTOM_LEFT_POINT", "BOTTOM_CENTER_POINT", "BOTTOM_RIGHT_POINT"];
+function enumName(E, v, names) {
+    if (v === undefined || v === null) return null;
+    for (const k of names || []) {
+        try { if (E && E[k] !== undefined && (E[k] === v || String(E[k]) === String(v))) return k; } catch (e) {}
+    }
     return null;
 }
 
@@ -4231,7 +4238,7 @@ module.exports = {
     pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
     lowContrastWarnings, textColorWarnings, summarizeTextColors, textColorLogLine, colorValueToRgb, resolveTemplateColors, recordTemplateColors, planSharedTextColor, TEXT_COLOR_CONFIG,
     csvCell, newRunId, tagRunLines, planGenerationLogAppend, historyLine, recordGenerationRun, GENERATION_LOG,
-    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, matchProductToTemplate, fixedTextEdges, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
+    capsuleMissingWarning, capsuleStatusRecord, previewPlacementForPage, readPlacementGeometry, matchProductToTemplate, fixedTextEdges, enumName, workflowPlanMismatch, applyWorkflowPlan, placeProductImage,
     collectLayoutGeometry, readLayoutGeometry, measureProductGeometry, productCopyOf, buildInddFileName,
     checkExtensionBackend, EXTENSION_ENGINE, extensionBackendConfig,
 };

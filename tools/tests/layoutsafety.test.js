@@ -11,7 +11,7 @@ const path = require("path"), Module = require("module");
 const P = path.resolve(__dirname, "../../plugin/js");
 let f = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
 const J = JSON.stringify;
-class TextFrame { constructor(n, b, sizing, ref) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "text" }; this.textFramePreferences = { autoSizingType: sizing || "OFF", autoSizingReferencePoint: ref || "TOP_LEFT_POINT" }; } }
+class TextFrame { constructor(n, b, sizing, ref) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "text" }; this.textFramePreferences = { autoSizingType: enumValue(sizing || "OFF"), autoSizingReferencePoint: enumValue(ref || "TOP_LEFT_POINT") }; } }
 class Rectangle { constructor(n, b) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "image" }; } }
 const page = (w, h, items) => ({ bounds: [0, 0, h, w], name: "1", label: "", allPageItems: items });
 const std = (w, h, top, zone, footer, frame) => [new Rectangle("<<MainImage>>", frame || (footer ? [0, 0, h - 140, w] : [0, 0, h, w])),
@@ -82,13 +82,17 @@ for (const k of Object.keys(DOCS)) if (/^\/o[5-9]\//.test(k)) MTIME[k] = 50000; 
 for (const k of ["/t5", "/t5b", "/t5d", "/t6", "/t6b", "/t6c", "/t8"]) MTIME[k + "/ACME_PG_DataMerge.indd"] = 90000; // saved later
 MTIME["/t5c/ACME_PG_DataMerge.indd"] = 1000; MTIME["/t7/ACME_PG_DataMerge.indd"] = 1000;      // older
 MTIME["/t7b/ACME_PG_DataMerge.indd"] = 50000;                                                  // replaced, same time as the INDD
+// like UXP's InDesign enums (found in the host): Object.keys() → [], values are objects whose String() is the name
+const ENUM_VALUES = {};
+const enumValue = (k) => ENUM_VALUES[k] || (ENUM_VALUES[k] = { toString: () => k });
+function hostEnum(names) { const E = {}; for (const k of names) Object.defineProperty(E, k, { value: enumValue(k), enumerable: false }); return E; }
 const o = Module._load;
 Module._load = function (r) {
     if (r === "uxp") return { storage: { localFileSystem: { getEntryWithUrl: async (u) => { const p = String(u).replace(/^file:/, ""); if (!DOCS[p]) throw new Error("nf");
         return { nativePath: p, getMetadata: async () => ({ dateModified: new Date(MTIME[p] || 1000) }) }; } } }, shell: {} };
     if (r === "indesign") return { app: { open: (p) => { if (!DOCS[p]) throw new Error("no doc " + p); return DOCS[p](); } }, OpenOptions: { OPEN_COPY: "copy" }, SaveOptions: { NO: "no" }, MeasurementUnits: { POINTS: "pt" },
-        FitOptions: { PROPORTIONALLY: "p", CONTENT_AWARE_FIT: "c", FILL_PROPORTIONALLY: "f", CENTER_CONTENT: "cc" }, AutoSizingTypeEnum: { OFF: "OFF", HEIGHT_ONLY: "HEIGHT_ONLY", WIDTH_ONLY: "WIDTH_ONLY", HEIGHT_AND_WIDTH: "HEIGHT_AND_WIDTH", HEIGHT_AND_WIDTH_PROPORTIONALLY: "HEIGHT_AND_WIDTH_PROPORTIONALLY" },
-        AutoSizingReferenceEnum: Object.fromEntries(["TOP_LEFT_POINT", "TOP_CENTER_POINT", "TOP_RIGHT_POINT", "LEFT_CENTER_POINT", "CENTER_POINT", "RIGHT_CENTER_POINT", "BOTTOM_LEFT_POINT", "BOTTOM_CENTER_POINT", "BOTTOM_RIGHT_POINT"].map((k) => [k, k])) };
+        FitOptions: { PROPORTIONALLY: "p", CONTENT_AWARE_FIT: "c", FILL_PROPORTIONALLY: "f", CENTER_CONTENT: "cc" }, AutoSizingTypeEnum: hostEnum(["OFF", "HEIGHT_ONLY", "WIDTH_ONLY", "HEIGHT_AND_WIDTH", "HEIGHT_AND_WIDTH_PROPORTIONALLY"]),
+        AutoSizingReferenceEnum: hostEnum(["TOP_LEFT_POINT", "TOP_CENTER_POINT", "TOP_RIGHT_POINT", "LEFT_CENTER_POINT", "CENTER_POINT", "RIGHT_CENTER_POINT", "BOTTOM_LEFT_POINT", "BOTTOM_CENTER_POINT", "BOTTOM_RIGHT_POINT"]) };
     return o.apply(this, arguments);
 };
 const render = require(P + "/render.js"), cap = require(P + "/capsule.js"), ed = require(P + "/capsuleeditor.js");
@@ -216,6 +220,8 @@ const zones = (g) => g.pages.map((p) => (p.zone ? J(p.zone.bounds) : "—"));
     const br = await G("/o9/ACME_Broken.indd", T5);
     ok(br.source === "template" && br.verified === false && /couldn't be read/.test(br.unverifiedReason) && J(ed.templateLine(br)) === J({ cls: "detail-muted", text: "Template not verified" }),
         "product INDD can't be read → template layouts shown (what Regenerate builds), grey 'Template not verified'");
+    ok(Object.keys(require("indesign").AutoSizingTypeEnum).length === 0 && render.enumName(require("indesign").AutoSizingTypeEnum, enumValue("HEIGHT_ONLY"), ["OFF", "HEIGHT_ONLY"]) === "HEIGHT_ONLY",
+        "host-like enums (no enumerable keys, object values) → names still read (regression: host showed 'auto-sizing can't be read' everywhere)");
     // fixed edges
     const fe = render.fixedTextEdges;
     ok(J(fe("OFF")) === J(["top", "left", "bottom", "right"]) && J(fe("HEIGHT_ONLY", "BOTTOM_RIGHT_POINT")) === J(["left", "right", "bottom"])
