@@ -37,6 +37,19 @@ const isProtected = (f) => PLATFORM_OR_CONFIG.test(f) || CREDENTIAL_NAMES.test(f
 
 const reply = (statusCode, body) => ({ statusCode, headers: { 'Cache-Control': 'no-store' }, body })
 const statusOf = (res) => Number((res && (res.statusCode || (res.error && res.error.statusCode))) || 200)
+
+// Every outcome leaves this action as a normal web response ({ statusCode, body }), never as
+// { error } / a throw: Adobe I/O Runtime keeps activation records only for FAILED blocking calls,
+// and a failed sequence record includes the validator step, which carries the request (and the
+// user's Authorization header) to this action. Same HTTP status and body for the plugin.
+function asWebResponse (res) {
+  if (res && res.error && typeof res.error === 'object') {
+    const e = res.error
+    return { statusCode: Number(e.statusCode) || 500, headers: { ...(e.headers || {}), 'Cache-Control': 'no-store' }, body: e.body !== undefined ? e.body : { error: 'server error' } }
+  }
+  if (!res || typeof res !== 'object') return reply(500, { error: 'server error' })
+  return res
+}
 const isText = (v) => typeof v === 'string' && v.length > 0
 
 function credentialOk (c, orgId) {
@@ -106,10 +119,15 @@ async function main (params, deps = {}) {
     res = await (deps.run ? deps.run(name) : op.run())(innerParams(op, input, params.__ims_oauth_s2s, s))
   } catch (e) {
     logger.error(`capsule-api ${name}: action failed`)
-    res = { error: { statusCode: 500, body: { error: 'server error' } } }
+    res = reply(500, { error: 'server error' })
   }
   logger.info(`capsule-api ${name} user=${who.userKey.slice(0, 8)} status=${statusOf(res)}`)
-  return res
+  return asWebResponse(res)
 }
 
-module.exports = { main, innerParams, credentialOk, isProtected }
+// Last line of defence for the same reason: nothing escapes as a thrown error.
+async function safeMain (params, deps) {
+  try { return await main(params, deps) } catch (e) { return reply(500, { error: 'server error' }) }
+}
+
+module.exports = { main: safeMain, innerParams, credentialOk, isProtected, asWebResponse }

@@ -6,7 +6,7 @@
 *   node scripts/capsule-killswitch.js off      → pause: the gateway refuses all actions (503)
 *   node scripts/capsule-killswitch.js on       → resume
 *
-* Uses the namespace credentials from this app's .env (AIO_RUNTIME_NAMESPACE / AIO_RUNTIME_AUTH),
+* Uses the namespace credentials from this app's .env (AIO_runtime_namespace / AIO_runtime_auth),
 * read into memory only — never printed. Same State store the deployed `territory-capsule/api`
 * action reads. Run from the app folder (where .env is).
 */
@@ -21,10 +21,11 @@ async function main (argv) {
     return 2
   }
   require('dotenv').config({ path: path.join(process.cwd(), '.env'), quiet: true })
-  const namespace = process.env.AIO_RUNTIME_NAMESPACE
-  const auth = process.env.AIO_RUNTIME_AUTH
+  // App Builder writes AIO_runtime_namespace / AIO_runtime_auth (upper case accepted too)
+  const namespace = process.env.AIO_runtime_namespace || process.env.AIO_RUNTIME_NAMESPACE
+  const auth = process.env.AIO_runtime_auth || process.env.AIO_RUNTIME_AUTH
   if (!namespace || !auth) {
-    console.log('AIO_RUNTIME_NAMESPACE / AIO_RUNTIME_AUTH not found in .env (run from the app folder)')
+    console.log('AIO_runtime_namespace / AIO_runtime_auth not found in .env (run from the app folder)')
     return 1
   }
   const { State } = require('@adobe/aio-sdk')

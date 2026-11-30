@@ -228,10 +228,29 @@ describe('api gateway', () => {
     const tok = token()
     const run = jest.fn(async () => { throw new Error(`boom ${CRED.client_secret} ${tok}`) })
     const r = await api.main({ __ow_headers: headers(tok), __ims_oauth_s2s: CRED, action: 'capsule-detect', input: { storagePaths: ['p'] } }, { settings: S, now: NOW, state: fakeState(), run: () => run })
-    expect(r.error.statusCode).toBe(500)
+    expect(r.statusCode).toBe(500)
+    expect(r.body).toEqual({ error: 'server error' })
     const w = await api.main({ __ow_headers: headers(tok), __ims_oauth_s2s: CRED, action: 'whoami' }, { settings: S, now: NOW, state: fakeState() })
     const seen = JSON.stringify([r, w, logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls, logger.debug.mock.calls])
     for (const secret of [CRED.client_secret, CRED.client_id, tok, 'USER1@AdobeID']) expect(seen).not.toContain(secret)
+  })
+
+  test('no outcome leaves the gateway as a failed activation ({ error } or a throw)', async () => {
+    const cases = [
+      async () => ({ error: { statusCode: 409, body: { error: 'upload already used' } } }),
+      async () => ({ error: { statusCode: 502 } }),
+      async () => { throw new Error('crash') },
+      async () => undefined,
+      async () => ({ statusCode: 200, body: { jobId: 'J' } })
+    ]
+    const got = []
+    for (const run of cases) got.push(await call({ action: 'capsule-detect', input: { storagePaths: ['p'] } }, { state: fakeState(), run: () => run }))
+    expect(got.map((r) => [r.statusCode, r.error === undefined])).toEqual([[409, true], [502, true], [500, true], [500, true], [200, true]])
+    expect(got[0].body).toEqual({ error: 'upload already used' })
+    expect(got[0].headers['Cache-Control']).toBe('no-store')
+    const broken = await api.main(null, { settings: S })
+    expect(broken.statusCode).toBe(500)
+    expect(broken.error).toBeUndefined()
   })
 
   test('free actions get no credential', async () => {
@@ -244,8 +263,9 @@ describe('api gateway', () => {
   test('the REAL existing capsule-detect runs unchanged behind the gateway (its key check passes)', async () => {
     Files.init.mockResolvedValue({ list: jest.fn(async () => []) })
     const r = await call({ action: 'capsule-detect', input: { storagePaths: [`subject/uploads/SUB_aaaa00000000-${Date.now() - 60000}.png`] } }, { state: fakeState() })
-    expect(r.error.statusCode).toBe(404) // got past checkPluginKey (would be 401) and found no upload
-    expect(r.error.body.error).toMatch(/upload not found/)
+    expect(r.statusCode).toBe(404) // got past checkPluginKey (would be 401) and found no upload
+    expect(r.body.error).toMatch(/upload not found/)
+    expect(r.error).toBeUndefined() // returned as a normal web response (no failed activation record)
   })
 
   test('the REAL existing action still refuses a wrong key (the check itself is unchanged)', async () => {
@@ -274,6 +294,11 @@ describe('op table and configuration', () => {
     expect(W.capsulePlace).toEqual(pick(manifest['territory-app'].actions['capsule-place-status'].inputs, /^PLACEMENT_/))
     expect(W.extension).toEqual(pick(manifest['territory-app-extension'].actions['expand-image'].inputs, /^EXTENSION_/))
     expect(W.extension).toEqual(pick(manifest['territory-app-extension'].actions['expand-status'].inputs, /^EXTENSION_/))
+  })
+  test('settings: the Single-Page App client id is configured (public 32-hex id), org pinned, IMS env prod', () => {
+    expect(realSettings.SPA_CLIENT_ID).toMatch(/^[0-9a-f]{32}$/)
+    expect(realSettings.ORG_ID).toMatch(/^[0-9A-F]{24}@AdobeOrg$/)
+    expect(realSettings.IMS_ENV).toBe('prod')
   })
   test('territory-capsule package: no inputs (no shared key, no IDs), Adobe auth on api only', () => {
     const p = manifest['territory-capsule'].actions
@@ -360,6 +385,12 @@ describe('auth-callback', () => {
     expect(r.body).not.toMatch(/https?:\/\//)
     expect((await cb({ __ow_method: 'get', result: 'ok' }, fakeState())).body).toMatch(/return to InDesign/)
     for (const k of ['constructor', '__proto__', 'toString']) expect((await cb({ __ow_method: 'get', result: k }, fakeState())).body).toMatch(/expired/)
+  })
+
+  test('never fails as an activation, even on unexpected input', async () => {
+    const r = await callback.main(null, { settings: S, state: fakeState() })
+    expect(r.error).toBeUndefined()
+    expect(r.statusCode).toBeGreaterThanOrEqual(200)
   })
 
   test('State unavailable → no crash, nothing exposed', async () => {

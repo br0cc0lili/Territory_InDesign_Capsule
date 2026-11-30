@@ -125,4 +125,9 @@ async function main (params, deps = {}) {
   }
 }
 
-module.exports = { main, page }
+// Never fails as an activation (failed blocking calls are recorded by Runtime — see api.js).
+async function safeMain (params, deps) {
+  try { return await main(params, deps) } catch (e) { return json(503, { error: 'sign-in service unavailable' }) }
+}
+
+module.exports = { main: safeMain, page }
