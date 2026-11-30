@@ -1414,17 +1414,32 @@ function settle(ms) {
 // workflow below only ever save-as's to a new path, so the template is still
 // never written either way.
 async function openTemplateCopy(templatePath) {
-    const { app, OpenOptions } = indesign();
+    return openWorkingCopy(templatePath, { strict: false, quiet: false });
+}
+
+// The one OPEN_COPY mechanism (templates for Generate; the designer's open
+// product INDDs for Preview / Export — see acquireDocument).
+//   strict: never fall back to a normal open (that would return a document the
+//     designer has open) — refuse when OPEN_COPY isn't available
+//   quiet: no InDesign dialogs while opening (restored afterwards)
+async function openWorkingCopy(path, options) {
+    const { app, OpenOptions, UserInteractionLevels } = indesign();
+    const strict = !!(options && options.strict), quiet = !!(options && options.quiet);
     const openCopy = OpenOptions && OpenOptions.OPEN_COPY;
+    if (!openCopy && strict) throw new Error(`can't open a separate working copy of ${basename(path)} in this InDesign version — nothing was changed`);
     let lastErr = null;
     // One retry: the very first open after a close is the one most likely to
     // hit a half-torn-down previous document.
     for (let attempt = 0; attempt < 2; attempt++) {
+        let level = null;
         try {
-            return openCopy ? app.open(templatePath, false, openCopy) : app.open(templatePath, false);
+            if (quiet && UserInteractionLevels) { level = app.scriptPreferences.userInteractionLevel; app.scriptPreferences.userInteractionLevel = UserInteractionLevels.NEVER_INTERACT; }
+            return openCopy ? app.open(path, false, openCopy) : app.open(path, false);
         } catch (e) {
             lastErr = e;
             await settle(500);
+        } finally {
+            if (level !== null) { try { app.scriptPreferences.userInteractionLevel = level; } catch (e) {} }
         }
     }
     throw lastErr;
@@ -2460,6 +2475,12 @@ function findOpenDocument(path) {
 // grow). When it can't tell, it closes nothing and refuses the operation.
 //   returns { doc, owned, wasOpen, modified } — modified: state BEFORE the
 //   plugin touched it (unknown → true, the safe side)
+// options.workingCopy: an INDD that is already open and UNCHANGED is not used
+//   itself but through a hidden OPEN_COPY of the saved file (identical content)
+//   → { doc: copy, owned: true, wasOpen: true, viaCopy: true }. Confirmed in the
+//   host: doc.exportFile() marks the exported document modified; a copy keeps the
+//   designer's document untouched. Not for an INDD with unsaved edits (the copy
+//   would show the older saved file) — ownershipDecision handles those.
 function docModified(doc) {
     try { return !!doc.modified; } catch (e) { return true; }
 }
@@ -2479,6 +2500,20 @@ function openDocumentCount() {
     try { return Number(indesign().app.documents.length); } catch (e) { return null; }
 }
 async function acquireDocument(path, options) {
+    const h = await acquireDocumentItself(path, options);
+    if (!(options && options.workingCopy) || !h.wasOpen || h.modified) return h;
+    const n0 = openDocumentCount();
+    const copy = await openWorkingCopy(path, { strict: true, quiet: true });
+    // a real copy is a NEW document: different id, and one more open document
+    let same = copy === h.doc;
+    try { same = same || copy.id === h.doc.id; } catch (e) {}
+    const n1 = openDocumentCount();
+    if (n0 === null || n1 === null || n1 !== n0 + 1) same = true;
+    // never close what came back if it is the designer's own document
+    if (same) throw new Error(`couldn't open a separate working copy of ${basename(path)} — nothing was changed`);
+    return { doc: copy, owned: true, wasOpen: true, viaCopy: true, modified: false, lookupMissed: !!h.lookupMissed };
+}
+async function acquireDocumentItself(path, options) {
     const { app } = indesign();
     const found = await findOpenDocumentAsync(path);
     if (found) return { doc: found, owned: false, wasOpen: true, modified: docModified(found) };
@@ -2505,14 +2540,16 @@ function releaseDocument(handle) {
     if (handle && handle.owned && handle.doc) closeWithoutSaving(handle.doc);
 }
 // PURE. What an operation may do with the INDD it acquired:
-//   preview — use it as it is (in-memory edits included); never save, never close
+//   preview — unchanged open INDD: through a working copy (acquireDocument);
+//     with unsaved edits: the document itself, read + exported only (host-checked:
+//     the edits stay, nothing is saved); never save, never close
 //   final export — refuse an open INDD with unsaved changes (never save, never
 //     export unsaved changes)
 //   commit — save unsaved changes only when the designer confirmed it
 //     (saveAllowed), otherwise refuse
 // → { action: "use" | "save" | "refuse", reason }
 function ownershipDecision(handle, mode, saveAllowed) {
-    if (!handle.wasOpen || !handle.modified) return { action: "use" };
+    if (handle.viaCopy || !handle.wasOpen || !handle.modified) return { action: "use" };
     if (mode === "preview") return { action: "use" };
     if (mode === "commit") return saveAllowed ? { action: "save" } : { action: "refuse", reason: "open in InDesign with unsaved changes — Commit asks before saving them" };
     return { action: "refuse", reason: "open in InDesign with unsaved changes — save it and Recommit .indd first (nothing exported, nothing saved)" };
@@ -2765,9 +2802,12 @@ async function exportFromIndds(items, outputRootPath, onProgress, options) {
         let handle = null;
         try {
             if (!(await pathExists(inddPath))) throw new Error("INDD not found — generate it first");
-            handle = await acquireDocument(inddPath, { visible: false });
+            // Preview / Export export JPGs, which marks the source document modified →
+            // an unchanged INDD the designer has open is exported from a working copy
+            handle = await acquireDocument(inddPath, { visible: false, workingCopy: mode !== "commit" });
             doc = handle.doc;
             outcome.wasOpen = handle.wasOpen;
+            outcome.viaCopy = !!handle.viaCopy;
             const decision = ownershipDecision(handle, mode, saveOpen.indexOf(String(inddPath).toLowerCase()) !== -1);
             if (decision.action === "refuse") {
                 outcome.unsavedEdits = true;
