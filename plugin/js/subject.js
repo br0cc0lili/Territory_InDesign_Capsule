@@ -14,7 +14,21 @@
 // Connection from plugin/backend.config.json (the same file Image Extension
 // uses): { config: { baseUrl, pluginKey } | null, reason }. Off when the file
 // is missing or "enabled": false.
+// Team sign-in (teamauth.js): used when plugin/team.config.json exists; otherwise
+// the earlier backend.config.json connection. Module-relative path first, then root.
+function teamAuthModule() {
+    for (const p of ["./teamauth.js", "./js/teamauth.js"]) {
+        try { const m = require(p); if (m && typeof m.backendConfig === "function") return m; } catch (e) {}
+    }
+    return null;
+}
+
 async function loadSubjectConfig() {
+    const team = teamAuthModule();
+    if (team) {
+        const t = await team.backendConfig();
+        if (t) return t;
+    }
     try {
         const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
         const cfg = JSON.parse(await (await folder.getEntry("backend.config.json")).read());

@@ -1937,3 +1937,10 @@ button.ce-layout-line-current {
 .ce-footer button {
     margin: 0 8px 4px 0;
 }
+
+/* ---------- Team sign-in (teamauth.js): account line in the top bar ---------- */
+.team-auth { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; flex: 1; justify-content: flex-end; }
+.team-auth-hidden { display: none; }
+.team-auth-text { font-size: 11px; color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.team-auth-text.team-auth-warn { color: #ffd479; }
+#btn-team-auth { flex-shrink: 0; }

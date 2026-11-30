@@ -399,7 +399,26 @@ function extensionBackendConfig(cfg, raw) {
     return Object.assign({}, cfg, { baseUrl: u.toString().replace(/\/+$/, "") });
 }
 
+// Team sign-in (teamauth.js, only with plugin/team.config.json) or the earlier
+// backend.config.json connection (imageextension.js loadBackendConfig — unchanged).
+function teamAuthModule() {
+    for (const p of ["./teamauth.js", "./js/teamauth.js"]) {
+        try { const m = require(p); if (m && typeof m.backendConfig === "function") return m; } catch (e) {}
+    }
+    return null;
+}
+async function loadGenerationBackend(ext) {
+    const team = teamAuthModule();
+    if (team) {
+        const f = (ext.CONFIG && ext.CONFIG.firefly) || {};
+        const t = await team.backendConfig({ maxPlansPerRun: f.maxPlansPerRun, onlyPlanId: f.onlyPlanId, batchMode: ext.CONFIG && ext.CONFIG.batchMode });
+        if (t) return t;
+    }
+    return ext.loadBackendConfig();
+}
+
 async function loadExtensionBackend(cfg) {
+    if (cfg && cfg.team) return cfg.extension || cfg; // team sign-in: the gateway picks the package
     let raw = null;
     try {
         const folder = await require("uxp").storage.localFileSystem.getPluginFolder();
@@ -3059,7 +3078,7 @@ async function extendOpenProduct(doc, item, outputRootPath, mode, onProgress, op
     const root = outputRootPath.replace(/\/+$/, "");
     const headline = item.rec.headline;
     let cfg = null;
-    const backend = await ext.loadBackendConfig();
+    const backend = await loadGenerationBackend(ext);
     if (mode !== "use_existing") {
         if (!backend.config) throw new Error(backend.reason);
         cfg = backend.config;

@@ -32,6 +32,7 @@ function createDeps(cfg, fetchFn, storage) {
     const f = fetchFn || fetch;
     return {
         async post(action, body) {
+            if (cfg && typeof cfg.post === "function") return cfg.post(action, body); // team sign-in (teamauth.js)
             const res = await f(`${cfg.baseUrl}/${action}`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "x-plugin-key": cfg.pluginKey },

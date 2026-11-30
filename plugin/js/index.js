@@ -36,6 +36,8 @@ try { capsuleEditor = require("./js/capsuleeditor.js"); } catch (e) { loadErrors
 try { capsulePaste = require("./js/capsulepaste.js"); } catch (e) { loadErrors.push("capsulepaste.js: " + e); }
 try { workflowMod = require("./js/workflowdetect.js"); } catch (e) { loadErrors.push("workflowdetect.js: " + e); }
 try { placementMod = require("./js/workflowplacement.js"); } catch (e) { loadErrors.push("workflowplacement.js: " + e); }
+let teamAuth = null; // "Sign in with Adobe" (only active when plugin/team.config.json exists)
+try { teamAuth = require("./js/teamauth.js"); if (!teamAuth || typeof teamAuth.status !== "function") teamAuth = null; } catch (e) { loadErrors.push("teamauth.js: " + e); }
 // Optional Auto Text Color palette reader — if it can't load, the palette row just stays empty.
 let colorpalette = null;
 try { colorpalette = require("./js/colorpalette.js"); } catch (e) { loadErrors.push("colorpalette.js: " + e); }
@@ -58,6 +60,9 @@ const el = {
     loadErrorBanner: document.getElementById("load-error-banner"),
     fontBanner: document.getElementById("font-banner"),
     btnReload: document.getElementById("btn-reload"),
+    teamAuthBox: document.getElementById("team-auth"),
+    teamAuthText: document.getElementById("team-auth-text"),
+    btnTeamAuth: document.getElementById("btn-team-auth"),
     btnDmPrepare: document.getElementById("btn-dm-prepare"),
     dmSummary: document.getElementById("dm-summary"),
     btnExcel: document.getElementById("btn-excel"),
@@ -1666,7 +1671,7 @@ async function detectWithWorkflow(rec) {
     const paths = rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!paths || !paths.length) return;
     const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
-    if (!sc.config) { say("Creative Workflow detection needs the team backend connection (plugin/backend.config.json): " + sc.reason + ". You can still paste or import Capsule JSON."); return; }
+    if (!sc.config) { say("Creative Workflow detection needs the team backend connection" + teamConnectionHint() + ": " + sc.reason + ". You can still paste or import Capsule JSON."); return; }
     await loadCapsule();
     if (capsuleStore && capsuleStore.error) { say("⚠ " + capsuleStore.error + " — nothing detected."); return; }
 
@@ -1775,7 +1780,7 @@ async function checkPlacementWithWorkflow(rec, sc, opts) {
     if (!templatePaths.length) { say("Prepare the template in step 2 first — the placement needs its layouts."); return; }
     if (busy) return;
     if (!sc) sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
-    if (!sc.config) { say("Creative Workflow placement needs the team backend connection (plugin/backend.config.json): " + sc.reason); return; }
+    if (!sc.config) { say("Creative Workflow placement needs the team backend connection" + teamConnectionHint() + ": " + sc.reason); return; }
     const photos = o.onlyPaths ? o.onlyPaths.slice() : rec ? (rec.imagePath ? [rec.imagePath] : []) : await ensureMatchedPhotos();
     if (!photos || !photos.length) return;
     const rows = manifestRows.filter((r) => r.status === "matched" && r.imagePath);
@@ -2180,11 +2185,59 @@ async function applyCapsuleEdit(rec, result, layouts, geometryCheck) {
 
 // ---------- init ----------
 
+// ---------- Team sign-in (teamauth.js) ----------
+// Shown only in builds with plugin/team.config.json. One button: Sign in with Adobe /
+// Cancel (while the browser is open) / Sign out / Sign in again (< 2 h left).
+function teamConnectionHint() {
+    return teamAuth && teamAuth.status().configured ? "" : " (plugin/backend.config.json)";
+}
+function renderTeamAuth(st) {
+    if (!el.teamAuthText || !el.btnTeamAuth) return;
+    const time = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } };
+    let text, btn, warn = false;
+    if (st.signingIn) {
+        text = "Waiting for Adobe sign-in in your browser…"; btn = "Cancel";
+    } else if (st.signedIn) {
+        const who = st.name ? `Signed in as ${st.name}` : "Signed in with Adobe";
+        const u = st.usage;
+        const use = u && Number.isFinite(u.used) && Number.isFinite(u.limit) ? ` · ${u.used} of ${u.limit} used today` : "";
+        text = st.validEnough ? who + use : `${who} · expires ${time(st.expiresAt)} — sign in again before a batch`;
+        if (st.message) text += " · " + st.message;
+        else if (u && u.enabled === false) text += " · paused by the administrator";
+        warn = !st.validEnough || !!st.message || !!(u && (u.enabled === false || u.serverReady === false));
+        btn = st.validEnough ? "Sign out" : "Sign in again";
+    } else {
+        text = st.message || "Not signed in"; warn = !!st.message; btn = "Sign in with Adobe";
+    }
+    el.teamAuthText.textContent = text;
+    el.teamAuthText.title = text;
+    el.teamAuthText.classList.toggle("team-auth-warn", warn);
+    el.btnTeamAuth.textContent = btn;
+}
+async function initTeamAuth() {
+    if (!teamAuth || !el.teamAuthBox) return;
+    teamAuth.configure({ sha256Hex });
+    const c = await teamAuth.loadConfig().catch(() => null);
+    if (!c) return; // no team.config.json: earlier backend.config.json connection, no account line
+    el.teamAuthBox.classList.remove("team-auth-hidden");
+    teamAuth.onChange(renderTeamAuth);
+    renderTeamAuth(Object.assign(teamAuth.status(), c.error ? { message: c.error } : {}));
+    if (c.error) el.btnTeamAuth.disabled = true;
+}
+if (el.btnTeamAuth) el.btnTeamAuth.addEventListener("click", async () => {
+    if (!teamAuth) return;
+    const st = teamAuth.status();
+    if (st.signingIn) { teamAuth.cancelSignIn(); return; }
+    if (st.signedIn && st.validEnough) { teamAuth.signOut(); return; }
+    try { await teamAuth.signIn(); } catch (e) { /* shown in the account line */ }
+});
+
 async function init() {
     if (loadErrors.length) {
         el.loadErrorBanner.textContent = "⚠ Plugin module load error(s):\n" + loadErrors.join("\n");
         el.loadErrorBanner.classList.remove("banner-hidden");
     }
+    await initTeamAuth().catch(() => {});
     await restoreSelections();
     if (!render) return; // font check needs render.js; skip if it failed to load
 
