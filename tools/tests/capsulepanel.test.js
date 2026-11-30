@@ -987,8 +987,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             await P.commitRow(Q);
             const rd = lastDialog();
             ok(rd.title === "Contrast Not Verified" && rd.buttons.join() === "Reviewed & Commit" && rd.message === "The text contrast hasn't been checked for this version.\nReview it visually before committing.\n1 warning will be acknowledged."
-                && noteOf(rd) === "Manual review does not count as an APCA check." && /changed after its last APCA check/.test(detailsOf(rd)) && detailsOf(rd).indexOf("(old score) " + C1) !== -1,
-                "stale APCA: compact 'Contrast Not Verified' (Reviewed & Commit / Cancel), small note; old scores + file details collapsed");
+                && noteOf(rd) === "Manual review does not count as an APCA check." && !rd.entries.some((e) => e && e.details),
+                "stale APCA: compact 'Contrast Not Verified' (Reviewed & Commit / Cancel), small note, NO details section");
             sq = P.getStatus(QI);
             ok(sq.commitFileChanged && !sq.contrastReview && label()[0] === "⚠ Needs Review", "Cancel → nothing recorded, still Needs Review, earlier Commit kept as history");
             answers.push({ pick: /^Reviewed & Commit$/ });
@@ -1053,7 +1053,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             ok(!P.getStatus(A6I).committedAt && /1 need a contrast review — commit it one by one/.test(text("gen-message")), "Commit All Ready skips it: 'need a contrast review — commit it one by one'");
             answers.push(null);
             await P.commitRow(A6);
-            ok(lastDialog().title === "Contrast Not Verified" && /No APCA check is recorded for this version/.test(detailsOf(lastDialog())) && !P.getStatus(A6I).committedAt,
+            ok(lastDialog().title === "Contrast Not Verified" && !lastDialog().entries.some((e) => e && e.details) && !P.getStatus(A6I).committedAt,
                 "legacy: Commit asks for one explicit review; Cancel → not committed");
             answers.push({ pick: /^Reviewed & Commit$/ });
             await P.commitRow(A6);

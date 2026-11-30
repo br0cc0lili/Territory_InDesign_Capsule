@@ -3333,26 +3333,21 @@ async function commitRow(rec) {
         const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
         if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
             // …so the designer decides explicitly.
-            // Compact confirmation; the technical part (scores, file record) stays in collapsed details.
+            // Compact confirmation. "Contrast Not Verified" has no details section (kept simple);
+            // the warnings dialog keeps the warning list in collapsed details.
             const shown = o.warnings.slice();
             const n = shown.length;
             const before = getStatus(item.inddPath) || {};
             const recommit = !!before.committedAt;
-            const stale = o.contrast === "stale";
             const plural = n === 1 ? "" : "s";
             const details = [];
-            if (contrastCheck) {
-                details.push(stale ? "The .indd changed after its last APCA check — the scores below are old." : "No APCA check is recorded for this version of the .indd.");
-                details.push("Saved as Reviewed manually for this exact file (SHA-256) — cancelled if the file changes. To measure again: Regenerate .indd or Re-extend Image with Auto Text Color.");
-            }
-            for (const w of shown) details.push("• " + (stale && /low text contrast/i.test(w) ? "(old score) " : "") + w);
+            for (const w of shown) details.push("• " + w);
             if (recommit) details.push("Cancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : "."));
             const go = contrastCheck
                 ? await showDialog("Contrast Not Verified",
                     "The text contrast hasn't been checked for this version.\nReview it visually before committing." +
                     (n ? `\n${n} warning${plural} will be acknowledged.` : ""),
                     [{ status: [["dialog-note", "Manual review does not count as an APCA check."]] },
-                        { details: details.join("\n") },
                         { label: "Reviewed & Commit", value: "go" }])
                 : await showDialog(recommit ? "Recommit with Warnings" : "Commit with Warnings",
                     `${n} warning${plural} will stay visible as notices.\nAcknowledging doesn't fix ${n === 1 ? "it" : "them"}.`,
