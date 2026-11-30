@@ -1,6 +1,6 @@
 // Offline regression test (Node, no network). Run: node tools/tests/run.js
 // plugin/js/teamauth.js — "Sign in with Adobe" (system browser, PKCE, auth-callback pickup),
-// the team api calls, and the Image Extension bridge. Fake Adobe / fake backend only.
+// the team api calls, and the Image Extension adapter. Fake Adobe / fake backend only.
 const path = require("path");
 const fs = require("fs");
 const vm = require("vm");
@@ -48,7 +48,7 @@ ta.configure({ sha256Hex });
 
     // ---------- fake Adobe + backend ----------
     function world(opts) {
-        const o = Object.assign({ pollsUntilDone: 2, pollResult: { status: "done", code: "AUTHCODE" }, tokenStatus: 200, whoami: { status: 200, body: { signedIn: true, usedToday: 3, perUserDaily: 400, enabled: true, serverReady: true } } }, opts);
+        const o = Object.assign({ pollsUntilDone: 2, pollResult: { status: "done", code: "AUTHCODE" }, tokenStatus: 200, whoami: { status: 200, body: { signedIn: true, enabled: true, serverReady: true } } }, opts);
         const log = { start: null, polls: [], opened: null, token: null, api: [], userinfo: 0, all: [] };
         let polls = 0;
         const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -89,7 +89,7 @@ ta.configure({ sha256Hex });
     const state = opened.get("state");
     const verifier = w.log.token.form.get("code_verifier");
     const pollSecret = w.log.polls[0].pollSecret;
-    ok(st.signedIn && st.validEnough && st.name === "Test Designer" && st.usage.used === 3 && st.usage.limit === 400, "signed in: name + today's usage shown");
+    ok(st.signedIn && st.validEnough && st.name === "Test Designer" && st.server.enabled && st.server.serverReady, "signed in: name + server check shown");
     ok(w.log.start.id === T.b64sha(state), "attempt id = sha256(state) — the callback can find this attempt from Adobe's redirect");
     ok(w.log.start.pollHash === T.b64sha(pollSecret), "attempt bound to this plugin session: pollHash = sha256(pollSecret)");
     ok(opened.get("code_challenge") === T.b64sha(verifier), "PKCE: challenge in the browser, verifier only in the token exchange");
@@ -108,7 +108,11 @@ ta.configure({ sha256Hex });
     // ---------- connection objects for the existing modules ----------
     let bc = await ta.backendConfig({ maxPlansPerRun: 7, batchMode: "consistent" });
     ok(bc.config && bc.config.team && bc.config.maxPlansPerRun === 7 && bc.config.batchMode === "consistent", "backendConfig: team connection with the plugin defaults");
-    ok(!/USER\.TOKEN/.test(JSON.stringify(bc.config)) && bc.config.pluginKey !== "" && /\.invalid\//.test(bc.config.baseUrl), "connection holds no token; Image Extension baseUrl = .invalid bridge address");
+    ok(!/USER\.TOKEN/.test(JSON.stringify(bc.config)), "connection objects hold no token");
+    ok(bc.config.baseUrl === undefined && bc.config.pluginKey === undefined, "subject / placement connection has no URL for imageextension.js to use");
+    ok(bc.config.extension.baseUrl === "https://capsule-image-extension.invalid" && /^[A-Za-z0-9_-]{43}$/.test(bc.config.extension.pluginKey), "Image Extension connection: reserved .invalid address + random per-session marker");
+    const manifest = JSON.parse(fs.readFileSync(REPO + "/plugin/manifest.json", "utf8"));
+    ok(!manifest.requiredPermissions.network.domains.some((d) => /invalid/.test(d)), "the .invalid host is NOT in the manifest network domains (UXP refuses it if the adapter is ever missing)");
 
     // workflowdetect (and workflowplacement through it) use cfg.post
     const wd = require(REPO + "/plugin/js/workflowdetect.js");
@@ -116,32 +120,46 @@ ta.configure({ sha256Hex });
     await wd.createDeps(bc.config, () => { throw new Error("legacy fetch must not be used"); }).post("capsule-detect-status", { jobId: "J" });
     ok(w.log.api.length === 1 && w.log.api[0].body.action === "capsule-detect-status" && w.log.api[0].headers.Authorization === "Bearer USER.TOKEN.SIG", "workflowdetect.createDeps → team api with the token (no x-plugin-key)");
 
-    // The real Image Extension module through the bridge (imageextension.js unchanged)
-    bc = await ta.backendConfig({});
+    // The real Image Extension module through the adapter (imageextension.js unchanged)
     const ext = require(REPO + "/plugin/js/imageextension.js");
-    w.log.api.length = 0;
-    const probe = await ext.callBackend(bc.config.extension, "expand-status", { probe: true });
-    ok(w.log.api.length === 1 && w.log.api[0].body.action === "extension-expand-status" && w.log.api[0].body.input.probe === true, "unchanged imageextension.callBackend → bridge → gateway extension-expand-status");
-    ok(w.log.api[0].headers.Authorization === "Bearer USER.TOKEN.SIG" && !("x-plugin-key" in w.log.api[0].headers), "bridge sends the Adobe token, not the marker");
-    ok(probe && probe.ok === true, "bridge returns the gateway's answer to the caller");
-    await ext.callBackend(bc.config, "get-upload-url", { planId: "EXT_00000000", contentType: "image/png" });
-    ok(w.log.api[1].body.action === "get-upload-url", "generation connection → same action names");
-    const wrong = await globalThis.fetch(T.BRIDGE_BASE + "/expand-image", { method: "POST", headers: { "x-plugin-key": "guess" }, body: "{}" });
-    ok(wrong.status === 400 && w.log.api.length === 2, "bridge ignores requests without this session's marker");
+    const X = bc.config.extension;
+    w.log.api.length = 0; realFetchCalls.length = 0;
+    const probe = await ext.callBackend(X, "expand-status", { probe: true });
+    ok(w.log.api.length === 1 && w.log.api[0].body.action === "extension-expand-status" && w.log.api[0].body.input.probe === true, "unchanged imageextension.callBackend: expand-status → gateway extension-expand-status");
+    ok(w.log.api[0].headers.Authorization === "Bearer USER.TOKEN.SIG" && !("x-plugin-key" in w.log.api[0].headers), "the gateway call carries the Adobe token, never the marker");
+    ok(probe && probe.ok === true, "the gateway's answer is returned to imageextension.js");
+    await ext.callBackend(X, "expand-image", { planId: "EXT_00000000" });
+    await ext.callBackend(X, "get-upload-url", { planId: "EXT_00000000", contentType: "image/png" });
+    ok(w.log.api.map((c) => c.body.action).join(",") === "extension-expand-status,extension-expand-image,get-upload-url", "exactly three routes: get-upload-url, expand-image → extension-expand-image, expand-status → extension-expand-status");
+    ok(!realFetchCalls.some((u) => /invalid/.test(u)), "no request to the .invalid host ever reaches the real fetch");
+    const refused = async (url, init) => { const n = w.log.api.length; const res = await globalThis.fetch(url, init); return res.status === 400 && w.log.api.length === n && !realFetchCalls.some((u) => /invalid/.test(u)); };
+    const okInit = { method: "POST", headers: { "x-plugin-key": X.pluginKey }, body: "{}" };
+    ok(await refused(X.baseUrl + "/expand-image", { method: "POST", headers: { "x-plugin-key": "guess" }, body: "{}" }), "refused locally: wrong marker");
+    ok(await refused(X.baseUrl + "/capsule-place", okInit) && await refused(X.baseUrl + "/constructor", okInit) && await refused(X.baseUrl + "/expand-image/../capsule-place", okInit), "refused locally: any route not in the table (no misrouting)");
+    ok(await refused(X.baseUrl + "/expand-image?x=1", okInit) && await refused("HTTPS://CAPSULE-IMAGE-EXTENSION.INVALID/expand-image", okInit), "refused locally: variants of the URL (exact match only), still never sent to the network");
+    ok(await refused(X.baseUrl + "/expand-image", { method: "GET", headers: { "x-plugin-key": X.pluginKey } }), "refused locally: not POST");
+    ok(await refused(X.baseUrl + "/expand-image", { method: "POST", headers: { "x-plugin-key": X.pluginKey }, body: "[1]" }), "refused locally: body must be a JSON object");
     await globalThis.fetch("https://example.org/other", {}).catch(() => {});
-    ok(realFetchCalls.includes("https://example.org/other"), "every other request passes through untouched");
+    await globalThis.fetch("https://capsule-image-extension.invalid.example.org/x", {}).catch(() => {});
+    ok(realFetchCalls.includes("https://example.org/other") && realFetchCalls.includes("https://capsule-image-extension.invalid.example.org/x"), "every other host passes through untouched (lookalike hosts are not the adapter's)");
+    const before = globalThis.fetch;
+    T.installImageExtensionAdapter(globalThis); await ta.backendConfig({});
+    ok(globalThis.fetch === before, "installed once (no stacking on repeated use)");
 
-    // errors through the bridge keep the earlier message format
-    const w403 = world({ api: () => ({ ok: false, status: 403, json: async () => ({ error: "Forbidden" }) }) });
+    // errors through the adapter keep the earlier message format
+    world({ api: () => ({ ok: false, status: 403, json: async () => ({ error: "Forbidden" }) }) });
     let msg = "";
-    try { await ext.callBackend(bc.config, "expand-image", {}); } catch (e) { msg = e.message; }
+    try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
     ok(/^expand-image: Your Adobe account is not enabled for Poster Batch Capsule/.test(msg), "403 → clear permission message (Territory organisation + product profile)");
-    const w429 = world({ api: () => ({ ok: false, status: 429, json: async () => ({ error: "Your daily limit is reached (400 of 400 used today, this needs 1)." }) }) });
-    try { await ext.callBackend(bc.config, "expand-image", {}); } catch (e) { msg = e.message; }
-    ok(/daily limit is reached/.test(msg), "429 → the server's limit message");
-    const w401 = world({ api: () => ({ ok: false, status: 401, json: async () => ({ error: "x" }) }) });
-    try { await ext.callBackend(bc.config, "expand-image", {}); } catch (e) { msg = e.message; }
+    world({ api: () => ({ ok: false, status: 503, json: async () => ({ error: "Poster Batch Capsule is paused by the administrator — nothing was started." }) }) });
+    try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
+    ok(/paused by the administrator/.test(msg), "503 → the server's pause message");
+    world({ api: () => ({ ok: false, status: 401, json: async () => ({ error: "x" }) }) });
+    try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
     ok(/sign in again/.test(msg) && !ta.status().signedIn, "401 → signed out, asked to sign in again");
+    const n0 = w.log.api.length;
+    try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
+    ok(/Not signed in/.test(msg), "signed out → the adapter refuses before any gateway call");
 
     // not signed in / expiring soon → nothing is sent
     bc = await ta.backendConfig({});

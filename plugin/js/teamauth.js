@@ -4,8 +4,7 @@
 //   { "apiUrl":      "https://<ns>.adobeio-static.net/api/v1/web/territory-capsule/api",
 //     "callbackUrl": "https://<ns>.adobeio-static.net/api/v1/web/territory-capsule/auth-callback",
 //     "imsClientId": "<client id of the OAuth Single-Page App credential>",
-//     "orgId":       "<Territory org>@AdobeOrg",
-//     "imageExtension": "workflow" }            (optional; maxPlansPerRun / onlyPlanId / batchMode as before)
+//     "orgId":       "<Territory org>@AdobeOrg" }   (optional: maxPlansPerRun / onlyPlanId / batchMode as before)
 // Without it the plugin keeps the earlier backend.config.json connection (dev builds).
 //
 // Sign-in (system browser, OAuth 2.0 authorization code + PKCE, no client secret):
@@ -17,7 +16,7 @@
 //     directly at Adobe IMS. The access token stays in this module's memory; it is only
 //     sent to Adobe IMS and the team api (Authorization header), never stored or shown.
 // Signed-in calls go to ONE gateway: POST apiUrl { action, input } with the token and the
-// org header; the server checks org, product permission and usage limits.
+// org header; the server checks org, product permission and the administrator's pause switch.
 
 /* global require, fetch */
 
@@ -28,21 +27,24 @@ const TEAM_AUTH = {
     attemptMs: 10 * 60 * 1000,              // = server attempt TTL
     minValidityMs: 2 * 60 * 60 * 1000,      // a batch starts only with ≥ 2 h of sign-in left
 };
-// Actions of the Creative Workflow Image Extension (package territory-app-extension).
-const EXTENSION_ACTIONS = { "expand-image": "extension-expand-image", "expand-status": "extension-expand-status" };
-
-// Image Extension bridge. imageextension.js is embedded byte-for-byte in the published
-// placement Workflow script, so it is NOT edited: its callBackend still POSTs to
-// `${cfg.baseUrl}/${action}` with x-plugin-key: cfg.pluginKey. With team sign-in, cfg.baseUrl
-// is one of these never-resolving .invalid addresses and cfg.pluginKey a random per-session
-// marker (not a credential); the fetch bridge below turns exactly those requests into
-// gateway calls with the Adobe token. Every other request passes through untouched; without
-// the bridge they would simply fail (the .invalid domain does not exist).
-const BRIDGE_BASE = "https://capsule-team.invalid/generate";
-const BRIDGE_EXTENSION = "https://capsule-team.invalid/extension";
+// Image Extension adapter. imageextension.js is embedded byte-for-byte in the published
+// placement Workflow script, so it is NOT edited. Its callBackend POSTs to
+// `${cfg.baseUrl}/${action}` with x-plugin-key: cfg.pluginKey and the global fetch. With team
+// sign-in, cfg.baseUrl = IMAGE_EXTENSION_BASE (a reserved .invalid name: never resolves, and not
+// in the manifest's network domains, so UXP refuses it) and cfg.pluginKey = a random per-session
+// marker (not a credential). The adapter answers exactly the three routes below, in memory,
+// with a gateway call carrying the Adobe token. Any other URL on that host is refused locally;
+// every other URL passes through untouched.
+const IMAGE_EXTENSION_HOST = "capsule-image-extension.invalid";
+const IMAGE_EXTENSION_BASE = "https://" + IMAGE_EXTENSION_HOST;
+const IMAGE_EXTENSION_ROUTES = {
+    [IMAGE_EXTENSION_BASE + "/get-upload-url"]: "get-upload-url",
+    [IMAGE_EXTENSION_BASE + "/expand-image"]: "extension-expand-image",
+    [IMAGE_EXTENSION_BASE + "/expand-status"]: "extension-expand-status",
+};
 
 // One shared state, even if this file is loaded twice under different paths.
-const S = globalThis.__posterBatchTeamAuth || (globalThis.__posterBatchTeamAuth = { session: null, attempt: null, listeners: [], sha256Hex: null, cfg: undefined, bridgeKey: "", bridged: false });
+const S = globalThis.__posterBatchTeamAuth || (globalThis.__posterBatchTeamAuth = { session: null, attempt: null, listeners: [], sha256Hex: null, cfg: undefined, adapterKey: "" });
 
 // ---------- pure helpers (offline-tested) ----------
 
@@ -80,7 +82,6 @@ function validateConfig(raw) {
     return {
         cfg: {
             apiUrl: api.toString(), callbackUrl: cb.toString(), imsClientId: String(raw.imsClientId), orgId: String(raw.orgId),
-            imageExtension: raw.imageExtension === "firefly" ? "firefly" : "workflow",
             maxPlansPerRun: raw.maxPlansPerRun, onlyPlanId: raw.onlyPlanId, batchMode: raw.batchMode,
         },
     };
@@ -117,7 +118,7 @@ function status(now) {
         expiresAt: s ? s.expiresAt : 0,
         validEnough: !!(s && s.expiresAt - t >= TEAM_AUTH.minValidityMs),
         name: s ? s.name : "",
-        usage: s ? s.usage : null,
+        server: s ? s.server : null,
         message: S.message || "",
     };
 }
@@ -193,7 +194,7 @@ async function signIn(deps) {
         if (!tr.ok || !tok || !tok.access_token) throw new Error("Adobe did not issue a sign-in token (" + ((tok && tok.error) || "HTTP " + tr.status) + ")");
         const expiresAt = expiryOf(tok.expires_in, now());
         if (!expiresAt) throw new Error("Adobe returned a sign-in token without a lifetime");
-        S.session = { token: String(tok.access_token), expiresAt, name: "", usage: null };
+        S.session = { token: String(tok.access_token), expiresAt, name: "", server: null };
         S.message = "";
         await refreshAccount(d).catch(() => {});
         return status(now());
@@ -212,7 +213,7 @@ function signOut() {
     S.session = null; S.message = ""; emit();
 }
 
-// Best effort: display name (IMS userinfo) + server check / usage (api whoami).
+// Best effort: display name (IMS userinfo) + server check (api whoami: access, pause switch).
 async function refreshAccount(deps) {
     const d = deps || {};
     const f = d.fetch || fetch;
@@ -224,7 +225,7 @@ async function refreshAccount(deps) {
     } catch (e) {}
     try {
         const w = await post("whoami", {}, d);
-        s.usage = { used: w.usedToday, limit: w.perUserDaily, enabled: w.enabled !== false, serverReady: w.serverReady !== false };
+        s.server = { enabled: w.enabled !== false, serverReady: w.serverReady !== false };
         S.message = "";
     } catch (e) {
         S.message = String((e && e.message) || e);
@@ -252,35 +253,39 @@ async function post(action, input, deps) {
     throw Object.assign(new Error(msg), { status: r.status, signIn: r.status === 401 });
 }
 
-// Response-like object for imageextension.js callBackend (uses ok, status, json()).
-function bridgeResponse(status, body) {
+// Response-like object for imageextension.js callBackend (it reads ok, status, json()).
+function adapterResponse(status, body) {
     return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) };
 }
-async function bridgeRequest(url, init) {
-    const ext = url.startsWith(BRIDGE_EXTENSION + "/");
-    const action = url.slice((ext ? BRIDGE_EXTENSION : BRIDGE_BASE).length + 1);
+// One Image Extension request → one gateway call. Never touches the network itself.
+async function imageExtensionRequest(url, init) {
+    const action = Object.prototype.hasOwnProperty.call(IMAGE_EXTENSION_ROUTES, url) ? IMAGE_EXTENSION_ROUTES[url] : null;
     const h = (init && init.headers) || {};
-    if (!S.bridgeKey || h["x-plugin-key"] !== S.bridgeKey || !/^[a-z-]{3,40}$/.test(action)) return bridgeResponse(400, { error: "invalid team request" });
-    let body = {};
-    try { body = init && init.body ? JSON.parse(init.body) : {}; } catch (e) { return bridgeResponse(400, { error: "invalid team request" }); }
+    const method = String((init && init.method) || "GET").toUpperCase();
+    if (!action || method !== "POST" || !S.adapterKey || h["x-plugin-key"] !== S.adapterKey) return adapterResponse(400, { error: "refused: not a Poster Batch Capsule request" });
+    let body;
+    try { body = JSON.parse(String(init.body || "{}")); } catch (e) { body = null; }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return adapterResponse(400, { error: "refused: invalid request body" });
     try {
-        return bridgeResponse(200, await post(ext ? (EXTENSION_ACTIONS[action] || action) : action, body));
+        return adapterResponse(200, await post(action, body));
     } catch (e) {
-        return bridgeResponse(e && e.status ? e.status : 503, { error: String((e && e.message) || e) });
+        return adapterResponse(e && e.status ? e.status : 503, { error: String((e && e.message) || e) });
     }
 }
-function installBridge(g) {
+function hostOf(u) {
+    try { return new URL(typeof u === "string" ? u : String((u && u.url) || "")).hostname.toLowerCase(); } catch (e) { return ""; }
+}
+function installImageExtensionAdapter(g) {
     const root = g || globalThis;
-    if (!S.bridgeKey) S.bridgeKey = randomB64();
-    if (S.bridged && root.fetch && root.fetch.__teamBridge) return;
+    if (!S.adapterKey) S.adapterKey = randomB64();
+    if (root.fetch && root.fetch.__capsuleAdapter) return;
     const original = root.fetch;
-    const bridged = function (url, init) {
-        if (typeof url === "string" && (url.startsWith(BRIDGE_BASE + "/") || url.startsWith(BRIDGE_EXTENSION + "/"))) return bridgeRequest(url, init);
+    const adapted = function (url, init) {
+        if (hostOf(url) === IMAGE_EXTENSION_HOST) return imageExtensionRequest(typeof url === "string" ? url : "", init);
         return original.apply(this, arguments);
     };
-    bridged.__teamBridge = true;
-    root.fetch = bridged;
-    S.bridged = true;
+    adapted.__capsuleAdapter = true;
+    root.fetch = adapted;
 }
 
 // Connection object for the existing modules (imageextension / subject / workflowdetect / render):
@@ -294,25 +299,23 @@ async function backendConfig(defaults) {
     if (!st.validEnough) return { config: null, reason: "Your Adobe sign-in expires soon — sign in again at the top of the panel before starting. Nothing was started." };
     const cfg = loaded.cfg;
     const dflt = defaults || {};
-    installBridge();
+    installImageExtensionAdapter();
+    // No baseUrl / pluginKey here: subject detection + placement use post(); only the
+    // `extension` connection below can reach imageextension.js network calls.
     const base = {
         team: true,
-        baseUrl: BRIDGE_BASE,
-        pluginKey: S.bridgeKey,
         post: (action, body) => post(action, body),
         maxPlansPerRun: Number.isInteger(cfg.maxPlansPerRun) && cfg.maxPlansPerRun >= 0 ? cfg.maxPlansPerRun : dflt.maxPlansPerRun,
         onlyPlanId: /^EXT_[0-9a-f]{8}$/.test(String(cfg.onlyPlanId || "")) ? cfg.onlyPlanId : dflt.onlyPlanId,
         batchMode: cfg.batchMode === "independent" || cfg.batchMode === "consistent" ? cfg.batchMode : dflt.batchMode,
     };
-    base.extension = cfg.imageExtension === "workflow"
-        ? Object.assign({}, base, { baseUrl: BRIDGE_EXTENSION, post: (action, body) => post(EXTENSION_ACTIONS[action] || action, body) })
-        : base;
+    base.extension = Object.assign({}, base, { baseUrl: IMAGE_EXTENSION_BASE, pluginKey: S.adapterKey, post: undefined });
     return { config: base, reason: "" };
 }
 
 module.exports = {
-    TEAM_AUTH, EXTENSION_ACTIONS, configure, loadConfig, validateConfig, status, onChange,
+    TEAM_AUTH, IMAGE_EXTENSION_ROUTES, configure, loadConfig, validateConfig, status, onChange,
     signIn, cancelSignIn, signOut, refreshAccount, post, backendConfig,
     // offline tests
-    _test: { b64url, b64sha, randomB64, authorizeUrl, expiryOf, installBridge, BRIDGE_BASE, BRIDGE_EXTENSION, state: S, reset: () => { S.session = null; S.attempt = null; S.cfg = undefined; S.message = ""; S.listeners = []; } },
+    _test: { b64url, b64sha, randomB64, authorizeUrl, expiryOf, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S, reset: () => { S.session = null; S.attempt = null; S.cfg = undefined; S.message = ""; S.listeners = []; } },
 };

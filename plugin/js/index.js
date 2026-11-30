@@ -2199,12 +2199,12 @@ function renderTeamAuth(st) {
         text = "Waiting for Adobe sign-in in your browser…"; btn = "Cancel";
     } else if (st.signedIn) {
         const who = st.name ? `Signed in as ${st.name}` : "Signed in with Adobe";
-        const u = st.usage;
-        const use = u && Number.isFinite(u.used) && Number.isFinite(u.limit) ? ` · ${u.used} of ${u.limit} used today` : "";
-        text = st.validEnough ? who + use : `${who} · expires ${time(st.expiresAt)} — sign in again before a batch`;
+        const sv = st.server;
+        text = st.validEnough ? who : `${who} · expires ${time(st.expiresAt)} — sign in again before a batch`;
         if (st.message) text += " · " + st.message;
-        else if (u && u.enabled === false) text += " · paused by the administrator";
-        warn = !st.validEnough || !!st.message || !!(u && (u.enabled === false || u.serverReady === false));
+        else if (sv && sv.enabled === false) text += " · paused by the administrator";
+        else if (sv && sv.serverReady === false) text += " · team server not ready";
+        warn = !st.validEnough || !!st.message || !!(sv && (sv.enabled === false || sv.serverReady === false));
         btn = st.validEnough ? "Sign out" : "Sign in again";
     } else {
         text = st.message || "Not signed in"; warn = !!st.message; btn = "Sign in with Adobe";
