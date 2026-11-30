@@ -100,20 +100,78 @@ describe('api gateway', () => {
     expect((await call({ action: 'whoami', __ims_oauth_s2s: { ...CRED, org_id: 'X@AdobeOrg' } }, { state: fakeState() })).body.serverReady).toBe(false)
   })
 
-  test('kill switch in State stops every action before the call', async () => {
-    const state = fakeState(); state.m.set('capsule-cfg', JSON.stringify({ enabled: false })); const run = okRun()
-    for (const action of ['capsule-detect-status', 'capsule-detect', 'get-upload-url']) {
-      expect((await call({ action, input: { storagePaths: ['a'] } }, { state, run: () => run })).statusCode).toBe(503)
+  describe('kill switch (fail-closed)', () => {
+    const ALL = Object.keys(OPS)
+    const READ_ONLY = ['capsule-detect-status', 'capsule-place-status']
+    const withValue = (v) => { const st = fakeState(); if (v !== undefined) st.m.set('capsule-cfg', v); return st }
+    const runAll = async (state) => {
+      const run = okRun(); const out = {}
+      for (const action of ALL) out[action] = await call({ action, input: { storagePaths: ['a'], runs: [1], jobId: 'J' } }, { state, run: () => run })
+      return { out, run }
     }
-    expect(run).not.toHaveBeenCalled()
-    expect((await call({ action: 'whoami' }, { state })).body.enabled).toBe(false)
-  })
 
-  test('kill switch unreadable → work continues (signed-in users only), warning logged', async () => {
-    const run = okRun()
-    const broken = { get: async () => { throw new Error('down') } }
-    expect((await call({ action: 'capsule-detect', input: { storagePaths: ['a'] } }, { state: broken, run: () => run })).statusCode).toBe(200)
-    expect(logger.warn).toHaveBeenCalled()
+    test('normal operation: key never set, {"enabled":true} or {} → every action runs', async () => {
+      for (const v of [undefined, '{"enabled":true}', '{}']) {
+        const { out, run } = await runAll(withValue(v))
+        for (const action of ALL) expect(out[action].statusCode).toBe(200)
+        expect(run).toHaveBeenCalledTimes(ALL.length)
+        expect((await call({ action: 'whoami' }, { state: withValue(v) })).body.enabled).toBe(true)
+      }
+    })
+
+    test('disabled: {"enabled":false} → every action refused with 503, nothing runs; whoami reports it', async () => {
+      const { out, run } = await runAll(withValue('{"enabled":false}'))
+      for (const action of ALL) {
+        expect(out[action].statusCode).toBe(503)
+        expect(out[action].body.error).toMatch(/paused by the administrator/)
+      }
+      expect(run).not.toHaveBeenCalled()
+      const w = await call({ action: 'whoami' }, { state: withValue('{"enabled":false}') })
+      expect(w.statusCode).toBe(200)
+      expect(w.body.enabled).toBe(false)
+    })
+
+    const unverifiable = {
+      'State.init fails': () => { State.init.mockRejectedValueOnce(new Error('down')); return undefined },
+      'State.get throws': () => ({ get: async () => { throw new Error('timeout') } }),
+      'value not JSON': () => withValue('not json'),
+      'value is an array': () => withValue('[]'),
+      'value is null': () => withValue('null'),
+      'enabled is a string': () => withValue('{"enabled":"false"}'),
+      'enabled is a number': () => withValue('{"enabled":0}')
+    }
+    for (const [label, make] of Object.entries(unverifiable)) {
+      test(`cannot be verified (${label}) → 503 for anything that can start work; read-only status still answers`, async () => {
+        const run = okRun()
+        const got = {}; const want = {}
+        for (const action of ALL) {
+          const state = make()
+          const r = await call({ action, input: { storagePaths: ['a'], runs: [1], jobId: 'J' } }, { state, run: () => run })
+          got[action] = r.statusCode === 503 ? `503 ${/pause switch can't be checked right now — nothing was started/.test(r.body.error)}` : String(r.statusCode)
+          want[action] = READ_ONLY.includes(action) ? '200' : '503 true'
+        }
+        expect(got).toEqual(want)
+        expect(run).toHaveBeenCalledTimes(READ_ONLY.length)
+        expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/kill switch could not be verified/))
+      })
+    }
+
+    test('cannot be verified → whoami still answers (enabled: null), sign-in status unaffected', async () => {
+      const w = await call({ action: 'whoami' }, { state: { get: async () => { throw new Error('down') } } })
+      expect(w.statusCode).toBe(200)
+      expect(w.body).toMatchObject({ signedIn: true, enabled: null, serverReady: true })
+    })
+
+    test('authentication is checked before the kill switch is read', async () => {
+      const get = jest.fn(async () => undefined)
+      const r = await api.main({ __ow_headers: headers(token({ client_id: 'other' })), action: 'capsule-detect' }, { settings: S, now: NOW, state: { get } })
+      expect(r.statusCode).toBe(403)
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    test('read-only = exactly the two result polls (extension-expand-status starts tiles, so it is not)', () => {
+      expect(Object.keys(OPS).filter((n) => OPS[n].readOnly).sort()).toEqual(READ_ONLY)
+    })
   })
 
   test('no daily limits: repeated paid calls are not counted or refused', async () => {
@@ -154,6 +212,26 @@ describe('api gateway', () => {
     const resolved = real.resolveCredentials(run.mock.calls[0][0])
     expect(resolved.env).toBe('prod')
     expect(resolved.credentials).toMatchObject({ clientId: 's2s-client', orgId: ORG })
+  })
+
+  test('one-time key cannot be influenced by the client (forged header, body or input)', async () => {
+    const run = jest.fn(async () => ({ statusCode: 200, body: {} }))
+    const forged = { ...headers(), 'x-plugin-key': 'g'.repeat(64) }
+    await call({ action: 'capsule-detect', __ow_headers: forged, PLUGIN_SHARED_KEY: 'g'.repeat(64), 'x-plugin-key': 'g'.repeat(64), input: { storagePaths: ['p'], 'x-plugin-key': 'g'.repeat(64), PLUGIN_SHARED_KEY: 'g'.repeat(64) } }, { state: fakeState(), run: () => run })
+    const p = run.mock.calls[0][0]
+    expect(p.PLUGIN_SHARED_KEY).not.toBe('g'.repeat(64))
+    expect(p.__ow_headers).toEqual({ 'x-plugin-key': p.PLUGIN_SHARED_KEY })
+    expect(p['x-plugin-key']).toBeUndefined()
+  })
+
+  test('no secret or token in responses or logs, even when the action throws with one', async () => {
+    const tok = token()
+    const run = jest.fn(async () => { throw new Error(`boom ${CRED.client_secret} ${tok}`) })
+    const r = await api.main({ __ow_headers: headers(tok), __ims_oauth_s2s: CRED, action: 'capsule-detect', input: { storagePaths: ['p'] } }, { settings: S, now: NOW, state: fakeState(), run: () => run })
+    expect(r.error.statusCode).toBe(500)
+    const w = await api.main({ __ow_headers: headers(tok), __ims_oauth_s2s: CRED, action: 'whoami' }, { settings: S, now: NOW, state: fakeState() })
+    const seen = JSON.stringify([r, w, logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls, logger.debug.mock.calls])
+    for (const secret of [CRED.client_secret, CRED.client_id, tok, 'USER1@AdobeID']) expect(seen).not.toContain(secret)
   })
 
   test('free actions get no credential', async () => {
