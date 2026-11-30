@@ -7,7 +7,7 @@
 *   - the org must be the Territory org (not any org the user happens to belong to),
 *   - the token must be a user access token issued to OUR sign-in credential (not a token
 *     from another Adobe app or the aio CLI), and not expired,
-* and derive a stable, non-reversible user key for usage limits. No user list.
+* and derive a stable, non-reversible user key (for the activity log). No user list.
 * The token itself is never logged, stored or returned.
 */
 const crypto = require('crypto')

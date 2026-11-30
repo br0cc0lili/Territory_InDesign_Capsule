@@ -40,7 +40,7 @@ const PAGES = {
 }
 
 function page (kind) {
-  const [title, text] = PAGES[kind] || PAGES.expired
+  const [title, text] = Object.prototype.hasOwnProperty.call(PAGES, kind) ? PAGES[kind] : PAGES.expired
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Poster Batch Capsule</title>` +
     '<style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f5f5f5;color:#222}' +
     'main{max-width:420px;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.12)}h1{font-size:20px;margin:0 0 8px}p{margin:0}' +

@@ -272,7 +272,7 @@ application:
       # the TEST plugin keeps its x-plugin-key actions. No PLUGIN_SHARED_KEY and no workflow IDs
       # as inputs here: `api` uses require-adobe-auth (final: true has no effect there), so it
       # takes nothing from its params except the platform headers and the injected credential
-      # (see actions/capsule-auth/api.js). Limits + kill switch: App Builder State, key capsule-cfg.
+      # (see actions/capsule-auth/api.js). Kill switch: App Builder State, key capsule-cfg {"enabled": false}.
       # Deploy ONLY with package-qualified names, after approval:
       #   aio app deploy --action territory-capsule/auth-callback --action territory-capsule/api
       territory-capsule:
