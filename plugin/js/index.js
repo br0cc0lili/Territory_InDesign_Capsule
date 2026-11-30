@@ -3333,16 +3333,13 @@ async function commitRow(rec) {
         const contrastCheck = o.contrast === "stale" || o.contrast === "unknown";
         if (!o.committed && !o.error && (o.warnings.length || contrastCheck)) {
             // …so the designer decides explicitly.
-            // Compact confirmation. "Contrast Not Verified" has no details section (kept simple);
-            // the warnings dialog keeps the warning list in collapsed details.
+            // Compact confirmations without a details section; the warnings with their
+            // scores are in Product settings → Details.
             const shown = o.warnings.slice();
             const n = shown.length;
             const before = getStatus(item.inddPath) || {};
             const recommit = !!before.committedAt;
             const plural = n === 1 ? "" : "s";
-            const details = [];
-            for (const w of shown) details.push("• " + w);
-            if (recommit) details.push("Cancel keeps the earlier Commit" + (before.acknowledgedWarnings ? " and its acknowledgement." : "."));
             const go = contrastCheck
                 ? await showDialog("Contrast Not Verified",
                     "The text contrast hasn't been checked for this version.\nReview it visually before committing." +
@@ -3351,8 +3348,7 @@ async function commitRow(rec) {
                         { label: "Reviewed & Commit", value: "go" }])
                 : await showDialog(recommit ? "Recommit with Warnings" : "Commit with Warnings",
                     `${n} warning${plural} will stay visible as notices.\nAcknowledging doesn't fix ${n === 1 ? "it" : "them"}.`,
-                    [{ details: details.join("\n") },
-                        { label: "Acknowledge & Commit", value: "go" }]);
+                    [{ label: "Acknowledge & Commit", value: "go" }]);
             if (go !== "go") {
                 const still = getStatus(item.inddPath);
                 if (savedNow) { // the explicit save stays; no new Commit or acknowledgement

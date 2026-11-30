@@ -687,6 +687,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         const allText = (n) => [n.textContent].concat((n.children || []).map(allText)).join(" ");
         const lastDialog = () => dialogs[dialogs.length - 1];
         const detailsOf = (d) => ((d.entries || []).find((e) => e && e.details) || {}).details || "";
+        const noDetails = (d) => !(d.entries || []).some((e) => e && e.details); // Commit dialogs have no "View details"
         const noteOf = (d) => ((d.entries || []).find((e) => e && e.status) || { status: [] }).status.map((x) => x[1]).join(" ");
         const fresh = (i, warnings) => P.setStatus(i, { status: warnings.length ? "review" : "ready", warnings, error: "", committedAt: null, exportedAt: null, image: { status: "not_required" }, subject: null });
         fresh(QI, [C1, C2]); check.warnings[QI] = [C1, C2];
@@ -702,8 +703,9 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         answers.push(null);
         await P.commitRow(Q);
         const cd = lastDialog();
-        ok(cd.title === "Commit with Warnings" && cd.buttons.join() === "Acknowledge & Commit" && cd.message === "2 warnings will stay visible as notices.\nAcknowledging doesn't fix them." && detailsOf(cd).indexOf(C1) !== -1 && /Lc 37\.03/.test(detailsOf(cd)),
-            "valid APCA + warnings: short 'Commit with Warnings' (2 lines, Acknowledge & Commit / Cancel); the warnings with their scores in collapsed details");
+        ok(cd.title === "Commit with Warnings" && cd.buttons.join() === "Acknowledge & Commit" && cd.message === "2 warnings will stay visible as notices.\nAcknowledging doesn't fix them." && noDetails(cd)
+            && P.productDetailText(Q, P.products().get(Q), P.getStatus(QI)).indexOf(C1) !== -1,
+            "valid APCA + warnings: short 'Commit with Warnings' (2 lines, Acknowledge & Commit / Cancel); no View details — the warnings with their scores are in Product Details");
         ok(P.rowState(Q) === "review" && !P.getStatus(QI).committedAt && !P.getStatus(QI).acknowledgedWarnings, "Cancel → still Needs Review, nothing acknowledged");
         answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
@@ -764,8 +766,8 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         await P.commitRow(Q);
         const rd = lastDialog();
         st = P.getStatus(QI);
-        ok(rd.title === "Recommit with Warnings" && rd.message === "3 warnings will stay visible as notices.\nAcknowledging doesn't fix them." && /Cancel keeps the earlier Commit and its acknowledgement/.test(detailsOf(rd)),
-            "explicit Recommit with warnings asks again (short); what Cancel keeps is in the details");
+        ok(rd.title === "Recommit with Warnings" && rd.message === "3 warnings will stay visible as notices.\nAcknowledging doesn't fix them." && noDetails(rd),
+            "explicit Recommit with warnings asks again (short, no details)");
         ok(st.committedAt === firstCommit && st.acknowledgedWarnings.join("|") === [C1, C2].join("|") && /keeps its earlier Commit \(its warnings still need review before Export\)/.test(text("gen-message")), "Recommit → Cancel: earlier Commit + acknowledgement preserved, said so");
         answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
@@ -799,7 +801,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
         ok(P.exportableRows().length === 0, "legacy: held back from Export");
         answers.push(null);
         await P.commitRow(Q);
-        ok(P.getStatus(QI).committedAt === "2026-11-01T10:00:00Z" && !P.getStatus(QI).acknowledgedWarnings && /Cancel keeps the earlier Commit\.$/.test(detailsOf(lastDialog())), "legacy: Recommit → Cancel keeps the historical Commit record");
+        ok(P.getStatus(QI).committedAt === "2026-11-01T10:00:00Z" && !P.getStatus(QI).acknowledgedWarnings && noDetails(lastDialog()), "legacy: Recommit → Cancel keeps the historical Commit record");
         answers.push({ pick: /^Acknowledge & Commit$/ });
         await P.commitRow(Q);
         ok(P.getStatus(QI).acknowledgedWarnings.join() === C1 && label()[0] === "✓ Committed" && P.exportableRows().map((r) => r.headline).join() === "Q5", "legacy: acknowledge & recommit → Committed, exportable");
@@ -1135,7 +1137,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             answers.push({ pick: /^Save & Review$/ }, { pick: /^Acknowledge & Commit$/ });
             await P.commitRow(R3);
             dl = lastDialog(); sa = P.getStatus(RI);
-            ok(dl.title === "Commit with Warnings" && /^1 warning will stay visible/.test(dl.message) && detailsOf(dl).indexOf(TF) !== -1 && sa.committedAt && sa.acknowledgedWarnings.join() === TF && sa.commitFile.sha256 === shaOf(RI),
+            ok(dl.title === "Commit with Warnings" && /^1 warning will stay visible/.test(dl.message) && noDetails(dl) && sa.committedAt && sa.acknowledgedWarnings.join() === TF && sa.commitFile.sha256 === shaOf(RI),
                 "new warning after saving → 'Commit with Warnings' lists it → acknowledged + committed on the saved fingerprint");
             check.afterSave = null;
             // a check that still finds warnings but doesn't commit → "needs review", never "failed"
@@ -1175,7 +1177,7 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
             answers.push(null);
             await P.commitRow(Q);
             dl = lastDialog();
-            ok(dl.title === "Commit with Warnings" && /^2 warnings will stay visible/.test(dl.message) && detailsOf(dl).indexOf(MDD) !== -1 && detailsOf(dl).indexOf(C1) !== -1 && !P.getStatus(QI).committedAt, "Commit dialog lists Missing Detection Data with the other warnings; Cancel → not committed");
+            ok(dl.title === "Commit with Warnings" && /^2 warnings will stay visible/.test(dl.message) && noDetails(dl) && P.getStatus(QI).warnings.indexOf(MDD) !== -1 && P.getStatus(QI).warnings.indexOf(C1) !== -1 && !P.getStatus(QI).committedAt, "Commit dialog counts Missing Detection Data with the other warnings (2); Cancel → not committed");
             answers.push({ pick: /^Acknowledge & Commit$/ });
             await P.commitRow(Q);
             const sm = P.getStatus(QI);
