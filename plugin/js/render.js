@@ -2124,8 +2124,16 @@ async function readPlacementGeometry(productInddPath, templatePath) {
                 const frame = findImageFrame(page);
                 if (!frame) continue;
                 const avoid = [findHeadlineFrame(page), findFooterFrame(page)].filter(Boolean).map(textAvoidBounds).map((a) => a.bounds).filter(Boolean);
+                // text frames as frames (not their text) + whether they size themselves to the text
+                const textFrames = {};
+                for (const [role, tf] of [["headline", findHeadlineFrame(page)], ["footer", findFooterFrame(page)]]) {
+                    if (!tf) continue;
+                    let autoOff = false;
+                    try { const A = indesign().AutoSizingTypeEnum; autoOff = !!A && String(tf.textFramePreferences.autoSizingType) === String(A.OFF); } catch (e) {}
+                    try { textFrames[role] = { bounds: Array.from(tf.geometricBounds, Number), autoOff }; } catch (e) {}
+                }
                 pages.push({ layout: pg.layout, layoutId: lid(pg.layout), page: pg.index + 1,
-                    frameBounds: Array.from(frame.geometricBounds, Number), pageBounds: Array.from(page.bounds, Number), avoid,
+                    frameBounds: Array.from(frame.geometricBounds, Number), pageBounds: Array.from(page.bounds, Number), avoid, textFrames,
                     zone: pg.descriptor && pg.descriptor.zone ? { bounds: pg.descriptor.zone.bounds.slice() } : null });
             }
             return pages;
@@ -2137,18 +2145,27 @@ async function readPlacementGeometry(productInddPath, templatePath) {
     const templatePages = await readDoc(templatePath);
     const templateName = String(templatePath || "").split("/").pop();
     if (productInddPath && await pathExists(productInddPath)) {
+        let unreadable = "";
         try {
             const productPages = await readDoc(productInddPath);
+            let templateNewer = false;
+            try { templateNewer = (await fileModifiedMs(templatePath)) > (await fileModifiedMs(productInddPath)) + 2000; } catch (e) {}
+            if (productPages.length && !templatePages.length) {
+                // nothing to compare against — never report that as "changed", never as "matches"
+                return { source: "product", pages: productPages, mismatches: [], unverified: [], verified: false,
+                    unverifiedReason: "the template has no readable layouts", templateNewer, templateName };
+            }
             // Red frames come from the template page that corresponds to each
             // product page (same layout, same occurrence) — and any page whose
             // geometry no longer matches the template is reported, never mixed silently.
-            const { mismatches } = matchProductToTemplate(productPages, templatePages);
-            let templateNewer = false;
-            try { templateNewer = (await fileModifiedMs(templatePath)) > (await fileModifiedMs(productInddPath)) + 2000; } catch (e) {}
-            if (productPages.length) return { source: "product", pages: productPages, mismatches, templateNewer, templateName };
-        } catch (e) {}
+            const { mismatches, unverified } = matchProductToTemplate(productPages, templatePages, { templateNewer });
+            if (productPages.length) return { source: "product", pages: productPages, mismatches, unverified, verified: true, unverifiedReason: "", templateNewer, templateName };
+            unreadable = "the product INDD has no readable layouts";
+        } catch (e) { unreadable = "the product INDD couldn't be read"; }
+        // the product exists but its geometry is unknown: the template's layouts are shown, NOT verified
+        return { source: "template", pages: templatePages, mismatches: [], unverified: [], verified: false, unverifiedReason: unreadable, templateNewer: false, templateName };
     }
-    return { source: "template", pages: templatePages, mismatches: [], templateNewer: false, templateName };
+    return { source: "template", pages: templatePages, mismatches: [], unverified: [], verified: true, unverifiedReason: "", templateNewer: false, templateName };
 }
 
 // PURE. Product pages ↔ template pages: same layoutId, k-th occurrence ↔ k-th
@@ -2156,24 +2173,45 @@ async function readPlacementGeometry(productInddPath, templatePath) {
 // Sets p.zone / p.templatePage; → { mismatches: [{ page, layoutId, reasons }] }
 // for a product page with no corresponding template page or a different image
 // frame (page-relative, ±0.5 pt) — the INDD was made from another template version.
-function matchProductToTemplate(productPages, templatePages) {
+// opts.templateNewer: the template was saved after the INDD. Then the red
+// subject frame and the text frames are compared too (before that, a
+// difference is a manual edit in the INDD, not a template change). A text frame
+// that sizes itself to its text, or a red frame on one side only, can't be
+// compared reliably → reported as unverified, never as "matches" or "changed".
+// → { mismatches: [{ page, layoutId, reasons }], unverified: [{ page, layoutId, reasons }] }
+function matchProductToTemplate(productPages, templatePages, opts) {
+    const strict = !!(opts && opts.templateNewer);
     const rel = (b, pb) => (b && pb ? [b[0] - pb[0], b[1] - pb[1], b[2] - pb[0], b[3] - pb[1]] : null);
     const near = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) <= 0.5);
     const seen = {};
-    const mismatches = [];
+    const mismatches = [], unverified = [];
     for (const p of productPages || []) {
         const k = seen[p.layoutId] || 0;
         seen[p.layoutId] = k + 1;
         const same = (templatePages || []).filter((x) => x.layoutId === p.layoutId);
         const t = same[k];
+        const productZone = p.zone;
         p.zone = t ? t.zone : null;
         p.templatePage = t ? t.page : null;
-        const reasons = [];
+        const reasons = [], unsure = [];
         if (!t) reasons.push(same.length ? `the current template has only ${same.length} page${same.length === 1 ? "" : "s"} with this layout` : "this layout is not in the current template");
         else if (!near(rel(p.frameBounds, p.pageBounds), rel(t.frameBounds, t.pageBounds))) reasons.push("its image frame differs from the current template");
+        if (t && strict) {
+            const pz = productZone && productZone.bounds, tz = t.zone && t.zone.bounds;
+            if (pz && tz) { if (!near(rel(pz, p.pageBounds), rel(tz, t.pageBounds))) reasons.push("its red subject frame differs from the current template"); }
+            else if (pz || tz) unsure.push(`red subject frame only in the ${pz ? "INDD" : "template"}`);
+            for (const role of ["headline", "footer"]) {
+                const pf = (p.textFrames || {})[role], tf = (t.textFrames || {})[role];
+                if (!pf && !tf) continue;
+                if (!pf || !tf) { reasons.push(`its ${role} frame is ${tf ? "new in" : "missing from"} the current template`); continue; }
+                if (!tf.autoOff) { unsure.push(`the ${role} frame sizes itself to its text`); continue; }
+                if (!near(rel(pf.bounds, p.pageBounds), rel(tf.bounds, t.pageBounds))) reasons.push(`its ${role} frame differs from the current template`);
+            }
+        }
         if (reasons.length) mismatches.push({ page: p.page, layoutId: p.layoutId, reasons });
+        else if (unsure.length) unverified.push({ page: p.page, layoutId: p.layoutId, reasons: unsure });
     }
-    return { mismatches };
+    return { mismatches, unverified };
 }
 
 // Last-modified time of a file (ms), or NaN.

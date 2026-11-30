@@ -156,8 +156,10 @@ const within = (inner, outer, tol) => !!inner && !!outer && inner[0] >= outer[0]
 // Never "Ready" while a blocking warning is open. Filling an edge-to-edge
 // layout (subject bigger than / off the red frame) is expected — shown as
 // information, not as an error — unless the subject really leaves the image frame.
-function layoutStatus(pv) {
-    const st = primaryLayoutStatus(pv);
+// ctx.fullImageChosen: the designer set the box to (nearly) the whole photo
+// themselves — the red frame not being used is then intended, not a problem.
+function layoutStatus(pv, ctx) {
+    const st = primaryLayoutStatus(pv, ctx);
     const also = [];
     const covered = pv && pv.graphicBounds && pv.frameBounds ? within(pv.frameBounds, pv.graphicBounds, 0.5) : true;
     const needsExt = !covered || ((pv && pv.notes) || []).some((x) => /doesn't cover the whole image frame/.test(x));
@@ -166,12 +168,14 @@ function layoutStatus(pv) {
     if (((pv && pv.warnings) || []).some((x) => /resolution is too low/.test(x)) && st.label !== "Low resolution") also.push("Low resolution");
     return Object.assign(st, { also });
 }
-function primaryLayoutStatus(pv) {
+function primaryLayoutStatus(pv, ctx) {
     const w = (pv && pv.warnings) || [], n = (pv && pv.notes) || [];
     const has = (re, list) => (list || w).some((x) => re.test(x));
     if (pv && pv.error) return { level: "review", label: "Needs review", text: String(pv.error) };
     if (has(/no subject box/)) return { level: "review", label: "No subject box", text: "The original default placement is used." };
-    if (has(/covers the whole photo/)) return { level: "review", label: "Needs review", text: "The subject box covers the whole photo, so the red frame is not used." };
+    if (has(/covers the whole photo/)) return ctx && ctx.fullImageChosen
+        ? { level: "info", label: "Full-image subject", text: "The red frame isn't used for a full-image subject." }
+        : { level: "review", label: "Red frame not used", text: "The detected subject covers the whole photo, so the red frame isn't used." };
     if (has(/outside the image frame/)) return { level: "review", label: "Needs review", text: "The red frame lies outside the image frame — normal placement is used." };
     if (has(/resolution is too low/)) return { level: "review", label: "Low resolution", text: "The photo's resolution is too low to fill the red frame — the subject is shown smaller." };
     if (pv && pv.subjectRect && pv.frameBounds && !within(pv.subjectRect, pv.frameBounds, 0.5)) {
@@ -200,16 +204,52 @@ function zoneOnPhoto(pv) {
     return { x: (zl - l) / W, y: (zt - t) / H, width: (zr - zl) / W, height: (zb - zt) / H };
 }
 
+// PURE. A (nearly) whole-photo box: same limit as capsule.js isWholePhotoBox.
+const WHOLE_PHOTO_SPAN = 0.95;
+function isWholeBox(b) { return !!b && b.width >= WHOLE_PHOTO_SPAN && b.height >= WHOLE_PHOTO_SPAN; }
+function sameBox(a, b) { return !!a && !!b && ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 1e-6); }
+
+// PURE. The one short line the subject box itself may need, for the box as it is
+// NOW (not the import-time list): a detected full-image box → grey
+// "Full-image subject detected"; a box the designer set that way → nothing.
+// Edge contact and the focal point don't change the placement → no line.
+function subjectNote(box, autoBox) {
+    return isWholeBox(box) && sameBox(box, autoBox) ? { cls: "detail-muted", text: "Full-image subject detected" } : null;
+}
+
+// PURE. Capsule import notes (stored with the data) → where they belong in the
+// editor: edge contact / focal point outside / whole photo are information for
+// "Photo & Capsule details" (the whole-photo case has its own live line);
+// anything else stays visible as a short grey line.
+function classifyImportNotes(notes) {
+    const top = [], details = [];
+    for (const n of notes || []) {
+        if (/covers \(nearly\) the whole photo/.test(n)) continue;
+        if (/touches the photo's|focal point lies outside/.test(n)) details.push("Capsule import: " + n);
+        else top.push(n);
+    }
+    return { top, details };
+}
+
+// PURE. The editor's template line: geometry that differs → amber "Template
+// layout changed · Regenerate required"; geometry that couldn't be read →
+// amber "Template not verified"; a template that was only saved later (same
+// geometry) → nothing.
+function templateLine(check) {
+    const c = check || {};
+    if ((c.mismatches || []).length) return { cls: "detail-warning", text: "⚠ Template layout changed · Regenerate required" };
+    if (c.verified === false) return { cls: "detail-warning", text: "⚠ Template not verified" };
+    return null;
+}
+
 // PURE. One sentence when the product INDD doesn't match the current template
 // (frames differ, or the template was saved after the INDD) — "" when it matches.
 // check: { mismatches: [{ page }], templateNewer, templateName }
 function templateMismatchText(check) {
     const c = check || {};
-    const pages = (c.mismatches || []).map((m) => m.page);
-    if (!pages.length && !c.templateNewer) return "";
-    return "This product INDD doesn't match the current template" + (c.templateName ? ` (${c.templateName})` : "") + ": " +
-        [pages.length === 1 ? `page ${pages[0]} differs` : pages.length ? `pages ${pages.join(", ")} differ` : "",
-            c.templateNewer ? "the template was saved after this INDD was generated" : ""].filter(Boolean).join("; ");
+    if ((c.mismatches || []).length) return "Template layout changed · Regenerate required";
+    if (c.verified === false || (c.unverified || []).length) return "Template not verified";
+    return ""; // saved later with the same geometry: nothing to say
 }
 
 // PURE. The technical lines for "Placement details" (collapsed by default).
@@ -306,10 +346,13 @@ async function showCapsuleEditor(options) {
 
     // status line (+ Capsule notes, template warning) — always visible
     scroll.appendChild(el("div", "ce-status", `Subject ✓ ${options.status === "manual" ? "adjusted" : "detected"} · Capsule · ${layouts.length} layout${layouts.length === 1 ? "" : "s"}`));
-    for (const n of options.notes || []) scroll.appendChild(el("div", "ce-note detail-warning", "⚠ " + n));
-    const mismatchText = templateMismatchText(check);
-    if (mismatchText) scroll.appendChild(el("div", "banner ce-banner",
-        "⚠ " + mismatchText + ". The preview shows the INDD's frames with the current template's red frames — Regenerate .indd first to work on up-to-date geometry."));
+    const importNotes = classifyImportNotes(options.notes);
+    for (const n of importNotes.top) scroll.appendChild(el("div", "ce-note detail-muted", n));
+    const boxNote = el("div", "ce-note detail-muted", "");
+    boxNote.style.display = "none";
+    scroll.appendChild(boxNote);
+    const tl = templateLine(check);
+    if (tl) scroll.appendChild(el("div", "ce-note " + tl.cls, tl.text));
 
     // photo + overlays
     const stage = el("div", "picker-stage capsule-stage");
@@ -405,9 +448,12 @@ async function showCapsuleEditor(options) {
     const allToggle = disclosure(`All layouts (${layouts.length})`, allBox, false);
     scroll.appendChild(allToggle.node);
     scroll.appendChild(allBox);
-    if ((options.info || []).length) {
+    const infoLines = (options.info || []).concat(importNotes.details,
+        check.verified === false && check.unverifiedReason ? ["Template not verified: " + check.unverifiedReason + "."] : [],
+        (check.mismatches || []).map((m) => `Template changed — page ${m.page}: ${m.reasons.join("; ")}`));
+    if (infoLines.length) {
         const infoBox = el("div", "ce-group");
-        for (const line of options.info) infoBox.appendChild(el("div", "picker-hint", line));
+        for (const line of infoLines) infoBox.appendChild(el("div", "picker-hint", line));
         const infoToggle = disclosure("Photo & Capsule details", infoBox, false);
         scroll.appendChild(infoToggle.node);
         scroll.appendChild(infoBox);
@@ -432,6 +478,7 @@ async function showCapsuleEditor(options) {
     const resultFor = (l) => !l ? null : (lastResults.find((r) => r.page === l.page && r.layoutId === l.layoutId) || lastResults[layouts.indexOf(l)] || null);
 
     let lastResults = [];
+    let previewedBox = null; // the box the last preview ran with
     function refresh(updateFields) {
         stage.style.width = size.width + "px";
         stage.style.height = size.height + "px";
@@ -460,6 +507,9 @@ async function showCapsuleEditor(options) {
         const sameBox = ["x", "y", "width", "height"].every((k) => Math.abs(box[k] - auto.boundingBox[k]) < 1e-6);
         const sameFocal = Math.abs(focal.x - auto.focalPoint.x) < 1e-6 && Math.abs(focal.y - auto.focalPoint.y) < 1e-6;
         state.textContent = `Box: ${sameBox ? "as imported" : "adjusted"} · Focal point: ${sameFocal ? "as imported" : "adjusted"}`;
+        const bn = subjectNote(box, auto.boundingBox);
+        boxNote.textContent = bn ? bn.text : "";
+        boxNote.style.display = bn ? "" : "none";
     }
 
     function fromFields() {
@@ -510,12 +560,14 @@ async function showCapsuleEditor(options) {
     // the selected layout's status, from the EXISTING placement preview (same calculation as Generate)
     function statusOf(l) {
         const m = mismatchOf(l.page);
-        if (m) return { level: "review", label: "Template changed", text: `Page ${l.page}: ${m.reasons.join("; ")}. Regenerate .indd before adjusting this layout.`, also: [] };
+        if (m) return { level: "review", label: "Template changed", text: "Template layout changed · Regenerate required.", also: [] };
         const pv = resultFor(l);
-        return pv ? layoutStatus(pv) : { level: "info", label: "No preview", text: "", also: [] };
+        const pb = previewedBox || box;
+        return pv ? layoutStatus(pv, { fullImageChosen: isWholeBox(pb) && !sameBox(pb, auto.boundingBox) }) : { level: "info", label: "No preview", text: "", also: [] };
     }
     const LEVEL_CLASS = { ready: "detail-ok", extension: "detail-muted", info: "detail-muted", review: "detail-warning" };
     function renderPreview() {
+        previewedBox = Object.assign({}, box);
         try { lastResults = options.preview({ boundingBox: box, focalPoint: focal }) || []; } catch (e) {
             lastResults = [];
             details.innerHTML = "";
@@ -625,5 +677,5 @@ async function showCapsuleEditor(options) {
 
 module.exports = {
     EDITOR, fitSize, boxToPreview, previewToBox, pointToPreview, previewToPoint, hitTest, dragBox, dragPoint,
-    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, templateMismatchText, showCapsuleEditor,
+    parseShare, valuesFromFields, diagramTransform, previewSummary, layoutName, layoutStatus, zoneOnPhoto, placementDetails, templateMismatchText, templateLine, subjectNote, classifyImportNotes, isWholeBox, showCapsuleEditor,
 };

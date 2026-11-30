@@ -169,6 +169,21 @@ function fakeDom() {
     ok(autoBox.style.display === "none", "Hide reference overlays → Capsule detection box hidden (the editable box stays)");
     dom2.all.find((n) => n.tagName === "button" && n.textContent === "Cancel").fire("click");
     ok((await p2) === null, "Cancel → null (nothing saved)");
+    // window: import notes + a detected full-image box → one grey line, no amber notes
+    const domN = fakeDom(); global.document = domN.document;
+    const fullAuto = { boundingBox: { x: 0, y: 0, width: 1, height: 0.97 }, focalPoint: { x: 0.5, y: 0.5 } };
+    const pN = ed.showCapsuleEditor(Object.assign({}, opts, { auto: fullAuto, current: fullAuto,
+        notes: ["the bounding box touches the photo's left / top / right edge — the subject may be cut off in the photo", "the bounding box covers (nearly) the whole photo — placement treats it like any whole-photo box (no subject shift, no red-frame placement)"] }));
+    await new Promise((r) => realSetTimeout(r, 20));
+    const notesN = () => domN.all.filter((n) => /ce-note/.test(n.className || "") && n.style.display !== "none" && n.textContent);
+    ok(notesN().length === 1 && notesN()[0].textContent === "Full-image subject detected" && /detail-muted/.test(notesN()[0].className) && !domN.all.some((n) => /ce-note detail-warning/.test(n.className || "")),
+        "editor: edge + whole-photo import notes → only ONE grey 'Full-image subject detected' line, no amber notes");
+    ok(domN.all.some((n) => n.className === "picker-hint" && /^Capsule import: the bounding box touches/.test(n.textContent)), "editor: the edge note is in Photo & Capsule details");
+    const fN = domN.all.filter((n) => n.className === "capsule-input");
+    fN[2].value = "0.99"; fN[2].fire("change");
+    ok(notesN().length === 0, "editor: the designer adjusts the box (still full image) → the line goes away (no repeated warning)");
+    domN.all.find((n) => n.tagName === "button" && n.textContent === "Cancel").fire("click");
+    await pN;
     const dom3 = fakeDom(); global.document = dom3.document;
     // template safety: two pages sharing a layout id + an INDD that no longer matches the template
     const dupOpts = Object.assign({}, opts, {
@@ -181,15 +196,17 @@ function fakeDom() {
     await new Promise((r) => realSetTimeout(r, 20));
     const sel3 = dom3.all.find((n) => n.tagName === "select");
     ok(sel3.children.map((o) => o.attrs.value).join() === "acme/1000x1000/up#3,acme/1000x1000/up#4", "two pages with the same layout id → two distinct dropdown entries (page 3, page 4)");
-    const banner = dom3.all.find((n) => /ce-banner/.test(n.className));
-    ok(banner && /doesn't match the current template \(ACME_DataMerge.indd\): page 4 differs; the template was saved after this INDD was generated/.test(banner.textContent), "INDD ≠ template → warning banner (pages + 'template saved later'), not silent");
+    const tline = dom3.all.filter((n) => /ce-note/.test(n.className || "") && /Template/.test(n.textContent || ""));
+    ok(tline.length === 1 && tline[0].textContent === "⚠ Template layout changed · Regenerate required" && /detail-warning/.test(tline[0].className) && !dom3.all.some((n) => /ce-banner|\bbanner\b/.test(n.className || "")),
+        "INDD ≠ template → ONE short amber line 'Template layout changed · Regenerate required' (no banner box), not silent");
+    ok(dom3.all.some((n) => n.className === "picker-hint" && /Template changed — page 4: its image frame differs/.test(n.textContent)), "the reason stays available in Photo & Capsule details");
     const texts3 = () => dom3.all.filter((n) => n.parent && (n.parent.className || "") === "ce-layout-text").map((n) => n.textContent).join(" | ");
     ok(/Pages 3, 4 share this layout .* changes all of them/.test(texts3()), "shared layout explained before Apply: 'Pages 3, 4 share this layout — Apply to Current Layout changes all of them'");
     const zone3 = dom3.all.find((n) => n.className === "ce-zone-box");
     const z3 = zone3.style.left + zone3.style.width;
     sel3.value = "acme/1000x1000/up#4"; sel3.fire("change");
     const chip3 = dom3.all.filter((n) => (n.className || "").indexOf("ce-layout-status") === 0).pop().textContent;
-    ok(chip3 === "Template changed" && /Page 4: its image frame differs/.test(texts3()), "page 4 (mismatch) → status 'Template changed' with the reason");
+    ok(chip3 === "Template changed" && /Template layout changed · Regenerate required\./.test(texts3()), "page 4 (mismatch) → status 'Template changed' · Regenerate required (one line)");
     ok(zone3.style.left + zone3.style.width !== z3, "each page shows ITS OWN red frame (page 3 ≠ page 4)");
     dom3.all.find((n) => n.tagName === "button" && n.textContent === "Apply to Current Layout").fire("click");
     const r3 = await p3;
@@ -209,6 +226,10 @@ function fakeDom() {
     ok(S({ graphicBounds: [0, 0, 1000, 1200] }).label === "Extension needed", "photo doesn't cover the image frame → Extension needed");
     ok(S({ warnings: ["the photo's resolution is too low to enlarge the subject to fill the red frame — it is shown smaller"] }).level === "review", "low resolution → Needs review (never Ready)");
     ok(S({ warnings: ["no subject box — the original default placement is used"] }).level === "review", "no subject box → review");
+    const WP = ["the subject box covers the whole photo, so the red subject frame is not used"];
+    const wDet = ed.layoutStatus(Object.assign({}, base, { warnings: WP })), wCho = ed.layoutStatus(Object.assign({}, base, { warnings: WP }), { fullImageChosen: true });
+    ok(wDet.level === "review" && wDet.label === "Red frame not used", "detected full-image box on a red-frame layout → amber 'Red frame not used' (it really prevents subject-aware placement)");
+    ok(wCho.level === "info" && wCho.label === "Full-image subject", "full-image box chosen by the designer → grey 'Full-image subject' (intended), no warning");
     const edge = S({ warnings: ["the subject is bigger than the red frame here — this layout must be filled edge to edge, so the photo can't be made smaller"] });
     ok(edge.level === "info" && edge.label === "Fills edge to edge", "subject bigger than the red frame on an edge-to-edge layout → information, not an error");
     ok(S({ subjectRect: [300, -50, 900, 900], warnings: ["part of the subject is outside the red frame (the layout must be filled edge to edge)"] }).label === "Subject may be cropped", "subject really leaves the image frame → Subject may be cropped");
@@ -217,9 +238,21 @@ function fakeDom() {
     ok(both.label === "Low resolution" && both.also.join() === "Extension needed", "low resolution + photo doesn't cover the frame → card 'Low resolution', 'Also: Extension needed' in the selected panel (found in InDesign: Dachbox)");
     ok(S({}).also.length === 0, "Ready → nothing else listed");
     ok(ed.templateMismatchText({ mismatches: [] }) === "" && ed.templateMismatchText(null) === "", "template check: matching INDD → no text");
-    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }] }) === "This product INDD doesn't match the current template: page 2 differs", "template check: one page → 'page 2 differs'");
-    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }, { page: 4 }], templateNewer: true, templateName: "T.indd" }) === "This product INDD doesn't match the current template (T.indd): pages 2, 4 differ; the template was saved after this INDD was generated", "template check: several pages + template saved later");
-    ok(ed.templateMismatchText({ mismatches: [], templateNewer: true }) === "This product INDD doesn't match the current template: the template was saved after this INDD was generated", "template check: only 'template saved later'");
+    ok(ed.templateMismatchText({ mismatches: [{ page: 2 }] }) === "Template layout changed · Regenerate required", "template check: geometry differs → 'Template layout changed · Regenerate required'");
+    ok(ed.templateMismatchText({ mismatches: [], templateNewer: true, verified: true, unverified: [] }) === "" && ed.templateLine({ mismatches: [], templateNewer: true, verified: true }) === null,
+        "template only saved later (same geometry) → no text, no line");
+    ok(ed.templateMismatchText({ mismatches: [], verified: false }) === "Template not verified" && ed.templateLine({ mismatches: [], verified: false }).text === "⚠ Template not verified", "geometry couldn't be read → 'Template not verified'");
+    ok(ed.templateMismatchText({ mismatches: [], verified: true, unverified: [{ page: 1 }] }) === "Template not verified" && ed.templateLine({ mismatches: [], verified: true, unverified: [{ page: 1 }] }) === null,
+        "a page that can't be compared → 'Template not verified' for Apply only (no editor line)");
+    // subject box notes: only what affects the result
+    const box = (x, y, w, h) => ({ x, y, width: w, height: h });
+    ok(ed.subjectNote(box(0, 0.2, 0.4, 0.5), box(0, 0.2, 0.4, 0.5)) === null, "box touching one photo edge → no note");
+    ok(ed.subjectNote(box(0, 0, 0.6, 1), box(0, 0, 0.6, 1)) === null, "box touching three edges (not full image) → no note");
+    ok(JSON.stringify(ed.subjectNote(box(0, 0, 1, 0.97), box(0, 0, 1, 0.97))) === JSON.stringify({ cls: "detail-muted", text: "Full-image subject detected" }), "detected nearly full-image box → ONE grey 'Full-image subject detected'");
+    ok(ed.subjectNote(box(0, 0, 0.98, 0.98), box(0.2, 0.2, 0.5, 0.5)) === null, "box set to full image by the designer → no note");
+    const cn = ed.classifyImportNotes(["the focal point lies outside the bounding box", "the bounding box touches the photo's left / top edge — the subject may be cut off in the photo",
+        "the bounding box covers (nearly) the whole photo — placement treats it like any whole-photo box (no subject shift, no red-frame placement)", "something else from the import"]);
+    ok(cn.top.join() === "something else from the import" && cn.details.length === 2 && cn.details.every((d) => /^Capsule import: /.test(d)), "import notes: edge / focal point → details, whole photo → its own live line, others stay (grey)");
     const z = ed.zoneOnPhoto(base);
     ok(close(z.x, 400 / 1600) && close(z.y, 300 / 1400) && close(z.width, 800 / 1600) && close(z.height, 800 / 1400), "red frame projected onto the photo through the placed photo bounds: " + J(z));
     ok(ed.zoneOnPhoto(Object.assign({}, base, { zone: null })) === null && ed.zoneOnPhoto(Object.assign({}, base, { graphicBounds: null })) === null, "no red frame / no placed photo → nothing drawn");

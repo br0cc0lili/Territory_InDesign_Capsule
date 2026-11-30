@@ -11,7 +11,7 @@ const path = require("path"), Module = require("module");
 const P = path.resolve(__dirname, "../../plugin/js");
 let f = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
 const J = JSON.stringify;
-class TextFrame { constructor(n, b) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "text" }; } }
+class TextFrame { constructor(n, b, autoSize) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "text" }; this.textFramePreferences = { autoSizingType: autoSize ? "HEIGHT_ONLY" : "OFF" }; } }
 class Rectangle { constructor(n, b) { this.name = n; this.geometricBounds = b; this.itemLayer = { name: "image" }; } }
 const page = (w, h, items) => ({ bounds: [0, 0, h, w], name: "1", label: "", allPageItems: items });
 const std = (w, h, top, zone, footer, frame) => [new Rectangle("<<MainImage>>", frame || (footer ? [0, 0, h - 140, w] : [0, 0, h, w])),
@@ -34,13 +34,40 @@ const DOCS = {
     "/t3/ACME_PG_DataMerge.indd": () => docOf([page(1000, 1000, std(1000, 1000, true, [400, 100, 950, 500]))]),
     "/o/ACME_TwoSquares.indd": () => docOf([page(1000, 1000, std(1000, 1000, true)), page(1000, 1000, std(1000, 1000, true))]),
 };
+// template-change classification: one 1000x1000 page (image frame, headline, red frame) — variations
+const sq = (o) => docOf([page(1000, 1000, [new Rectangle("<<MainImage>>", o.frame || [0, 0, 1000, 1000]),
+    new TextFrame("<<Headline>>", o.head || [40, 40, 200, 960], !!o.autoSize)].concat(o.zone ? [new Rectangle("<<SubjectZone>>", o.zone)] : []))]);
+const sq2 = (z1, z2) => docOf([page(1000, 1000, [new Rectangle("<<MainImage>>", [0, 0, 1000, 1000]), new TextFrame("<<Headline>>", [40, 40, 200, 960]), new Rectangle("<<SubjectZone>>", z1)]),
+    page(1000, 1000, [new Rectangle("<<MainImage>>", [0, 0, 1000, 1000]), new TextFrame("<<Headline>>", [40, 40, 200, 960]), new Rectangle("<<SubjectZone>>", z2)])]);
+const ZA = [400, 100, 950, 500], ZB = [400, 500, 950, 900];
+Object.assign(DOCS, {
+    "/t5/ACME_PG_DataMerge.indd": () => sq({ zone: ZA }),                       // saved later (MTIME)
+    "/o5/ACME_Same.indd": () => sq({ zone: ZA }),
+    "/o5/ACME_ZoneMoved.indd": () => sq({ zone: ZB }),
+    "/o5/ACME_HeadMoved.indd": () => sq({ zone: ZA, head: [40, 40, 260, 960] }),
+    "/o5/ACME_NoZone.indd": () => sq({}),
+    "/o5/ACME_FrameMoved.indd": () => sq({ zone: ZA, frame: [0, 0, 1000, 900] }),
+    "/t6/ACME_PG_DataMerge.indd": () => sq({ zone: ZA, autoSize: true }),       // headline sizes itself to its text
+    "/o6/ACME_Same.indd": () => sq({ zone: ZA }),
+    "/t7/ACME_PG_DataMerge.indd": () => sq({ zone: ZA }),                       // OLDER than the INDD
+    "/o7/ACME_HeadEdited.indd": () => sq({ zone: ZA, head: [40, 40, 260, 960] }),
+    "/t8/ACME_PG_DataMerge.indd": () => sq2(ZA, ZB),
+    "/o8/ACME_Dup.indd": () => sq2(ZA, ZB),
+    "/o8/ACME_DupSwap.indd": () => sq2(ZB, ZA),
+    "/t9/ACME_PG_DataMerge.indd": () => docOf([page(1000, 1000, [new TextFrame("<<Headline>>", [40, 40, 200, 960])])]), // no image frame → no layout
+    "/o9/ACME_Any.indd": () => sq({ zone: ZA }),
+    "/o9/ACME_Broken.indd": () => { throw new Error("damaged file"); },
+});
 const MTIME = { "/t/ACME_PG_DataMerge.indd": 1000, "/o/ACME_Felgen.indd": 50000, "/t2/ACME_PG_DataMerge.indd": 90000 };
+Object.assign(MTIME, { "/t5/ACME_PG_DataMerge.indd": 90000, "/t6/ACME_PG_DataMerge.indd": 90000, "/t8/ACME_PG_DataMerge.indd": 90000, "/t7/ACME_PG_DataMerge.indd": 1000,
+    "/o5/ACME_Same.indd": 50000, "/o5/ACME_ZoneMoved.indd": 50000, "/o5/ACME_HeadMoved.indd": 50000, "/o5/ACME_NoZone.indd": 50000, "/o5/ACME_FrameMoved.indd": 50000,
+    "/o6/ACME_Same.indd": 50000, "/o7/ACME_HeadEdited.indd": 50000, "/o8/ACME_Dup.indd": 50000, "/o8/ACME_DupSwap.indd": 50000, "/o9/ACME_Any.indd": 50000 });
 const o = Module._load;
 Module._load = function (r) {
     if (r === "uxp") return { storage: { localFileSystem: { getEntryWithUrl: async (u) => { const p = String(u).replace(/^file:/, ""); if (!DOCS[p]) throw new Error("nf");
         return { nativePath: p, getMetadata: async () => ({ dateModified: new Date(MTIME[p] || 1000) }) }; } } }, shell: {} };
     if (r === "indesign") return { app: { open: (p) => { if (!DOCS[p]) throw new Error("no doc " + p); return DOCS[p](); } }, OpenOptions: { OPEN_COPY: "copy" }, SaveOptions: { NO: "no" }, MeasurementUnits: { POINTS: "pt" },
-        FitOptions: { PROPORTIONALLY: "p", CONTENT_AWARE_FIT: "c", FILL_PROPORTIONALLY: "f", CENTER_CONTENT: "cc" } };
+        FitOptions: { PROPORTIONALLY: "p", CONTENT_AWARE_FIT: "c", FILL_PROPORTIONALLY: "f", CENTER_CONTENT: "cc" }, AutoSizingTypeEnum: { OFF: "OFF" } };
     return o.apply(this, arguments);
 };
 const render = require(P + "/render.js"), cap = require(P + "/capsule.js"), ed = require(P + "/capsuleeditor.js");
@@ -109,6 +136,36 @@ const zones = (g) => g.pages.map((p) => (p.zone ? J(p.zone.bounds) : "—"));
     ok(!all.some((n) => /ce-banner/.test(n.className)), "matching INDD + template → no warning banner");
     all.find((n) => n.tagName === "button" && n.textContent === "Cancel").fire("click");
     ok((await p) === null, "Cancel → nothing saved");
+    // ----- template changes: geometry, not timestamps -----
+    const T5 = "/t5/ACME_PG_DataMerge.indd";
+    const a = await render.readPlacementGeometry("/o5/ACME_Same.indd", T5);
+    ok(a.templateNewer && a.mismatches.length === 0 && a.unverified.length === 0 && a.verified && ed.templateLine(a) === null && ed.templateMismatchText(a) === "",
+        "template saved later, identical geometry (image frame, red frame, headline frame) → no warning, no notice");
+    const zm = await render.readPlacementGeometry("/o5/ACME_ZoneMoved.indd", T5);
+    ok(zm.mismatches.length === 1 && /red subject frame differs/.test(zm.mismatches[0].reasons[0]) && ed.templateLine(zm).text === "⚠ Template layout changed · Regenerate required",
+        "red frame moved in the template after the INDD → 'Template layout changed · Regenerate required'");
+    const hm = await render.readPlacementGeometry("/o5/ACME_HeadMoved.indd", T5);
+    ok(hm.mismatches.length === 1 && /headline frame differs/.test(hm.mismatches[0].reasons[0]), "headline frame moved / resized in the template → changed");
+    const fm = await render.readPlacementGeometry("/o5/ACME_FrameMoved.indd", T5);
+    ok(fm.mismatches.length === 1 && /image frame differs/.test(fm.mismatches[0].reasons[0]), "image frame dimension changed → changed (existing check)");
+    const nz = await render.readPlacementGeometry("/o5/ACME_NoZone.indd", T5);
+    ok(nz.mismatches.length === 0 && nz.unverified.length === 1 && /red subject frame only in the template/.test(nz.unverified[0].reasons[0]) && ed.templateLine(nz) === null && ed.templateMismatchText(nz) === "Template not verified",
+        "red frame on one side only → NOT assumed to match: 'Template not verified' (for Apply), no editor banner");
+    const au = await render.readPlacementGeometry("/o6/ACME_Same.indd", "/t6/ACME_PG_DataMerge.indd");
+    ok(au.mismatches.length === 0 && au.unverified.length === 1 && /sizes itself to its text/.test(au.unverified[0].reasons[0]), "template headline that sizes itself to its text → can't be compared → unverified");
+    const he = await render.readPlacementGeometry("/o7/ACME_HeadEdited.indd", "/t7/ACME_PG_DataMerge.indd");
+    ok(!he.templateNewer && he.mismatches.length === 0 && he.unverified.length === 0, "template OLDER than the INDD, headline moved in the INDD (a manual edit) → not reported as a template change");
+    const d1 = await render.readPlacementGeometry("/o8/ACME_Dup.indd", "/t8/ACME_PG_DataMerge.indd");
+    const d2 = await render.readPlacementGeometry("/o8/ACME_DupSwap.indd", "/t8/ACME_PG_DataMerge.indd");
+    ok(d1.mismatches.length === 0 && d2.mismatches.map((m) => m.page).join() === "1,2" && d2.mismatches.every((m) => /red subject frame differs/.test(m.reasons[0])),
+        "duplicate layout ids: each page compared with ITS template page (k-th ↔ k-th) — same order fine, swapped red frames → both reported");
+    const nv = await render.readPlacementGeometry("/o9/ACME_Any.indd", "/t9/ACME_PG_DataMerge.indd");
+    ok(nv.verified === false && /template has no readable layouts/.test(nv.unverifiedReason) && nv.mismatches.length === 0 && ed.templateLine(nv).text === "⚠ Template not verified",
+        "template without readable layouts → 'Template not verified' (not 'changed', not 'matches')");
+    const br = await render.readPlacementGeometry("/o9/ACME_Broken.indd", T5);
+    ok(br.source === "template" && br.verified === false && /couldn't be read/.test(br.unverifiedReason) && ed.templateLine(br).text === "⚠ Template not verified",
+        "product INDD can't be read → template layouts shown, marked 'Template not verified'");
+
     console.log(f ? `${f} FAIL` : "all passed");
     process.exit(f ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

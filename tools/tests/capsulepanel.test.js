@@ -451,10 +451,23 @@ const rowOf = (h) => P.rows().find((r) => r.headline === h);
     await P.editSubjectRow(rowOf("A6 Avant"));
     const apm = dialogs[dialogs.length - 1];
     ok(seenCheck && seenCheck.mismatches.length === 1 && seenCheck.templateNewer && seenCheck.templateName === "SERVICE_DataMerge.indd", "editor gets the template check (mismatched pages, template saved later)");
-    ok(apm.title === "Apply subject change?" && /⚠ This product INDD doesn't match the current template \(SERVICE_DataMerge.indd\): page 2 differs; the template was saved after this INDD was generated\./.test(apm.message)
-        && /Save & Regenerate rebuilds the INDD from the current template/.test(apm.message), "Apply: out-of-date INDD explained before saving (what Save & Regenerate / Save Only do)");
+    ok(apm.title === "Apply subject change?" && /⚠ Template layout changed · Regenerate required\. Save & Regenerate rebuilds the INDD from the current template; Save Only keeps the current INDD\./.test(apm.message),
+        "Apply: changed template geometry → one short line before saving (what Save & Regenerate / Save Only do)");
     ok(fs.readFileSync(storeFile, "utf8") === raw, "Cancel at Apply (template mismatch) → store unchanged");
-    delete GEOMETRY.mismatches; delete GEOMETRY.templateNewer; delete GEOMETRY.templateName;
+    // template only saved later, same geometry → no note at all
+    GEOMETRY.mismatches = []; GEOMETRY.unverified = []; GEOMETRY.verified = true;
+    editorAnswers.push(() => ({ action: "apply_layout", layoutId: "service/1080x1920/up", values: { boundingBox: { x: 0.3, y: 0.3, width: 0.3, height: 0.3 }, focalPoint: edited.focalPoint } }));
+    answers.push(null);
+    await P.editSubjectRow(rowOf("A6 Avant"));
+    ok(!/Template layout changed|Template not verified|Regenerate required/.test(dialogs[dialogs.length - 1].message), "Apply: template saved later with identical geometry → no template note");
+    // geometry can't be verified (e.g. auto-sizing headline) → one short 'Template not verified' line, never treated as a match
+    GEOMETRY.unverified = ["page 2: the headline frame sizes itself to its text"];
+    editorAnswers.push(() => ({ action: "apply_layout", layoutId: "service/1080x1920/up", values: { boundingBox: { x: 0.3, y: 0.3, width: 0.3, height: 0.3 }, focalPoint: edited.focalPoint } }));
+    answers.push(null);
+    await P.editSubjectRow(rowOf("A6 Avant"));
+    ok(/⚠ Template not verified\./.test(dialogs[dialogs.length - 1].message) && !/Template layout changed/.test(dialogs[dialogs.length - 1].message),
+        "Apply: unverifiable template geometry → one short 'Template not verified' line");
+    delete GEOMETRY.mismatches; delete GEOMETRY.templateNewer; delete GEOMETRY.templateName; delete GEOMETRY.unverified; delete GEOMETRY.verified;
     // editor Cancel → nothing
     editorAnswers.push(null);
     const nd = dialogs.length;
