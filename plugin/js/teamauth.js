@@ -38,7 +38,9 @@
 
 const TEAM_AUTH = {
     imsHost: "https://ims-na1.adobelogin.com",
-    scope: "openid,AdobeID,read_organizations",
+    // No read_organizations: the gateway verifies the token itself and checks the administrator's
+    // access list (backend branch auth/allowlist-gateway). openid = Adobe userinfo, AdobeID = sign-in.
+    scope: "openid,AdobeID",
     pollMs: 2000,
     attemptMs: 10 * 60 * 1000,              // = server attempt TTL
     minValidityMs: 2 * 60 * 60 * 1000,      // a batch starts only with ≥ 2 h of sign-in left
@@ -283,7 +285,16 @@ async function postJson(url, body, headers, f) {
     return { status: res.status, ok: res.ok, json: json || {} };
 }
 
-const NOT_ENABLED = "This Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access (Territory organisation + product profile), or use another account.";
+const NOT_ENABLED = "This Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access, or use another account.";
+// 403 from the gateway: not on the administrator's access list (with the verified Capsule ID the
+// admin needs), or a token for another app / organisation.
+function notAllowedText(body) {
+    const b = body || {};
+    const id = typeof b.userId === "string" && /^[A-Za-z0-9]{8,64}@[A-Za-z0-9.]{2,64}$/.test(b.userId) ? b.userId : "";
+    if (b.notAllowed && id) return `This Adobe account is not on the Poster Batch Capsule access list. Send your Capsule ID to your Territory admin: ${id}`;
+    if (/organisation|not issued/.test(String(b.error || ""))) return String(b.error) + " — use another account.";
+    return NOT_ENABLED;
+}
 
 // Server check of the current session (whoami): decides authenticated / unauthorised /
 // interaction-required / error. fresh = the token was issued seconds ago by an interactive sign-in,
@@ -338,7 +349,7 @@ async function validateSession(d, fresh) {
     }
     if (r.status === 403) {
         await clearSession(d);
-        setState("unauthorised", /organisation|not issued/.test(String(r.json.error || "")) ? String(r.json.error) + " — use another account." : NOT_ENABLED);
+        setState("unauthorised", notAllowedText(r.json));
         return status();
     }
     setState("error", "The team server didn't answer (HTTP " + r.status + ") — click Retry.");
@@ -521,7 +532,7 @@ async function post(action, input, deps) {
         msg = "Adobe sign-in expired or was rejected — sign in again at the top of the panel.";
     }
     if (r.status === 403) {
-        if (!/organisation|not issued/.test(msg)) msg = "Your Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access (Territory organisation + product profile).";
+        msg = notAllowedText(r.json);
         if (S.session === s) { await clearSession(d); setState("unauthorised", msg); }
     }
     throw Object.assign(new Error(msg), { status: r.status, signIn: r.status === 401 });

@@ -252,6 +252,13 @@ const view = () => ta.accountView(ta.status(), () => "HH:MM");
     ok(cancelErr && cancelErr.cancelled && w.log.token === 0 && ta.status().state === "interaction-required", "Cancel while the code is asked → nothing exchanged, back to 'Sign in'");
     ok(ta.submitCode("482913") === false, "submitCode does nothing when no sign-in is waiting for a code");
 
+    // ---------- access list (backend auth/allowlist-gateway) ----------
+    x = await restoreWith(() => {}, () => ({ status: 403, body: { error: "not on the list", notAllowed: true, userId: "AAAA1111BBBB2222CCCC3333@AdobeID" } }));
+    ok(x.st.state === "unauthorised" && /access list/.test(x.st.message) && x.st.message.includes("AAAA1111BBBB2222CCCC3333@AdobeID") && !x.s2.m.has(KEY), "not on the access list → unauthorised, Capsule ID shown for the admin, cache deleted");
+    x = await restoreWith(() => {}, () => ({ status: 403, body: { error: "x", notAllowed: true, userId: "<b>evil</b>" } }));
+    ok(x.st.state === "unauthorised" && !/evil/.test(x.st.message), "a malformed id in the server answer is never displayed");
+    ok(ta.accountView(x.st).button === "Use another account", "unauthorised: 'Use another account' (prompt=login)");
+
     // ---------- index.js wiring (the real sign-in block of the panel, stub elements) ----------
     {
         const a = indexSrc.indexOf("// ---------- Team sign-in (teamauth.js) ----------"), b = indexSrc.indexOf("async function init() {", a);

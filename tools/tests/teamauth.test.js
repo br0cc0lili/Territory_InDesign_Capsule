@@ -56,7 +56,7 @@ ta.configure({ sha256Hex });
     const q = au.searchParams;
     ok(au.origin === "https://ims-na1.adobelogin.com" && au.pathname === "/ims/authorize/v2", "authorize: Adobe IMS v2");
     ok(q.get("response_type") === "code" && q.get("code_challenge") === "CHAL" && q.get("code_challenge_method") === "S256" && q.get("state") === "STATE", "authorize: code + PKCE S256 + state");
-    ok(q.get("redirect_uri") === GOOD.callbackUrl && q.get("scope") === "openid,AdobeID,read_organizations" && !q.has("prompt"), "authorize: callback, minimal scopes, no prompt=login (existing sessions are reused)");
+    ok(q.get("redirect_uri") === GOOD.callbackUrl && q.get("scope") === "openid,AdobeID" && !q.has("prompt"), "authorize: callback, minimal scopes, no prompt=login (existing sessions are reused)");
 
     // ---------- fake Adobe + backend ----------
     function world(opts) {
@@ -173,7 +173,7 @@ ta.configure({ sha256Hex });
     world({ api: () => ({ ok: false, status: 403, json: async () => ({ error: "Forbidden" }) }) });
     let msg = "";
     try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
-    ok(/^expand-image: Your Adobe account is not enabled for Poster Batch Capsule/.test(msg), "403 → clear permission message (Territory organisation + product profile)");
+    ok(/^expand-image: This Adobe account is not enabled for Poster Batch Capsule/.test(msg), "403 → clear permission message");
     ok(ta.status().state === "unauthorised" && !ta.status().signedIn, "403 → session ended, state unauthorised (no further calls with that token)");
     const w503 = world({ api: () => ({ ok: false, status: 503, json: async () => ({ error: "Poster Batch Capsule is paused by the administrator — nothing was started." }) }) });
     await ta.signIn(w503.deps);
