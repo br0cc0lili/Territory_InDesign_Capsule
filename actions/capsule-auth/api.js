@@ -1,33 +1,26 @@
 /*
 * Poster Batch Capsule — authenticated gateway (package territory-capsule, action `api`).
 *
-* app.config.yaml: web, require-adobe-auth: true, include-ims-credentials: true.
-* Deployed as: sequence `api` = [Adobe validator, __secured_api]; __secured_api is NOT a web
-* action and gets the workspace credential as default params __ims_oauth_s2s / __ims_env.
+* app.config.yaml: web, require-adobe-auth: FALSE (replaced by imsverify.js — Adobe's validator needs
+* read_organizations, which IMS refuses for our SPA client), include-ims-credentials: true, final: true
+* (request params can no longer override the injected credential or __ims_env).
 * Request (POST JSON): { action: "<op>" | "whoami", input: { ... } }
-*   headers: Authorization: Bearer <user token from the plugin's Adobe sign-in>,
-*            x-gw-ims-org-id: <Territory org>
+*   header: Authorization: Bearer <user token from the plugin's Adobe sign-in>
 *
-* Order: Adobe validator (token, org membership, product profiles) → identity.js (Territory org,
-* our client_id, expiry) → kill switch (fail-closed) → existing action code.
+* Order: imsverify.js (signature against Adobe's published keys, as/type/our client_id/expiry,
+* online IMS userinfo check: still valid + same subject) → access list (allowlist.js, default deny,
+* fail closed) → kill switch (fail closed) → existing action code.
 *
-* Why the params are rebuilt: default params of a require-adobe-auth action can be overridden by
-* request fields (final: true has no effect there). So this action reads NOTHING from its params
-* except
-*   - __ow_headers (set by the platform, checked by the validator in the same sequence) and
-*   - __ims_oauth_s2s (the workspace credential). A caller can only replace it, never read it,
-*     and the replacement must be a complete credential of the Territory org (checked) — which
-*     they would have to own already. __ims_env is NOT taken from params (a caller could send
-*     our credential to another IMS environment): it is the constant settings.IMS_ENV.
-* Workflow / node IDs come from code, the kill switch from State. The existing action gets a fresh
-* params object: allowed input fields + those constants + the credential + a one-time random value
-* used as both PLUGIN_SHARED_KEY and x-plugin-key, so its unchanged key check passes without the
-* shared key existing in this package (the gateway has authenticated the caller before this).
+* The existing action gets a fresh params object: allowed input fields + constants from code + the
+* injected credential + a one-time random value used as both PLUGIN_SHARED_KEY and x-plugin-key, so
+* its unchanged key check passes without the shared key existing in this package. __ims_env is the
+* constant settings.IMS_ENV. Nothing from the request can reach server configuration.
 */
 const crypto = require('crypto')
 const { Core, State } = require('@adobe/aio-sdk')
 const settings = require('./settings')
-const { identify } = require('./identity')
+const { verifyImsToken, bearer } = require('./imsverify')
+const allowlist = require('./allowlist')
 const { OPS } = require('./ops')
 
 // Never accepted as input field names: platform / credential / config names.
@@ -75,9 +68,9 @@ function innerParams (op, input, credential, s) {
 // 'off'     {"enabled": false}
 // 'unknown' State unreachable or the value unreadable / not a boolean → FAIL CLOSED:
 //           nothing that can start Workflow runs is allowed (api main).
-async function killSwitch (deps, logger) {
+async function killSwitch (state, logger) {
   try {
-    const state = deps.state || await State.init()
+    if (!state) throw new Error('no state')
     const r = await state.get('capsule-cfg')
     if (!r || r.value === undefined || r.value === null || r.value === '') return 'on'
     const cfg = JSON.parse(r.value)
@@ -94,18 +87,32 @@ async function killSwitch (deps, logger) {
 async function main (params, deps = {}) {
   const logger = Core.Logger('capsule-api', { level: 'info' })
   const s = deps.settings || settings
-  const who = identify(params, s, deps.now || Date.now())
+  // 1. who: Adobe IMS token verified here (signature, claims, our client id, online IMS check)
+  const who = await verifyImsToken(bearer(params), s, deps)
   if (who.status) return reply(who.status, { error: who.error })
 
   const name = String(params.action || '')
   const op = Object.prototype.hasOwnProperty.call(OPS, name) ? OPS[name] : null // no prototype names (constructor, __proto__)
   if (name !== 'whoami' && !op) return reply(400, { error: 'unknown action' })
   const input = params.input && typeof params.input === 'object' && !Array.isArray(params.input) ? params.input : {}
-  const sw = await killSwitch(deps, logger)
+
+  // 2. may this verified Adobe account use the plugin? (administrator's access list, read every time)
+  let state = deps.state || null
+  if (!state) { try { state = await State.init() } catch (e) { state = null } }
+  const access = state ? await allowlist.check(state, who.userKey) : 'unknown'
+  if (access === 'unknown') {
+    logger.error('capsule-api: access list unreadable — refusing')
+    return reply(503, { error: 'The access list can\'t be checked right now — nothing was started. Try again in a few minutes.' })
+  }
+  if (access !== 'allowed') {
+    logger.info(`capsule-api ${name} user=${who.userKey.slice(0, 8)} not on the access list`)
+    return reply(403, { error: 'This Adobe account is not on the Poster Batch Capsule access list. Send your Capsule ID to your Territory admin.', notAllowed: true, userId: who.userId })
+  }
+  const sw = await killSwitch(state, logger)
 
   if (name === 'whoami') {
     // enabled: true / false / null (= could not be verified; new work is refused until it can)
-    return reply(200, { signedIn: true, user: who.userKey.slice(0, 8), expiresAt: who.expiresAt, enabled: sw === 'on' ? true : sw === 'off' ? false : null, serverReady: credentialOk(params.__ims_oauth_s2s, s.ORG_ID) })
+    return reply(200, { signedIn: true, allowed: true, user: who.userKey.slice(0, 8), expiresAt: who.expiresAt, enabled: sw === 'on' ? true : sw === 'off' ? false : null, serverReady: credentialOk(params.__ims_oauth_s2s, s.ORG_ID) })
   }
   if (sw === 'off') return reply(503, { error: 'Poster Batch Capsule is paused by the administrator — nothing was started.' })
   if (sw !== 'on' && !op.readOnly) return reply(503, { error: 'The administrator\'s pause switch can\'t be checked right now — nothing was started. Try again in a few minutes.' })

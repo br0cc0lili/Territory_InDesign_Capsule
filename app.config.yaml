@@ -270,9 +270,10 @@ application:
       # ---- Poster Batch Capsule production plugin — Adobe user sign-in (SEPARATE package) ----
       # Web URLs: .../api/v1/web/territory-capsule/<action>. The packages above are NOT changed;
       # the TEST plugin keeps its x-plugin-key actions. No PLUGIN_SHARED_KEY and no workflow IDs
-      # as inputs here: `api` uses require-adobe-auth (final: true has no effect there), so it
-      # takes nothing from its params except the platform headers and the injected credential
-      # (see actions/capsule-auth/api.js). Kill switch: App Builder State, key capsule-cfg {"enabled": false}.
+      # as inputs here. `api` verifies Adobe tokens itself (imsverify.js: Adobe JWKS signature,
+      # claims, our client id, IMS userinfo) and checks the administrator's access list in State
+      # (allowlist.js, admin CLI scripts/capsule-users.js); final: true protects the injected
+      # credential. Kill switch: App Builder State, key capsule-cfg {"enabled": false}.
       # Deploy ONLY with package-qualified names, after approval:
       #   aio app deploy --action territory-capsule/auth-callback --action territory-capsule/api
       territory-capsule:
@@ -290,8 +291,11 @@ application:
             web: 'yes'
             runtime: nodejs:22
             annotations:
-              require-adobe-auth: true
+              # Own verification instead of Adobe's validator (see actions/capsule-auth/imsverify.js):
+              # signature (Adobe JWKS) + claims + our client id + IMS userinfo, then the access list.
+              require-adobe-auth: false
               include-ims-credentials: true
+              final: true
             limits:
               timeout: 120000
               memory: 2048
