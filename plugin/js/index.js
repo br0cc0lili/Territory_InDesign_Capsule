@@ -63,6 +63,8 @@ const el = {
     teamAuthBox: document.getElementById("team-auth"),
     teamAuthText: document.getElementById("team-auth-text"),
     btnTeamAuth: document.getElementById("btn-team-auth"),
+    teamAuthCode: document.getElementById("team-auth-code"),
+    btnTeamAuthCancel: document.getElementById("btn-team-auth-cancel"),
     btnDmPrepare: document.getElementById("btn-dm-prepare"),
     dmSummary: document.getElementById("dm-summary"),
     btnExcel: document.getElementById("btn-excel"),
@@ -2204,6 +2206,16 @@ function renderTeamAuth(st) {
     el.btnTeamAuth.textContent = v.button || "";
     el.btnTeamAuth.classList.toggle("team-auth-hidden", !v.button);
     el.btnTeamAuth.disabled = !v.button;
+    if (el.teamAuthCode) {
+        const wasHidden = el.teamAuthCode.classList.contains("team-auth-hidden");
+        el.teamAuthCode.classList.toggle("team-auth-hidden", !v.input);
+        if (!v.input) el.teamAuthCode.value = "";
+        else if (wasHidden || v.warn) { el.teamAuthCode.value = ""; try { el.teamAuthCode.focus(); } catch (e) {} }
+    }
+    if (el.btnTeamAuthCancel) el.btnTeamAuthCancel.classList.toggle("team-auth-hidden", !v.cancel);
+}
+function confirmTeamCode() {
+    if (teamAuth && el.teamAuthCode && teamAuthAction === "confirmCode") teamAuth.submitCode(el.teamAuthCode.value);
 }
 async function initTeamAuth() {
     if (!teamAuth || !el.teamAuthBox) return;
@@ -2220,12 +2232,15 @@ if (el.btnTeamAuth) el.btnTeamAuth.addEventListener("click", async () => {
     if (!teamAuth) return;
     try {
         if (teamAuthAction === "cancel") teamAuth.cancelSignIn();
+        else if (teamAuthAction === "confirmCode") confirmTeamCode();
         else if (teamAuthAction === "signOut") await teamAuth.signOut();
         else if (teamAuthAction === "retry") await teamAuth.refreshAccount();
         else if (teamAuthAction === "switchAccount") await teamAuth.signIn(undefined, { switchAccount: true });
         else if (teamAuthAction === "signIn") await teamAuth.signIn();
     } catch (e) { /* shown in the account line */ }
 });
+if (el.btnTeamAuthCancel) el.btnTeamAuthCancel.addEventListener("click", () => { if (teamAuth) teamAuth.cancelSignIn(); });
+if (el.teamAuthCode) el.teamAuthCode.addEventListener("keydown", (e) => { if (e && e.key === "Enter") confirmTeamCode(); });
 
 async function init() {
     if (loadErrors.length) {

@@ -27,8 +27,11 @@
 //  1. state, code_verifier, pollSecret: random, kept in memory only.
 //  2. auth-callback {start}: registers sha256(state) with sha256(pollSecret).
 //  3. The browser opens Adobe's sign-in. Adobe redirects to auth-callback, which holds the one-time
-//     code for this attempt; the plugin picks it up with pollSecret and exchanges it with
-//     code_verifier directly at Adobe IMS.
+//     code for this attempt and shows a 6-digit confirmation code in the browser only.
+//  4. The designer types that code into the panel; the plugin picks the Adobe code up with
+//     pollSecret + confirmation code and exchanges it with code_verifier directly at Adobe IMS.
+//     (An attacker who started an attempt and sent the link to someone never sees the browser's
+//     code, so the victim's Adobe code is never released to him.)
 // Signed-in calls go to ONE gateway: POST apiUrl { action, input } with the token and the org header.
 
 /* global require, fetch */
@@ -170,6 +173,8 @@ function status(now) {
         configured: !!S.cfg,
         state: S.state,
         signingIn: !!S.attempt,
+        needsCode: !!(S.attempt && S.attempt.needsCode),
+        codeError: (S.attempt && S.attempt.codeError) || "",
         signedIn: !!(s && s.expiresAt > t),
         expiresAt: s ? s.expiresAt : 0,
         validEnough: !!(s && s.expiresAt - t >= TEAM_AUTH.minValidityMs),
@@ -399,16 +404,37 @@ async function signIn(deps, opts) {
 
         const until = now() + TEAM_AUTH.attemptMs;
         let code = null;
+        // tests: deps.getConfirmCode(lastError) supplies what the designer would type
+        const askHook = () => {
+            if (!d.getConfirmCode || attempt.hookBusy) return;
+            attempt.hookBusy = true;
+            Promise.resolve(d.getConfirmCode(attempt.codeError)).then((k) => { attempt.hookBusy = false; if (k !== undefined && k !== null) submitCode(k); }, () => { attempt.hookBusy = false; });
+        };
         while (!code) {
             if (attempt.cancelled) throw Object.assign(new Error("Sign-in cancelled"), { cancelled: true });
             if (now() > until) throw new Error("no answer from the browser within 10 minutes — try again");
             await sleep(TEAM_AUTH.pollMs);
             if (attempt.cancelled) throw Object.assign(new Error("Sign-in cancelled"), { cancelled: true });
+            const body = { action: "poll", id, pollSecret };
+            const sent = attempt.enteredCode;
+            if (sent) body.confirm = sent;
             let p;
-            try { p = await postJson(cfg.callbackUrl, { action: "poll", id, pollSecret }, null, f); } catch (e) { continue; } // network blip: keep waiting
+            try { p = await postJson(cfg.callbackUrl, body, null, f); } catch (e) { continue; } // network blip: keep waiting
+            if (sent && attempt.enteredCode === sent) attempt.enteredCode = null; // each typed code is sent once
             if (p.status === 404) throw new Error("the sign-in link expired — try again");
+            if (p.status === 403 && p.json.status === "wrong-code") {
+                const n = Number(p.json.tries) || 0;
+                attempt.codeError = `Wrong code — ${n} ${n === 1 ? "try" : "tries"} left. Enter the code shown in your browser.`;
+                emit(); askHook(); continue;
+            }
+            if (p.status === 403 && p.json.status === "locked") throw new Error("too many wrong confirmation codes — sign in again");
+            if (p.status === 400 && sent) { attempt.codeError = "Enter the 6 digits shown in your browser."; emit(); askHook(); continue; }
             if (!p.ok) throw new Error("sign-in failed (HTTP " + p.status + ")");
             if (p.json.status === "error") throw new Error(p.json.error === "access_denied" ? "sign-in was cancelled in the browser" : "Adobe sign-in failed (" + String(p.json.error).slice(0, 60) + ")");
+            if (p.json.status === "confirm") {
+                if (!attempt.needsCode) { attempt.needsCode = true; S.message = "Enter the 6-digit code shown in your browser."; emit(); askHook(); }
+                continue;
+            }
             if (p.json.status === "done") code = String(p.json.code || "");
         }
 
@@ -427,6 +453,7 @@ async function signIn(deps, opts) {
     } catch (e) {
         S.attempt = null;
         S.message = e && e.cancelled ? "" : "Sign-in failed: " + String((e && e.message) || e);
+        if (S.state !== "authenticated") S.state = "interaction-required"; // a still-valid session stays usable
         emit();
         throw e;
     }
@@ -439,6 +466,17 @@ async function signIn(deps, opts) {
 }
 
 function cancelSignIn() { if (S.attempt) S.attempt.cancelled = true; }
+
+// The 6-digit code the designer reads in the browser and types into the panel. true = accepted
+// for sending (checked by the server), false = not 6 digits.
+function submitCode(value) {
+    const a = S.attempt;
+    if (!a || !a.needsCode) return false;
+    const digits = String(value || "").replace(/[\s-]/g, "");
+    if (!/^[0-9]{6}$/.test(digits)) { a.codeError = "Enter the 6 digits shown in your browser."; emit(); return false; }
+    a.enteredCode = digits; a.codeError = ""; emit();
+    return true;
+}
 
 // Sign out: forget the session here and in Secure Storage; ask Adobe to revoke the token (best
 // effort — the token stops working at the latest when it expires).
@@ -558,6 +596,7 @@ async function backendConfig(defaults) {
 function accountView(st, fmtTime) {
     const time = (t) => { try { return fmtTime ? fmtTime(t) : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } };
     if (!st.configured) return { text: st.message || "Sign-in is not set up in this build", warn: true, button: null, action: null };
+    if (st.signingIn && st.needsCode) return { text: st.codeError || "Enter the 6-digit code shown in your browser", warn: !!st.codeError, input: true, button: "Confirm", action: "confirmCode", cancel: true };
     if (st.signingIn) return { text: "Waiting for Adobe sign-in in your browser…", warn: false, button: "Cancel", action: "cancel" };
     switch (st.state) {
     case "initializing": case "restoring-session": case "silent-authentication":
@@ -581,7 +620,7 @@ function accountView(st, fmtTime) {
 
 module.exports = {
     TEAM_AUTH, STATES, IMAGE_EXTENSION_ROUTES, configure, loadConfig, validateConfig, status, onChange,
-    start, signIn, cancelSignIn, signOut, refreshAccount, post, backendConfig, accountView,
+    start, signIn, cancelSignIn, submitCode, signOut, refreshAccount, post, backendConfig, accountView,
     // offline tests
     _test: {
         b64url, b64sha, randomB64, authorizeUrl, expiryOf, claimsOf, sessionFromRecord, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S,

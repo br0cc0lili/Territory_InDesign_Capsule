@@ -1943,4 +1943,5 @@ button.ce-layout-line-current {
 .team-auth-hidden { display: none; }
 .team-auth-text { font-size: 11px; color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .team-auth-text.team-auth-warn { color: #ffd479; }
-#btn-team-auth { flex-shrink: 0; }
+#btn-team-auth, #btn-team-auth-cancel { flex-shrink: 0; }
+.team-auth-code { width: 64px; font-size: 12px; letter-spacing: 1px; flex-shrink: 0; }

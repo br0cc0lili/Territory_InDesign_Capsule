@@ -43,9 +43,18 @@ function world(opts) {
     const log = { whoami: 0, token: 0, opened: [], revoke: [], userinfo: 0 };
     const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === "html") throw new Error("not json"); return body; } });
     const userOf = (h) => { const t = String((h && h.Authorization) || "").replace(/^Bearer /, ""); const c = T.claimsOf(t); return c ? c.user_id : ""; };
-    let polls = 0;
+    let polls = 0, wrong = 0;
+    log.confirms = [];
     const fetch = async (url, init) => {
-        if (url === CFG.callbackUrl) { const b = JSON.parse(init.body); if (b.action === "start") return res(201, { ok: true }); polls++; return res(200, polls >= 1 ? { status: "done", code: "CODE" } : { status: "pending" }); }
+        if (url === CFG.callbackUrl) {
+            const b = JSON.parse(init.body); if (b.action === "start") return res(201, { ok: true }); polls++;
+            if (!o.confirmCode) return res(200, polls >= 1 ? { status: "done", code: "CODE" } : { status: "pending" });
+            if (b.confirm === undefined) return res(200, { status: "confirm", tries: 3 });
+            log.confirms.push(b.confirm);
+            if (!/^[0-9]{6}$/.test(b.confirm)) return res(400, { error: "6 digits" });
+            if (b.confirm === o.confirmCode) return res(200, { status: "done", code: "CODE" });
+            wrong++; return wrong >= 3 ? res(403, { status: "locked", error: "too many" }) : res(403, { status: "wrong-code", tries: 3 - wrong });
+        }
         if (url.startsWith("https://ims-na1.adobelogin.com/ims/token/v3")) { log.token++; return res(200, { access_token: jwt(o.user), expires_in: 86399 }); }
         if (url.startsWith("https://ims-na1.adobelogin.com/ims/userinfo/v2")) { log.userinfo++; return res(200, { name: "Designer " + userOf(init.headers).slice(0, 5) }); }
         if (url === "https://ims-na1.adobelogin.com/ims/revoke") { log.revoke.push(new URLSearchParams(init.body)); if (o.revokeFails) throw new Error("offline"); return res(200, {}); }
@@ -223,12 +232,34 @@ const view = () => ta.accountView(ta.status(), () => "HH:MM");
     ok(v({ state: "interaction-required", signingIn: true }).button === "Cancel", "browser open: Cancel");
     ok(v({ configured: false, state: "error", message: "team.config.json is not valid JSON" }).button === null, "broken config: message, no button");
 
+    // ---------- confirmation code (browser → plugin), attacker-initiated sign-in fix ----------
+    fresh(); store = fakeStore(); w = world({ confirmCode: "482913" });
+    let seen = null;
+    st = await ta.signIn(Object.assign(w.deps(store), { getConfirmCode: async () => { seen = ta.status(); return "482 913"; } }));
+    ok(seen && seen.needsCode && ta.accountView(seen).input === true && ta.accountView(seen).button === "Confirm" && ta.accountView(seen).cancel === true, "after Adobe sign-in the panel asks for the 6-digit code from the browser (input + Confirm + Cancel)");
+    ok(st.state === "authenticated" && w.log.confirms.join() === "482913" && w.log.token === 1, "the typed code (spaces removed) is sent once; the Adobe code is released and exchanged");
+    fresh(); store = fakeStore(); w = world({ confirmCode: "482913" });
+    const answers = ["000000", "482913"]; const errs = [];
+    st = await ta.signIn(Object.assign(w.deps(store), { getConfirmCode: async (err) => { errs.push(err); return answers.shift(); } }));
+    ok(st.state === "authenticated" && /Wrong code — 2 tries left/.test(errs[1] || ""), "a mistyped code shows 'Wrong code — 2 tries left', the right one then signs in");
+    fresh(); store = fakeStore(); w = world({ confirmCode: "482913" });
+    let lockErr = null;
+    try { await ta.signIn(Object.assign(w.deps(store), { getConfirmCode: async () => "111111" })); } catch (e) { lockErr = e; }
+    ok(lockErr && /too many wrong confirmation codes/.test(lockErr.message) && !ta.status().signedIn && w.log.token === 0 && !store.m.has(KEY), "three wrong codes → sign-in stopped, no token exchanged, nothing cached");
+    fresh(); store = fakeStore(); w = world({ confirmCode: "482913" });
+    const pend = ta.signIn(Object.assign(w.deps(store), { getConfirmCode: async () => { ok(ta.submitCode("12a456") === false && /6 digits/.test(ta.status().codeError), "submitCode rejects anything but 6 digits locally"); ta.cancelSignIn(); return null; } }));
+    let cancelErr = null; try { await pend; } catch (e) { cancelErr = e; }
+    ok(cancelErr && cancelErr.cancelled && w.log.token === 0 && ta.status().state === "interaction-required", "Cancel while the code is asked → nothing exchanged, back to 'Sign in'");
+    ok(ta.submitCode("482913") === false, "submitCode does nothing when no sign-in is waiting for a code");
+
     // ---------- index.js wiring (the real sign-in block of the panel, stub elements) ----------
     {
         const a = indexSrc.indexOf("// ---------- Team sign-in (teamauth.js) ----------"), b = indexSrc.indexOf("async function init() {", a);
         const cls = () => { const set = new Set(["team-auth-hidden"]); return { set, add: (c) => set.add(c), remove: (c) => set.delete(c), contains: (c) => set.has(c), toggle: (c, on) => (on ? set.add(c) : set.delete(c)) }; };
         let clickFn = null;
-        const el = { teamAuthBox: { classList: cls() }, teamAuthText: { textContent: "", title: "", classList: cls() }, btnTeamAuth: { textContent: "", disabled: false, classList: cls(), addEventListener: (ev, fn) => { clickFn = fn; } } };
+        let cancelFn = null, keyFn = null;
+        const el = { teamAuthBox: { classList: cls() }, teamAuthText: { textContent: "", title: "", classList: cls() }, btnTeamAuth: { textContent: "", disabled: false, classList: cls(), addEventListener: (ev, fn) => { clickFn = fn; } },
+            teamAuthCode: { value: "", classList: cls(), focus: () => {}, addEventListener: (ev, fn) => { keyFn = fn; } }, btnTeamAuthCancel: { classList: cls(), addEventListener: (ev, fn) => { cancelFn = fn; } } };
         const calls = [];
         let startResolve = null;
         const fakeTA = Object.assign({}, ta, {
@@ -236,7 +267,7 @@ const view = () => ta.accountView(ta.status(), () => "HH:MM");
             status: () => ({ configured: true, state: "initializing", signingIn: false, message: "" }),
             start: () => { calls.push("start"); return new Promise((r) => { startResolve = r; }); },
             signIn: async (d, o) => { calls.push(o && o.switchAccount ? "switchAccount" : "signIn"); }, signOut: async () => calls.push("signOut"),
-            cancelSignIn: () => calls.push("cancel"), refreshAccount: async () => calls.push("retry"),
+            cancelSignIn: () => calls.push("cancel"), refreshAccount: async () => calls.push("retry"), submitCode: (v) => { calls.push("submit:" + v); return true; },
         });
         const ctx = { el, teamAuth: fakeTA, sha256Hex, Promise, console };
         vm.runInNewContext(indexSrc.slice(a, b) + "\nthis.initTeamAuth = initTeamAuth; this.renderTeamAuth = renderTeamAuth;", ctx);
@@ -257,6 +288,16 @@ const view = () => ta.accountView(ta.status(), () => "HH:MM");
         ok(r4.label === "Retry" && r4.did === "retry", "error: Retry → server re-check (no browser)");
         ok(r5.label === "Cancel" && r5.did === "cancel", "browser open: Cancel");
         ok(r6.label === "Reconnect" && r6.did === "signIn" && r7.label === "Reconnect" && r7.did === "signIn", "expiring / expired: Reconnect → one-click sign-in");
+        ctx.renderTeamAuth({ configured: true, state: "interaction-required", signingIn: true, needsCode: true, codeError: "", message: "" });
+        ok(!el.teamAuthCode.classList.contains("team-auth-hidden") && !el.btnTeamAuthCancel.classList.contains("team-auth-hidden") && el.btnTeamAuth.textContent === "Confirm", "code asked: input, Confirm and Cancel visible");
+        el.teamAuthCode.value = "482913"; calls.length = 0; await clickFn();
+        ok(calls.join() === "submit:482913", "Confirm sends the typed code");
+        el.teamAuthCode.value = "135790"; calls.length = 0; keyFn({ key: "Enter" });
+        ok(calls.join() === "submit:135790", "Enter in the code field sends it too");
+        calls.length = 0; cancelFn();
+        ok(calls.join() === "cancel", "Cancel stops the sign-in");
+        ctx.renderTeamAuth({ configured: true, state: "authenticated", signingIn: false, validEnough: true, expiresAt: Date.now() + 9e6, server: { enabled: true, serverReady: true }, message: "" });
+        ok(el.teamAuthCode.classList.contains("team-auth-hidden") && el.teamAuthCode.value === "" && el.btnTeamAuthCancel.classList.contains("team-auth-hidden"), "after sign-in: code field cleared and hidden, Cancel hidden");
         if (startResolve) startResolve();
     }
 
