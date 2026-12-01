@@ -1,0 +1,575 @@
+diff --git a/plugin/js/placement.js b/plugin/js/placement.js
+index 272097a..359c20c 100644
+--- a/plugin/js/placement.js
++++ b/plugin/js/placement.js
+@@ -69,10 +69,16 @@ const PLACEMENT_CONFIG = {
+     // minFrameFill 0 switches this off (subject always clear of the text).
+     // render.js passes the area the text actually uses (lines, not the whole
+     // text frame) as avoidBounds — see textBoundsFromLines().
++    // Page margins (render.js pageMarginBounds → safeBounds): the subject box
++    // always stays inside the page's margin guides — the zoom is reduced just
++    // enough when it would be wider / taller (down to minZoom × the
++    // contain-fit size); edgeMargin is only used when no margins are known.
++    // Text and subject are separated along ONE axis (freeAreaFor); on the
++    // other axis the subject is centred between the margins.
+     subject: { centerInExtendLayouts: true, maxInformativeSpan: 0.95, minFreeShare: 0.25,
+         minFill: 0.75, targetFill: 0.78, maxZoom: 4,
+         minFrameFill: 0.70, targetFrameFill: 0.75, maxFrameFill: 0.80, edgeMargin: 0.03,
+-        printPpi: 150 },
++        minZoom: 0.5, printPpi: 150 },
+     // Text area (render.js): the lines' bounds plus textPadding × the
+     // average line height around them, clipped to the text frame.
+     text: { trimToLines: true, textPadding: 0.3 },
+@@ -210,6 +216,47 @@ function largestFreeInterval(lo, hi, blocked, minShare) {
+     return best && best[1] - best[0] >= (hi - lo) * (minShare || 0) ? best : null;
+ }
+ 
++// PURE. The safe area for the subject: the page margins (safeBounds) inside
++// the frame — as a box, or null (no margins known / nothing left).
++function safeArea(f, safeBounds) {
++    if (!safeBounds) return null;
++    const s = toBox(safeBounds);
++    const top = Math.max(f.top, s.top), left = Math.max(f.left, s.left), bottom = Math.min(f.bottom, s.bottom), right = Math.min(f.right, s.right);
++    if (![top, left, bottom, right].every(Number.isFinite) || right - left <= 1 || bottom - top <= 1) return null;
++    return { top, left, bottom, right, width: right - left, height: bottom - top };
++}
++
++// PURE. Where the subject may go: text and subject are separated along ONE
++// axis — "vertical" (text above / below: the free band is a stretch of the
++// height, the full safe width) or "horizontal" (text left / right) —
++// whichever leaves the larger free area; "none" when no text overlaps or no
++// band is usable (≥ minShare). Bands are clipped to the safe area.
++//   f: frame box; overl: text boxes overlapping it; safe: safeArea() or null
++// Returns { axis, y: [top, bottom], x: [left, right] }.
++function freeAreaFor(f, overl, safe, minShare) {
++    const a = safe || f;
++    const freeY = overl.length ? largestFreeInterval(f.top, f.bottom, overl.map((o) => [o.top, o.bottom]), minShare) : null;
++    const freeX = overl.length ? largestFreeInterval(f.left, f.right, overl.map((o) => [o.left, o.right]), minShare) : null;
++    const within = (iv, lo, hi) => {
++        if (!iv) return null;
++        const r = [Math.max(iv[0], lo), Math.min(iv[1], hi)];
++        return r[1] - r[0] > 1 ? r : null;
++    };
++    const y = within(freeY, a.top, a.bottom), x = within(freeX, a.left, a.right);
++    const areaV = y ? (y[1] - y[0]) * a.width : 0, areaH = x ? (x[1] - x[0]) * a.height : 0;
++    if (!areaV && !areaH) return { axis: "none", y: [a.top, a.bottom], x: [a.left, a.right] };
++    return areaV >= areaH ? { axis: "vertical", y, x: [a.left, a.right] } : { axis: "horizontal", y: [a.top, a.bottom], x };
++}
++
++// PURE. How far to move [s0, s1] so it lies inside [lo, hi] (centred in it
++// when it is longer).
++function insideShift(s0, s1, lo, hi) {
++    if (s1 - s0 > hi - lo) return (lo + hi) / 2 - (s0 + s1) / 2;
++    if (s0 < lo) return lo - s0;
++    if (s1 > hi) return hi - s1;
++    return 0;
++}
++
+ // PURE. The area a text frame's text actually uses: the union of its lines
+ // ({ top, left, bottom, right } each, page coordinates), padded by
+ // pad × the average line height, clipped to the frame. null = no lines.
+@@ -230,7 +277,17 @@ function textBoundsFromLines(lines, frameBounds, pad) {
+ 
+ //   avoidBounds: [[t, l, b, r], …] page items the subject should stay clear
+ //                of (render.js: the text frames over the image) — optional
+-function planImagePlacement({ frameBounds, sourceSize, policy, subjectBounds = null, avoidBounds = null }) {
++//   safeBounds: [t, l, b, r] the page's margin guides (render.js
++//               pageMarginBounds) — the subject box stays inside them (the
++//               photo itself may run to the page edge / bleed); null = no
++//               margins known → the frame with edgeMargin, as before
++//
++// Free area (Auto Placement): text and subject are separated along ONE axis —
++// text above/below the subject (vertical) or left/right of it (horizontal),
++// whichever leaves the larger free area (freeAreaFor). On the other axis the
++// subject is centred in the safe area — never pushed into a strip beside the
++// text.
++function planImagePlacement({ frameBounds, sourceSize, policy, subjectBounds = null, avoidBounds = null, safeBounds = null }) {
+     if (policy.placementMode !== "extend") {
+         return { mode: policy.placementMode, anchor: null, graphicBounds: null, subjectBounds };
+     }
+@@ -254,11 +311,12 @@ function planImagePlacement({ frameBounds, sourceSize, policy, subjectBounds = n
+         const before = { left, top };
+         // only along an axis with a gap — the image never leaves the frame
+         const span = cfg.maxInformativeSpan;
+-        // Free band per axis: the frame minus the text frames that overlap it.
++        // Text frames that overlap the image frame; the safe area (margins);
++        // ONE separation axis and the free band it leaves.
+         const overl = (avoidBounds || []).map(toBox).filter((o) => o.right > f.left && o.left < f.right && o.bottom > f.top && o.top < f.bottom);
+-        const minShare = cfg.minFreeShare;
+-        const freeY = largestFreeInterval(f.top, f.bottom, overl.map((o) => [o.top, o.bottom]), minShare) || [f.top, f.bottom];
+-        const freeX = largestFreeInterval(f.left, f.right, overl.map((o) => [o.left, o.right]), minShare) || [f.left, f.right];
++        const safe = safeArea(f, safeBounds);
++        const area = freeAreaFor(f, overl, safe, cfg.minFreeShare);
++        const freeY = area.y, freeX = area.x;
+         // Subject size: how much of the free band the subject spans at the
+         // contain-fit size; too small → enlarge (see PLACEMENT_CONFIG.subject).
+         const fw = freeX[1] - freeX[0], fh = freeY[1] - freeY[0];
+@@ -266,26 +324,34 @@ function planImagePlacement({ frameBounds, sourceSize, policy, subjectBounds = n
+         const frameFill0 = Math.max((sb.width * w) / f.width, (sb.height * h) / f.height);
+         const informative = !(sb.width >= span && sb.height >= span);
+         let zoom = 1;
++        let marginFit = false;
+         if (informative && fill0 > 0) {
+             let want = 1;
+             if (cfg.minFill > 0 && fill0 < cfg.minFill) want = cfg.targetFill / fill0;
+             if (cfg.minFrameFill > 0 && frameFill0 * want < cfg.minFrameFill) want = cfg.targetFrameFill / frameFill0;
+             if (cfg.maxFrameFill > 0) want = Math.min(want, Math.max(1, cfg.maxFrameFill / frameFill0));
+             zoom = Math.max(1, Math.min(want, cfg.maxZoom || Infinity));
++            // The subject must fit between the margins: reduce the zoom just
++            // enough (below the contain-fit size if it has to — never cropped).
++            if (safe) {
++                const fit = Math.min(safe.width / (sb.width * w), safe.height / (sb.height * h));
++                if (zoom > fit + 1e-9) { zoom = Math.max(fit, cfg.minZoom || 0); marginFit = true; }
++            }
+         }
+         let overText = false;
+-        if (zoom > 1.0001) {
++        if (Math.abs(zoom - 1) > 0.0001) {
+             iw = w * zoom; ih = h * zoom;
+             // One axis: subject centred in the free band and kept inside it;
+             // bigger than the band → it covers the band (the least overlap
+             // with the text) and stays edgeMargin inside the frame; the photo
+             // covers the frame where that's possible too.
+-            const axis = (fStart, fEnd, bStart, bEnd, size, b0, b1) => {
++            // safe area: the page margins; else edgeMargin inside the frame.
++            const axis = (fStart, fEnd, bStart, bEnd, size, b0, b1, sStart, sEnd) => {
+                 const centre = (bStart + bEnd) / 2 - ((b0 + b1) / 2) * size;
+                 let keepLo = bStart - b0 * size, keepHi = bEnd - b1 * size;
+                 if (keepLo > keepHi + 0.01) {
+-                    const m = (cfg.edgeMargin || 0) * (fEnd - fStart);
+-                    const inLo = fStart + m - b0 * size, inHi = fEnd - m - b1 * size; // subject inside the frame
++                    const m = safe ? 0 : (cfg.edgeMargin || 0) * (fEnd - fStart);
++                    const inLo = (safe ? sStart : fStart + m) - b0 * size, inHi = (safe ? sEnd : fEnd - m) - b1 * size; // subject inside the safe area
+                     const lo = Math.max(keepHi, inLo), hi = Math.min(keepLo, inHi);   // ... and covering the band
+                     if (lo <= hi + 0.01) { keepLo = lo; keepHi = Math.max(lo, hi); }
+                     else if (inLo <= inHi + 0.01) { keepLo = keepHi = clamp(centre, inLo, Math.max(inLo, inHi)); }
+@@ -296,16 +362,25 @@ function planImagePlacement({ frameBounds, sourceSize, policy, subjectBounds = n
+                 const lo = Math.max(keepLo, coverLo), hi = Math.min(keepHi, coverHi);
+                 return lo <= hi + 0.01 ? clamp(centre, lo, Math.max(lo, hi)) : clamp(centre, keepLo, keepHi);
+             };
+-            left = axis(f.left, f.right, freeX[0], freeX[1], iw, sb.x, sb.x + sb.width);
+-            top = axis(f.top, f.bottom, freeY[0], freeY[1], ih, sb.y, sb.y + sb.height);
++            const sx = safe ? [safe.left, safe.right] : [f.left, f.right], sy = safe ? [safe.top, safe.bottom] : [f.top, f.bottom];
++            left = axis(f.left, f.right, freeX[0], freeX[1], iw, sb.x, sb.x + sb.width, sx[0], sx[1]);
++            top = axis(f.top, f.bottom, freeY[0], freeY[1], ih, sb.y, sb.y + sb.height, sy[0], sy[1]);
+             const s = { top: top + sb.y * ih, left: left + sb.x * iw, bottom: top + (sb.y + sb.height) * ih, right: left + (sb.x + sb.width) * iw };
+             overText = overl.some((o) => Math.min(o.right, s.right) - Math.max(o.left, s.left) > 0.5 && Math.min(o.bottom, s.bottom) - Math.max(o.top, s.top) > 0.5);
+         } else {
+             if (f.width - w > 0.01 && sb.width < span) left = clamp((freeX[0] + freeX[1]) / 2 - (sb.x + sb.width / 2) * w, f.left, f.right - w);
+             if (f.height - h > 0.01 && sb.height < span) top = clamp((freeY[0] + freeY[1]) / 2 - (sb.y + sb.height / 2) * h, f.top, f.bottom - h);
++            // Margins win over covering the frame: a subject (it fits — see
++            // the zoom cap) that crosses a margin is moved back inside; the
++            // gap that leaves is Image Extension's.
++            if (safe && informative) {
++                if (sb.width < span) left += insideShift(left + sb.x * w, left + (sb.x + sb.width) * w, safe.left, safe.right);
++                if (sb.height < span) top += insideShift(top + sb.y * h, top + (sb.y + sb.height) * h, safe.top, safe.bottom);
++            }
+         }
+         subjectShift = { dx: Math.round((left - before.left) * 100) / 100, dy: Math.round((top - before.top) * 100) / 100,
+-            zoom: Math.round(zoom * 100) / 100,
++            zoom: Math.round(zoom * 100) / 100, axis: area.axis, marginFit,
++            safe: safe ? [safe.top, safe.left, safe.bottom, safe.right].map((v) => Math.round(v * 10) / 10) : null,
+             fill: Math.round(Math.max((sb.width * iw) / fw, (sb.height * ih) / fh) * 100) / 100,
+             frameFill: Math.round(Math.max((sb.width * iw) / f.width, (sb.height * ih) / f.height) * 100) / 100,
+             overText,
+@@ -456,7 +531,8 @@ function applyImagePlacement(graphic, placementPlan) {
+ // Returns { note, placementPlan }.
+ //   subjectBounds: optional subject box (subject.js) — see planImagePlacement
+ //   avoidBounds: optional text-frame bounds the subject should stay clear of
+-function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avoidBounds) {
++//   safeBounds: optional page-margin bounds the subject stays inside
++function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avoidBounds, safeBounds) {
+     frame.place(imagePath);
+     let fitNote = "fit=proportional";
+     try {
+@@ -474,6 +550,7 @@ function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avo
+         policy,
+         subjectBounds: subjectBounds || null,
+         avoidBounds: avoidBounds || null,
++        safeBounds: safeBounds || null,
+     });
+     applyImagePlacement(graphic, placementPlan);
+     // Enlarged photo: say so when it prints below printPpi (no Review flag).
+@@ -484,6 +561,13 @@ function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avo
+         notes.push(`enlarged x${sh.zoom} — the product fills ${Math.round(sh.frameFill * 100)}% of the image` +
+             (sh.overText ? " and overlaps the text area (check the text is readable)" : ", clear of the text"));
+     }
++    if (sh && sh.marginFit) {
++        notes.push(`zoom limited to x${sh.zoom} so the product stays inside the page margins`);
++    }
++    if (sh && sh.axis && sh.axis !== "none") {
++        notes.push(sh.axis === "vertical" ? "text above/below the product → product centred horizontally"
++            : "text left/right of the product → product centred vertically");
++    }
+     if (placementPlan.subjectShift && placementPlan.subjectShift.zoom > 1) {
+         try {
+             const ppi = Array.from(graphic.effectivePpi || [], Number).filter((v) => v > 0);
+@@ -499,6 +583,8 @@ function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avo
+         note: `placement=extend (${fitNote}; policy ${policy.id}; anchor ${policy.anchor.vertical}/${policy.anchor.horizontal}` +
+             (policy.gap ? `; ${policy.gap.axis} gap ${Math.round(policy.gap.ratio * 100)}%` : "") +
+             (placementPlan.subjectShift ? `; subject-centred in free band y ${placementPlan.subjectShift.freeBand.y.join("–")}` +
++                ` x ${placementPlan.subjectShift.freeBand.x.join("–")} (${placementPlan.subjectShift.axis} separation)` +
++                (placementPlan.subjectShift.safe ? `; margins ${placementPlan.subjectShift.safe.join(",")}` : "") +
+                 ` dx ${placementPlan.subjectShift.dx} dy ${placementPlan.subjectShift.dy}` +
+                 (placementPlan.subjectShift.zoom > 1 ? `; enlarged x${placementPlan.subjectShift.zoom}` : "") +
+                 `; subject fills ${Math.round(placementPlan.subjectShift.frameFill * 100)}% of the frame` +
+@@ -511,7 +597,7 @@ function placeImageForExtension(frame, imagePath, id, policy, subjectBounds, avo
+ }
+ 
+ module.exports = {
+-    PLACEMENT_CONFIG, validSubjectBox, largestFreeInterval, getLayoutPolicy, geometryFallbackPolicy, resolvePlacementPolicy, probeSourceSize,
++    PLACEMENT_CONFIG, validSubjectBox, largestFreeInterval, freeAreaFor, safeArea, getLayoutPolicy, geometryFallbackPolicy, resolvePlacementPolicy, probeSourceSize,
+     planImagePlacement, applyImagePlacement, placeImageForExtension, textBoundsFromLines,
+     planZonePlacement, placeImageInZone, defaultSubjectZone,
+ };
+diff --git a/plugin/js/render.js b/plugin/js/render.js
+index dfe00aa..f547ec5 100644
+--- a/plugin/js/render.js
++++ b/plugin/js/render.js
+@@ -856,6 +856,16 @@ function wordSplitAcrossLines(lineTexts) {
+     return false;
+ }
+ 
++// PURE. The lines of `text` (a story's contents) from the story indices where
++// each line starts — independent of what a Line's own .contents returns (an
++// automatic hyphen is never part of the text, so "Snowboard" + "halter1"
++// shows up as a broken word).
++function linesFromStarts(text, starts) {
++    const s = String(text);
++    const sorted = starts.filter((n) => Number.isInteger(n) && n >= 0 && n <= s.length).sort((a, b) => a - b);
++    return sorted.map((start, i) => s.slice(start, i + 1 < sorted.length ? sorted[i + 1] : s.length));
++}
++
+ const round1 = (n) => Math.round(n * 10) / 10;
+ 
+ // Hyphenation off, auto-sizing off, then the largest font size that fits.
+@@ -874,10 +884,18 @@ function fitHeadlineToFrame(frame) {
+ function fitHeadlineToFrameUnsafe(frame, onRestore) {
+     const { Leading, AutoSizingTypeEnum } = indesign();
+     const story = frame.parentStory;
++    // Hyphenation off on every level the DOM offers (story, its text, each
++    // paragraph) — then read back, so the log shows what InDesign really has.
+     try { story.hyphenation = false; } catch (e) {}
++    try { story.texts.item(0).hyphenation = false; } catch (e) {}
+     for (let i = 0; i < story.paragraphs.length; i++) {
+         try { story.paragraphs.item(i).hyphenation = false; } catch (e) {}
+     }
++    let stillHyphenated = 0;
++    for (let i = 0; i < story.paragraphs.length; i++) {
++        try { if (story.paragraphs.item(i).hyphenation !== false) stillHyphenated++; } catch (e) { stillHyphenated++; }
++    }
++    const hyphenNote = stillHyphenated ? ` · ⚠ hyphenation still on in ${stillHyphenated} paragraph(s)` : " · hyphenation off";
+     try {
+         const prefs = frame.textFramePreferences;
+         if (AutoSizingTypeEnum && prefs.autoSizingType !== AutoSizingTypeEnum.OFF) prefs.autoSizingType = AutoSizingTypeEnum.OFF;
+@@ -912,28 +930,56 @@ function fitHeadlineToFrameUnsafe(frame, onRestore) {
+         applied = scale;
+     };
+     onRestore(() => { applied = null; apply(1); });
++    // The frame's lines, cut from the story text at each line's start index
++    // (null = the lines couldn't be read — then breaks can't be checked).
++    const readLines = () => {
++        try {
++            const lines = frame.lines;
++            const starts = [];
++            for (let i = 0; i < lines.length; i++) {
++                const ln = itemAt(lines, i);
++                let at = NaN;
++                try { at = Number(ln.characters.item(0).index); } catch (e) {}
++                if (!Number.isInteger(at)) at = Number(ln.index);
++                starts.push(at);
++            }
++            if (!starts.length) return null;
++            return linesFromStarts(String(story.contents), starts);
++        } catch (e) {
++            return null;
++        }
++    };
++    let linesChecked = true;
+     const fitsNow = () => {
+         try { story.recompose(); } catch (e) {}
+         if (oversets(frame)) return false;
+-        const lines = [];
+-        try { for (let i = 0; i < frame.lines.length; i++) lines.push(String(itemAt(frame.lines, i).contents)); } catch (e) {}
++        const lines = readLines();
++        if (!lines) { linesChecked = false; return true; }
+         return !wordSplitAcrossLines(lines);
+     };
+     const fitsAt = (scale) => { apply(scale); return fitsNow(); };
+ 
+     const best = largestFittingScale(fitsAt, maxSize);
+     const from = round1(maxSize);
++    // Diagnostics for the log: hyphenation read-back + the final line breaks.
++    const tail = () => {
++        const lines = readLines();
++        const split = lines ? wordSplitAcrossLines(lines) : false;
++        return hyphenNote + (lines
++            ? ` · lines ${JSON.stringify(lines.map((l) => l.replace(/\s+$/, "")))}` + (split ? " · ⚠ a word is broken across lines" : "")
++            : " · ⚠ line breaks couldn't be read — not checked") + (linesChecked ? "" : " (during fitting too)");
++    };
+     if (best === null) {
+         apply(1); // doesn't fit even at the minimum: keep the template size, Review flags it
+         try { story.recompose(); } catch (e) {}
+         return { scale: 1, fits: false, from, to: from,
+-            note: `text doesn't fit its frame even at ${round1(maxSize * TEXT_FIT.minScale)} pt — template size kept` };
++            note: `text doesn't fit its frame even at ${round1(maxSize * TEXT_FIT.minScale)} pt — template size kept` + tail() };
+     }
+     apply(best);
+     try { story.recompose(); } catch (e) {}
+-    if (best === 1) return { scale: 1, fits: true, from, to: from, note: `fits at the template size (${from} pt)` };
++    if (best === 1) return { scale: 1, fits: true, from, to: from, note: `fits at the template size (${from} pt)` + tail() };
+     return { scale: best, fits: true, from, to: round1(maxSize * best),
+-        note: `reduced ${from} → ${round1(maxSize * best)} pt (${Math.round(best * 100)} %) to fit the frame` };
++        note: `reduced ${from} → ${round1(maxSize * best)} pt (${Math.round(best * 100)} %) to fit the frame` + tail() };
+ }
+ 
+ // ---------- footer ----------
+@@ -1002,6 +1048,27 @@ function placeImageFill(frame, imagePath) {
+     }
+ }
+ 
++// The page's margin guides as [top, left, bottom, right] in page coordinates
++// (points — usePoints), or null when they can't be read / leave no area.
++// On facing pages marginPreferences.left / right are inside / outside, so
++// they swap on a left-hand page.
++function pageMarginBounds(page) {
++    try {
++        const b = Array.from(page.bounds, Number); // [y1, x1, y2, x2]
++        const m = page.marginPreferences;
++        let left = Number(m.left), right = Number(m.right);
++        try {
++            const { PageSideOptions } = indesign();
++            if (PageSideOptions && page.side === PageSideOptions.LEFT_HAND) { const t = left; left = right; right = t; }
++        } catch (e) {}
++        const box = [b[0] + Number(m.top), b[1] + left, b[2] - Number(m.bottom), b[3] - right];
++        if (!box.every(Number.isFinite) || box[2] - box[0] <= 1 || box[3] - box[1] <= 1) return null;
++        return box;
++    } catch (e) {
++        return null;
++    }
++}
++
+ // PLACEMENT stage for one page — the only place render.js decides where the
+ // image goes. Uses the layout's placement policy (placement.js
+ // PLACEMENT_CONFIG.layoutPolicies / defaultPolicy):
+@@ -1022,7 +1089,9 @@ function placeImageFill(frame, imagePath) {
+ //   zoneBounds: the page's red subject frame (subjectzone.js) or null — with a
+ //               subject box, the subject is placed inside it (placement.js
+ //               planZonePlacement); result.zone / result.warnings then set
+-function placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, zoneBounds) {
++//   safeBounds: the page's margin guides (pageMarginBounds) or null — with a
++//               subject box, the subject stays inside them ("extend" layouts)
++function placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, zoneBounds, safeBounds) {
+     let placement = null;
+     try { placement = placementModule(); } catch (e) {
+         return { mode: "fill", allowExtension: false, policy: { id: "fallback", placementMode: "fill", anchor: null },
+@@ -1046,11 +1115,11 @@ function placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, zo
+                 note: inZone.note, warnings: plan.warnings, notes: plan.notes };
+         }
+         // Zone outside the image frame: normal placement below, but say so.
+-        const normal = placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, null);
++        const normal = placeProductImage(frame, imagePath, layout, subjectBox, avoidBounds, null, safeBounds);
+         return Object.assign(normal, { warnings: (normal.warnings || []).concat(["the red subject frame lies outside the image frame — normal placement used"]) });
+     }
+     if (policy.placementMode === "extend") {
+-        const placed = placement.placeImageForExtension(frame, imagePath, indesign(), policy, subjectBox || null, avoidBounds || null);
++        const placed = placement.placeImageForExtension(frame, imagePath, indesign(), policy, subjectBox || null, avoidBounds || null, safeBounds || null);
+         return { mode: "extend", allowExtension: true, policy,
+             subject: subjectBox || null,
+             note: placed.note, notes: placed.notes || [] };
+@@ -1403,7 +1472,7 @@ function populateDocument(doc, t, rec, subject, options) {
+                 reports.push(`${off ? "" : "WARNING "}${where}: red subject frame not used — no subject found (${reason})`);
+             }
+             const placed = placeProductImage(imageFrame, rec.imagePath, pg.layout, usableBox || (subject && subject.box),
+-                avoid, zone && usableBox ? zone.bounds : null);
++                avoid, zone && usableBox ? zone.bounds : null, pageMarginBounds(page));
+             for (const w of placed.warnings || []) reports.push(`WARNING ${where}: ${w}`);
+             for (const n of placed.notes || []) reports.push(`${where} subject: ${n}`);
+             pg.fitNote = placed.note + (textAreas.some((a) => a.trimmed) ? " [text area = its lines]" : "");
+@@ -2686,7 +2755,7 @@ async function writeLog(logLines, logPath) {
+ module.exports = {
+     checkAudiFont, generateIndds, exportFromIndds, openIndd, inddPathFor, pathExists,
+     isInddOpen, closeIndd, activeDocumentPath, extendProductImage, setExtensionVisible, detectTemplateLayouts,
+-    addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds,
++    addDefaultSubjectFrames, templateState, saveTemplate, textAvoidBounds, pageMarginBounds,
+     outputFolderFor, typeOfTemplate, TYPE_FOLDER, typeFolder, writeLog, debugModuleShape,
+-    pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, fitHeadlineToFrame,
++    pagesAwaitingExtension, largestFittingScale, wordSplitAcrossLines, linesFromStarts, fitHeadlineToFrame,
+ };
+diff --git a/tools/tests/margins.test.js b/tools/tests/margins.test.js
+new file mode 100644
+index 0000000..06a26d4
+--- /dev/null
++++ b/tools/tests/margins.test.js
+@@ -0,0 +1,115 @@
++// Offline regression test (Node, no InDesign). Run: node tools/tests/run.js
++// Auto Placement v2 positioning:
++//   - text and subject are separated along ONE axis (text above/below OR
++//     left/right), on the other axis the subject is centred — never pushed
++//     into a strip beside the text;
++//   - the subject box stays inside the page margins (render.js
++//     pageMarginBounds); the zoom is reduced just enough when it wouldn't fit;
++//   - fill layouts and "no subject box" are unchanged.
++const PLUGIN_JS = require("path").resolve(__dirname, "../../plugin/js");
++const Module = require("module"); const o = Module._load;
++const PageSideOptions = { LEFT_HAND: 1, RIGHT_HAND: 2, SINGLE_SIDED: 3 };
++Module._load = function (r) {
++    if (r === "indesign") return { app: {}, PageSideOptions };
++    if (r === "uxp") return { storage: { localFileSystem: {} } };
++    return o.apply(this, arguments);
++};
++const pl = require(PLUGIN_JS + "/placement.js");
++const render = require(PLUGIN_JS + "/render.js");
++let f = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) f++; };
++const near = (a, b, t) => Math.abs(a - b) <= (t || 0.5);
++const top = { id: "t", placementMode: "extend", anchor: { vertical: "top", horizontal: "center" } };
++const frame = [0, 0, 1200, 1200];
++const margins = [100, 100, 1100, 1100];
++const subjRect = (p, b) => {
++    const [t, l, bt, r] = p.graphicBounds; const W = r - l, H = bt - t;
++    return [t + b.y * H, l + b.x * W, t + (b.y + b.height) * H, l + (b.x + b.width) * W];
++};
++const inside = (r, s) => r[0] >= s[0] - 0.5 && r[1] >= s[1] - 0.5 && r[2] <= s[2] + 0.5 && r[3] <= s[3] + 0.5;
++const plan = (src, b, avoid, safe, policy) => pl.planImagePlacement({ frameBounds: frame, sourceSize: src, policy: policy || top, subjectBounds: b, avoidBounds: avoid, safeBounds: safe });
++
++// 1. Audi Airport Service (real numbers): headline top-left, text lines x 150–810
++const airportSrc = { width: 2148, height: 2160 };
++const airport = { x: 0.4634, y: 0.4834, width: 0.4163, height: 0.1826 };
++const headTL = [[100, 150, 310, 810]];
++const a = plan(airportSrc, airport, headTL, margins);
++const ra = subjRect(a, airport);
++ok(a.subjectShift.axis === "vertical", "text top-left → vertical separation (text above the product)");
++ok(near((ra[1] + ra[3]) / 2, 600, 1), `product centred horizontally (centre x ${((ra[1] + ra[3]) / 2).toFixed(1)}, was ≈715 = pushed right)`);
++ok(ra[0] >= 310 - 0.5, `product below the text (top ${ra[0].toFixed(1)} ≥ 310)`);
++ok(inside(ra, margins), `product inside the margins 100–1100 (${ra.map((v) => Math.round(v)).join(",")})`);
++ok(a.subjectShift.zoom > 1, `still enlarged (x${a.subjectShift.zoom})`);
++
++// 2. text at the left (a column), landscape photo → product right of it, centred vertically
++const land = { width: 1920, height: 1080 };
++const prod = { x: 0.35, y: 0.35, width: 0.3, height: 0.3 };
++const headL = [[150, 100, 1050, 430]];
++const l = plan(land, prod, headL, margins);
++const rl = subjRect(l, prod);
++ok(l.subjectShift.axis === "horizontal", "text column on the left → horizontal separation");
++ok(near((rl[0] + rl[2]) / 2, 600, 1), `product centred vertically (centre y ${((rl[0] + rl[2]) / 2).toFixed(1)})`);
++// v2 whole-frame rule: 70–80% of the frame (900 pt) is wider than the free
++// band (670 pt) → it overlaps the text as little as possible: against the
++// right margin, reported — still inside the margins
++ok(near(rl[3], 1100, 0.5) && inside(rl, margins) && l.subjectShift.overText,
++    `wider than the free band: product against the right margin, overlap reported (${rl.map((v) => Math.round(v)).join(",")})`);
++pl.PLACEMENT_CONFIG.subject.minFrameFill = 0;
++const l0 = plan(land, prod, headL, margins);
++const rl0 = subjRect(l0, prod);
++ok(rl0[1] >= 430 - 0.5 && inside(rl0, margins) && near((rl0[0] + rl0[2]) / 2, 600, 1) && !l0.subjectShift.overText,
++    `whole-frame rule off: product fully right of the text, centred vertically (${rl0.map((v) => Math.round(v)).join(",")})`);
++pl.PLACEMENT_CONFIG.subject.minFrameFill = 0.70;
++
++// 3. text at the bottom → product above it, centred horizontally
++const headB = [[880, 120, 1080, 700]];
++const bt = plan(land, prod, headB, margins);
++const rb = subjRect(bt, prod);
++ok(bt.subjectShift.axis === "vertical" && rb[2] <= 880 + 0.5 && near((rb[1] + rb[3]) / 2, 600, 1) && inside(rb, margins),
++    `text bottom-left → product above it, centred horizontally (${rb.map((v) => Math.round(v)).join(",")})`);
++
++// 4. never crosses the margins — many subject positions / sizes / text positions
++let crossed = 0, cases = 0;
++for (const bx of [0, 0.2, 0.5, 0.7]) for (const bw of [0.1, 0.3, 0.29]) for (const avoid of [[], headTL, headL, headB]) {
++    for (const src of [land, airportSrc, { width: 1080, height: 1920 }]) {
++        const b = { x: bx, y: 0.3, width: Math.min(bw, 1 - bx), height: 0.35 };
++        const p = plan(src, b, avoid, margins);
++        cases++;
++        if (!inside(subjRect(p, b), margins)) crossed++;
++    }
++}
++ok(crossed === 0, `subject box inside the margins in all ${cases} cases (${crossed} crossed)`);
++
++// 5. wide margins: the zoom is reduced just enough
++const wide = [100, 300, 1100, 900]; // 600 pt between the margins
++const z = plan(land, prod, [], wide);
++const rz = subjRect(z, prod);
++ok(z.subjectShift.marginFit && near(rz[3] - rz[1], 600, 0.5) && inside(rz, wide), `zoom limited to x${z.subjectShift.zoom}: product exactly 600 pt wide = the safe width`);
++const zFree = plan(land, prod, [], null);
++ok(zFree.subjectShift.zoom > z.subjectShift.zoom, `without margins it would be x${zFree.subjectShift.zoom}`);
++// a subject wider than the safe area already at the contain-fit size → smaller than contain-fit, never cropped
++const huge = { x: 0.05, y: 0.3, width: 0.85, height: 0.4 };
++const h = plan(land, huge, [], wide);
++const rh = subjRect(h, huge);
++ok(h.subjectShift.zoom < 1 && inside(rh, wide), `subject wider than the margins at contain-fit → x${h.subjectShift.zoom}, inside the margins`);
++
++// 6. fill layouts unchanged; no subject box → previous fallback
++ok(plan(land, prod, headTL, margins, { id: "f", placementMode: "fill" }).graphicBounds === null, "fill layouts: unchanged (content-aware fit)");
++const noBox = plan(land, null, headTL, margins);
++const noBoxOld = pl.planImagePlacement({ frameBounds: frame, sourceSize: land, policy: top });
++ok(JSON.stringify(noBox.graphicBounds) === JSON.stringify(noBoxOld.graphicBounds) && !noBox.subjectShift, "no subject box → anchor placement exactly as before (margins ignored)");
++// whole-photo box (busy photo) → not moved for the margins
++const whole = plan(land, { x: 0, y: 0, width: 1, height: 1 }, headTL, margins);
++ok(whole.subjectShift.zoom === 1 && JSON.stringify(whole.graphicBounds) === JSON.stringify(noBoxOld.graphicBounds), "whole-photo box → placement unchanged");
++
++// 7. freeAreaFor: one axis
++const fb = (avoid, safe) => pl.freeAreaFor({ top: 0, left: 0, bottom: 1200, right: 1200, width: 1200, height: 1200 }, avoid.map((b) => ({ top: b[0], left: b[1], bottom: b[2], right: b[3] })), safe, 0.25);
++const v = fb(headTL, null);
++ok(v.axis === "vertical" && JSON.stringify(v.x) === "[0,1200]" && JSON.stringify(v.y) === "[310,1200]", "free area: below the text, full width (not the strip right of it)");
++ok(fb([], null).axis === "none", "no text → no separation axis");
++
++// 8. render.js pageMarginBounds (facing pages swap inside/outside)
++const page = (side) => ({ bounds: [0, 0, 1200, 1200], side, marginPreferences: { top: 50, bottom: 60, left: 80, right: 20 } });
++ok(JSON.stringify(render.pageMarginBounds(page(PageSideOptions.SINGLE_SIDED))) === "[50,80,1140,1180]", "page margins → safe bounds");
++ok(JSON.stringify(render.pageMarginBounds(page(PageSideOptions.LEFT_HAND))) === "[50,20,1140,1120]", "left-hand facing page: inside/outside swapped");
++ok(render.pageMarginBounds({ bounds: [0, 0, 100, 100], marginPreferences: { top: 60, bottom: 60, left: 0, right: 0 } }) === null, "margins leaving no area → null (no margin rule)");
++console.log(f ? f + " FAILED" : "all passed");
+diff --git a/tools/tests/textfit.test.js b/tools/tests/textfit.test.js
+index 3027a32..64174c7 100644
+--- a/tools/tests/textfit.test.js
++++ b/tools/tests/textfit.test.js
+@@ -28,6 +28,12 @@ ok(calls <= 16, `binary search, not a fixed-step loop (${calls} checks)`);
+ ok(!render.wordSplitAcrossLines(["Ski- und ", "Snowboardhalter\r", "Subline"]), "breaks at space / paragraph end are whole-word breaks");
+ ok(!render.wordSplitAcrossLines(["Allwetter-", "fußmatten"]), "a break after an existing hyphen is allowed");
+ ok(render.wordSplitAcrossLines(["Allwetterfuß", "matten"]), "a word broken across lines is detected (incl. ß)");
++// Lines cut from the story text by start index: an automatic hyphen is not
++// part of the text, so "Snowboard-|halter1" is "Snowboard" + "halter1".
++const cut = render.linesFromStarts("Ski- und Snowboardhalter1\rAudi Original Zubehör", [0, 9, 18, 26]);
++ok(JSON.stringify(cut) === JSON.stringify(["Ski- und ", "Snowboard", "halter1\r", "Audi Original Zubehör"]), "lines cut from the story by start index");
++ok(render.wordSplitAcrossLines(cut), "auto-hyphenated Snowboard-|halter1 is caught");
++ok(!render.wordSplitAcrossLines(render.linesFromStarts("Ski- und Snowboardhalter1\rAudi Original Zubehör", [0, 9, 26])), "Ski- und | Snowboardhalter1 is a whole-word break");
+ 
+ // Mock frame: paragraph 0 = headline, 1 = subline; the text oversets while
+ // the headline is over `capacity` pt.
+@@ -53,6 +59,7 @@ function mockFrame(runsSpec, capacity, opts) {
+             item: (p) => ({
+                 contents: p ? "Subline" : "Headline\r",
+                 set hyphenation(v) { chars.filter((c) => c.para === p).forEach((c) => { c.hyphenation = v; }); },
++                get hyphenation() { return chars.filter((c) => c.para === p).every((c) => c.hyphenation === false) ? false : true; },
+                 get textStyleRanges() { const r = runsOf(p); return { length: r.length, item: (i) => r[i] }; },
+             }),
+         },
+@@ -63,14 +70,20 @@ function mockFrame(runsSpec, capacity, opts) {
+             }),
+         },
+         recompose() {},
++        get contents() { return frameLines().join(""); },
+     };
++    const frameLines = () => (opts && opts.splitAbove && max() > opts.splitAbove ? ["Allwetterfuß", "matten\r", "Subline"] : ["Headline\r", "Subline"]);
+     const max = () => Math.max(...chars.filter((c) => c.para === 0).map((c) => c.pointSize));
+     const frame = {
+         geometricBounds: [10, 10, 110, 410],
+         parentStory: story,
+         textFramePreferences: { autoSizingType: (opts && opts.autoSize) || AutoSizingTypeEnum.OFF },
+         get overflows() { return max() > capacity; },
+-        get lines() { const l = opts && opts.splitAbove && max() > opts.splitAbove ? ["Allwetterfuß", "matten"] : ["Headline ", "Subline"]; return { length: l.length, item: (i) => ({ contents: l[i] }) }; },
++        get lines() {
++            const l = frameLines(); const starts = []; let at = 0;
++            for (const t of l) { starts.push(at); at += t.length; }
++            return { length: l.length, item: (i) => ({ contents: l[i], characters: { item: () => ({ index: starts[i] }) } }) };
++        },
+     };
+     return { frame, chars };
+ }
+@@ -90,7 +103,7 @@ ok(r.fits && head <= 36.25 && head >= 36.1, `shrunk to the largest fitting size:
+ ok(sub === 24 && m.chars[12].leading === 28, `subline keeps its template size + leading (${sub} pt / ${m.chars[12].leading} pt)`);
+ ok(m.chars[0].leading === Leading.AUTO, "auto leading stays auto");
+ ok(m.frame.textFramePreferences.autoSizingType === AutoSizingTypeEnum.OFF && JSON.stringify(m.frame.geometricBounds) === JSON.stringify(bounds), "frame auto-sizing off, geometry unchanged");
+-ok(/reduced 48 → /.test(r.note), "note: " + r.note);
++ok(/reduced 48 → /.test(r.note) && /hyphenation off/.test(r.note) && /lines \["Headline","Subline"\]/.test(r.note), "note: " + r.note);
+ 
+ // two headline runs (e.g. a bold word): one factor for both, fixed leading scaled
+ m = mockFrame([{ len: 4, size: 48, leading: 52 }, { len: 6, size: 40, leading: 44 }, { len: 8, size: 24, leading: 28, para: 1 }], 30);

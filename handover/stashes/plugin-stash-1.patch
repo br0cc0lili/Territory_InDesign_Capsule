@@ -1,0 +1,261 @@
+diff --git a/plugin/js/render.js b/plugin/js/render.js
+index f0aa3bc..ea2b241 100644
+--- a/plugin/js/render.js
++++ b/plugin/js/render.js
+@@ -263,19 +263,9 @@ function pageLayout(page, subType) {
+ 
+ // ---------- text replacement ----------
+ //
+-// Same story-offset approach as datamerge.js (ranges and paragraph objects
+-// held across an edit come back "Object is invalid" in this UXP DOM). The
+-// first old character is overwritten rather than deleted, so the new text
+-// keeps the template's formatting; the paragraph return is kept.
+-
+-function endsWithReturn(text) {
+-    try {
+-        const chars = text.characters;
+-        return chars.length > 0 && String(chars.item(chars.length - 1).contents) === "\r";
+-    } catch (e) {
+-        return false;
+-    }
+-}
++// Headline, subline and footer are all written by replacing whole
++// paragraphs (see "headline + subline" below for why character-level edits
++// are not used).
+ 
+ function paragraphText(para) {
+     return String(para.contents).replace(/[\r\n\u2028\u2029]/g, "").trim();
+@@ -290,45 +280,182 @@ function nonEmptyParagraphs(frame) {
+     return out;
+ }
+ 
+-function replaceRange(story, start, count, text) {
+-    if (count > 0 && text) {
+-        story.characters.item(start).contents = text;
+-        for (let k = 1; k < count; k++) story.characters.item(start + text.length).remove();
+-    } else if (count > 0) {
+-        for (let k = 0; k < count; k++) story.characters.item(start).remove();
+-    } else if (text) {
+-        story.insertionPoints.item(start).contents = text;
++// ---------- headline + subline ----------
++//
++// The prepared templates hold native Data Merge placeholders
++// (<<DANIS + SERVICE HEADLINE +PRODUCT NAMING>>, <<SERVICE SUBLINE>> …).
++// The previous replaceRange() edited character by character — overwrite the
++// first char, then delete the rest one at a time — and inside a placeholder
++// that is unreliable: the output kept placeholder tails ("Audi Airport Service>",
++// "Audi Original ServiceE>>") or the whole placeholder ("<<SERVICE SUBLINE>>").
++//
++// So each paragraph is replaced as a whole (paragraph.contents covers the
++// complete placeholder, never part of it), every Paragraph reference is
++// re-resolved after each story change, and the result is read back and
++// verified. Formatting: the new text takes the formatting of the replaced
++// paragraph's first character, i.e. the template's headline/subline style.
++
++// Temporary: writes before/after text + placeholder diagnostics for every
++// headline frame into the generation log (and the UXP console).
++const TEXT_DIAGNOSTICS = true;
++
++function textSnapshot(frame) {
++    let contents = "?";
++    try { contents = JSON.stringify(String(frame.contents)); } catch (e) { contents = "ERR " + e; }
++    const paras = [];
++    try {
++        const n = frame.paragraphs.length;
++        for (let i = 0; i < n; i++) paras.push(`[${i}]` + JSON.stringify(String(frame.paragraphs.item(i).contents)));
++    } catch (e) {
++        paras.push("ERR " + e);
+     }
++    return `contents=${contents} paragraphs=${paras.length} ${paras.join(" ")}`;
+ }
+ 
+-function setParagraphText(frame, paraIndex, text) {
++// Native Data Merge text placeholders in the frame's story: "FIELD@offset".
++function placeholderSnapshot(doc, frame) {
++    const out = [];
++    try {
++        const storyId = frame.parentStory.id;
++        const phs = doc.dataMergeTextPlaceholders;
++        for (let i = 0; i < phs.length; i++) {
++            const ph = itemAt(phs, i);
++            try {
++                if (ph.parentStory.id !== storyId) continue;
++                const off = ph.storyOffset;
++                const at = typeof off === "number" ? off : off.index;
++                out.push(`${ph.field.fieldName}@${at}`);
++            } catch (e) {
++                out.push("ERR " + e);
++            }
++        }
++    } catch (e) {
++        out.push("ERR " + e);
++    }
++    return out.length ? out.join(" ") : "none";
++}
++
++// Removes the native placeholders in the frame's story (our working copy
++// only — the template file is never saved). Fallback when a whole-paragraph
++// replace still left placeholder text behind.
++function removePlaceholders(doc, frame) {
++    const storyId = frame.parentStory.id;
++    const phs = doc.dataMergeTextPlaceholders;
++    for (let i = phs.length - 1; i >= 0; i--) {
++        const ph = itemAt(phs, i);
++        try { if (ph.parentStory.id === storyId) ph.remove(); } catch (e) {}
++    }
++}
++
++// Replaces paragraph `paraIndex` of `frame` with `text`, keeping exactly the
++// paragraph return it had. Returns true if the read-back text matches.
++function replaceParagraph(frame, paraIndex, text) {
++    const countBefore = frame.paragraphs.length;
+     const para = frame.paragraphs.item(paraIndex);
+-    const count = para.characters.length - (endsWithReturn(para) ? 1 : 0);
+-    replaceRange(para.parentStory, para.index, count, text);
++    const hadReturn = String(para.contents).endsWith("\r");
++    // The paragraph's range includes its own return, so writing text + "\r"
++    // keeps the headline/subline boundary even if the setter replaces the
++    // whole range.
++    para.contents = hadReturn ? text + "\r" : text;
++
++    // Re-resolve: if this DOM kept the original return as well, there is now
++    // one extra empty paragraph right after — remove only that return.
++    if (frame.paragraphs.length === countBefore + 1) {
++        const extra = frame.paragraphs.item(paraIndex + 1);
++        if (paragraphText(extra) === "") frame.parentStory.characters.item(extra.index).remove();
++    }
++    // Emptying the LAST paragraph (no return of its own) leaves nothing to
++    // count as a paragraph — expected for an empty subline/footer ("n/a").
++    const emptiedLast = !hadReturn && String(text) === "" && paraIndex === countBefore - 1;
++    if (emptiedLast && frame.paragraphs.length === countBefore - 1) return true;
++    if (frame.paragraphs.length !== countBefore) {
++        throw new Error(`paragraph count changed ${countBefore} -> ${frame.paragraphs.length} ` +
++            `while writing paragraph ${paraIndex}`);
++    }
++    return paragraphText(frame.paragraphs.item(paraIndex)) === String(text).trim();
++}
++
++function writeParagraph(doc, frame, paraIndex, text, what) {
++    if (replaceParagraph(frame, paraIndex, text)) return;
++    // Placeholder text survived the replace: drop the native placeholders and
++    // write once more.
++    removePlaceholders(doc, frame);
++    if (replaceParagraph(frame, paraIndex, text)) return;
++    throw new Error(`${what} not written correctly: got ` +
++        JSON.stringify(paragraphText(frame.paragraphs.item(paraIndex))) +
++        ` expected ${JSON.stringify(String(text).trim())}`);
+ }
+ 
+-// Headline + subline into <<Headline>>. Subline first: it sits later in the
+-// story, so the headline's paragraph index stays valid.
+-function setHeadlineText(frame, headline, subline) {
++// Headline + subline into <<Headline>>: 1st / 2nd non-empty paragraph of the
++// same frame. Returns a diagnostics string ("" when TEXT_DIAGNOSTICS is off).
++function setHeadlineText(doc, frame, headline, subline) {
++    const before = TEXT_DIAGNOSTICS
++        ? `BEFORE ${textSnapshot(frame)} placeholders=${placeholderSnapshot(doc, frame)}`
++        : "";
++
+     const idx = nonEmptyParagraphs(frame);
+     if (!idx.length) throw new Error(FRAME_NAMES.text + " is empty — re-run Prepare (step 0)");
+-    if (idx.length > 1) setParagraphText(frame, idx[1], subline);
+-    setParagraphText(frame, idx[0], headline);
++
++    try {
++        writeParagraph(doc, frame, idx[0], headline, "headline");
++        // Re-resolve after the story changed: never reuse a paragraph index or
++        // reference from before the headline write.
++        const after = nonEmptyParagraphs(frame);
++        if (after.length > 1) writeParagraph(doc, frame, after[1], subline, "subline");
++    } catch (e) {
++        throw new Error(`${e}${before ? ` || ${before} || AFTER ${textSnapshot(frame)}` : ""}`);
++    }
++
++    if (!TEXT_DIAGNOSTICS) return "";
++    const diag = `${before} || AFTER ${textSnapshot(frame)} placeholders=${placeholderSnapshot(doc, frame)}`;
++    try { console.log("[setHeadlineText] " + diag); } catch (e) {}
++    return diag;
+ }
+ 
+-// Whole <<Footer>> text (from its first non-empty paragraph) -> `text`.
+-function setFooterText(frame, text) {
+-    const idx = nonEmptyParagraphs(frame);
+-    const story = frame.parentStory;
+-    if (!idx.length) {
+-        replaceRange(story, frame.insertionPoints.item(0).index, 0, text);
+-        return;
++// ---------- footer ----------
++
++// Whole <<Footer>> text (from its first non-empty paragraph on) -> `text`,
++// with the same whole-paragraph strategy as the headline: later paragraphs
++// are removed as whole paragraphs (back to front, re-resolved each time),
++// then the first one is replaced as a whole — so a <<DANIS ADD ON>>
++// placeholder is never edited partially. `text` may be "" (n/a in the sheet).
++// Returns a diagnostics string ("" when TEXT_DIAGNOSTICS is off).
++function setFooterText(doc, frame, text) {
++    const before = TEXT_DIAGNOSTICS
++        ? `BEFORE ${textSnapshot(frame)} placeholders=${placeholderSnapshot(doc, frame)}`
++        : "";
++
++    try {
++        const idx = nonEmptyParagraphs(frame);
++        if (!idx.length) {
++            // Empty footer frame: nothing to replace, so no placeholder either.
++            if (text) frame.insertionPoints.item(0).contents = text;
++        } else {
++            const first = idx[0];
++            for (let k = frame.paragraphs.length - 1; k > first; k--) {
++                frame.paragraphs.item(k).remove();
++            }
++            // Removing the last paragraph can leave the previous return (an
++            // empty paragraph) behind — harmless; any remaining TEXT is not.
++            const leftover = nonEmptyParagraphs(frame).filter((i) => i > first);
++            if (leftover.length) {
++                throw new Error(`could not clear footer paragraphs ${leftover.join(", ")}`);
++            }
++            writeParagraph(doc, frame, first, text, "footer");
++        }
++        const expected = String(text).trim();
++        const got = nonEmptyParagraphs(frame).map((i) => paragraphText(frame.paragraphs.item(i))).join(" ");
++        if (got !== expected) {
++            throw new Error(`footer not written correctly: got ${JSON.stringify(got)} expected ${JSON.stringify(expected)}`);
++        }
++    } catch (e) {
++        throw new Error(`${e}${before ? ` || ${before} || AFTER ${textSnapshot(frame)}` : ""}`);
+     }
+-    const start = frame.paragraphs.item(idx[0]).index;
+-    const paras = frame.paragraphs;
+-    const last = paras.item(paras.length - 1);
+-    const end = last.index + last.characters.length - (endsWithReturn(last) ? 1 : 0);
+-    replaceRange(story, start, end - start, text);
++
++    if (!TEXT_DIAGNOSTICS) return "";
++    const diag = `${before} || AFTER ${textSnapshot(frame)} placeholders=${placeholderSnapshot(doc, frame)}`;
++    try { console.log("[setFooterText] " + diag); } catch (e) {}
++    return diag;
+ }
+ 
+ // Places the image and frames it with InDesign's Content-Aware Fit (Adobe
+@@ -549,13 +676,19 @@ async function renderAll(manifestRows, templatePaths, outputRootPath, onProgress
+                         usedNames.add(outFileName);
+                         outPath = outDir.nativePath + "/" + outFileName;
+ 
+-                        setHeadlineText(findHeadlineFrame(page), headline, subline);
++                        const textDiag = setHeadlineText(doc, findHeadlineFrame(page), headline, subline);
+                         const footer = findFooterFrame(page);
+-                        if (footer) setFooterText(footer, rec.danis_addon || "");
++                        const footerDiag = footer ? setFooterText(doc, footer, rec.danis_addon || "") : "";
+                         const fitNote = placeImageFill(findImageFrame(page), rec.imagePath);
+ 
+                         exportPageAsJPEG(doc, page, outPath);
+-                        logSuccess(headline, label, outPath, fitNote);
++                        // Log column is comma-separated: keep the diagnostics comma-free.
++                        const diags = [
++                            textDiag && `text: ${textDiag}`,
++                            footerDiag && `footer: ${footerDiag}`,
++                        ].filter(Boolean).join(" ### ");
++                        logSuccess(headline, label, outPath,
++                            diags ? `${fitNote}; ${diags.replace(/,/g, ";")}` : fitNote);
+                     } catch (e) {
+                         logError(headline, label, outPath, e);
+                     }
