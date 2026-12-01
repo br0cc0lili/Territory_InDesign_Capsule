@@ -174,7 +174,9 @@ ta.configure({ sha256Hex });
     let msg = "";
     try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
     ok(/^expand-image: Your Adobe account is not enabled for Poster Batch Capsule/.test(msg), "403 → clear permission message (Territory organisation + product profile)");
-    world({ api: () => ({ ok: false, status: 503, json: async () => ({ error: "Poster Batch Capsule is paused by the administrator — nothing was started." }) }) });
+    ok(ta.status().state === "unauthorised" && !ta.status().signedIn, "403 → session ended, state unauthorised (no further calls with that token)");
+    const w503 = world({ api: () => ({ ok: false, status: 503, json: async () => ({ error: "Poster Batch Capsule is paused by the administrator — nothing was started." }) }) });
+    await ta.signIn(w503.deps);
     try { await ext.callBackend(X, "expand-image", {}); } catch (e) { msg = e.message; }
     ok(/paused by the administrator/.test(msg), "503 → the server's pause message");
     world({ api: () => ({ ok: false, status: 401, json: async () => ({ error: "x" }) }) });

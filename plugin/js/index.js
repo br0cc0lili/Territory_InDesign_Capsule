@@ -2186,34 +2186,24 @@ async function applyCapsuleEdit(rec, result, layouts, geometryCheck) {
 // ---------- init ----------
 
 // ---------- Team sign-in (teamauth.js) ----------
-// Shown only in builds with plugin/team.config.json. One button: Sign in with Adobe /
-// Cancel (while the browser is open) / Sign out / Sign in again (< 2 h left).
+// Shown only in builds with plugin/team.config.json. On open the panel restores and re-checks the
+// last Adobe session by itself (no browser, no click): "Checking Adobe session…" → "Territory ·
+// Connected". The one small button changes with the state: Sign in with Adobe / Reconnect /
+// Cancel (while the browser is open) / Use another account / Retry / Sign out.
 function teamConnectionHint() {
     return teamAuth && teamAuth.status().configured ? "" : " (plugin/backend.config.json)";
 }
+let teamAuthAction = null;
 function renderTeamAuth(st) {
     if (!el.teamAuthText || !el.btnTeamAuth) return;
-    const time = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } };
-    let text, btn, warn = false;
-    if (st.signingIn) {
-        text = "Waiting for Adobe sign-in in your browser…"; btn = "Cancel";
-    } else if (st.signedIn) {
-        const who = st.name ? `Signed in as ${st.name}` : "Signed in with Adobe";
-        const sv = st.server;
-        text = st.validEnough ? who : `${who} · expires ${time(st.expiresAt)} — sign in again before a batch`;
-        if (st.message) text += " · " + st.message;
-        else if (sv && sv.enabled === false) text += " · paused by the administrator";
-        else if (sv && sv.enabled === null) text += " · team server can't confirm it is enabled — new work is refused for now";
-        else if (sv && sv.serverReady === false) text += " · team server not ready";
-        warn = !st.validEnough || !!st.message || !!(sv && (sv.enabled !== true || sv.serverReady === false));
-        btn = st.validEnough ? "Sign out" : "Sign in again";
-    } else {
-        text = st.message || "Not signed in"; warn = !!st.message; btn = "Sign in with Adobe";
-    }
-    el.teamAuthText.textContent = text;
-    el.teamAuthText.title = text;
-    el.teamAuthText.classList.toggle("team-auth-warn", warn);
-    el.btnTeamAuth.textContent = btn;
+    const v = teamAuth.accountView(st);
+    el.teamAuthText.textContent = v.text;
+    el.teamAuthText.title = v.title || v.text;
+    el.teamAuthText.classList.toggle("team-auth-warn", !!v.warn);
+    teamAuthAction = v.action;
+    el.btnTeamAuth.textContent = v.button || "";
+    el.btnTeamAuth.classList.toggle("team-auth-hidden", !v.button);
+    el.btnTeamAuth.disabled = !v.button;
 }
 async function initTeamAuth() {
     if (!teamAuth || !el.teamAuthBox) return;
@@ -2223,14 +2213,18 @@ async function initTeamAuth() {
     el.teamAuthBox.classList.remove("team-auth-hidden");
     teamAuth.onChange(renderTeamAuth);
     renderTeamAuth(Object.assign(teamAuth.status(), c.error ? { message: c.error } : {}));
-    if (c.error) el.btnTeamAuth.disabled = true;
+    if (c.error) { el.btnTeamAuth.disabled = true; return; }
+    teamAuth.start().catch(() => {}); // restore + server check in the background; never opens a browser
 }
 if (el.btnTeamAuth) el.btnTeamAuth.addEventListener("click", async () => {
     if (!teamAuth) return;
-    const st = teamAuth.status();
-    if (st.signingIn) { teamAuth.cancelSignIn(); return; }
-    if (st.signedIn && st.validEnough) { teamAuth.signOut(); return; }
-    try { await teamAuth.signIn(); } catch (e) { /* shown in the account line */ }
+    try {
+        if (teamAuthAction === "cancel") teamAuth.cancelSignIn();
+        else if (teamAuthAction === "signOut") await teamAuth.signOut();
+        else if (teamAuthAction === "retry") await teamAuth.refreshAccount();
+        else if (teamAuthAction === "switchAccount") await teamAuth.signIn(undefined, { switchAccount: true });
+        else if (teamAuthAction === "signIn") await teamAuth.signIn();
+    } catch (e) { /* shown in the account line */ }
 });
 
 async function init() {

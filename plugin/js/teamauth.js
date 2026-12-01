@@ -1,22 +1,35 @@
-// teamauth.js — "Sign in with Adobe" for the team backend (Poster Batch Capsule).
+// teamauth.js — Adobe sign-in for the team backend (Poster Batch Capsule).
 //
 // Used only when plugin/team.config.json exists (public values, no keys):
-//   { "apiUrl":      "https://<ns>.adobeio-static.net/api/v1/web/territory-capsule/api",
+//   { "apiUrl":      "https://<ns>.adobeioruntime.net/api/v1/web/territory-capsule/api",
 //     "callbackUrl": "https://<ns>.adobeio-static.net/api/v1/web/territory-capsule/auth-callback",
 //     "imsClientId": "<client id of the OAuth Single-Page App credential>",
 //     "orgId":       "<Territory org>@AdobeOrg" }   (optional: maxPlansPerRun / onlyPlanId / batchMode as before)
 // Without it the plugin keeps the earlier backend.config.json connection (dev builds).
 //
-// Sign-in (system browser, OAuth 2.0 authorization code + PKCE, no client secret):
+// Credential: OAuth Single-Page App (PKCE, no client secret). Adobe issues NO refresh token for it;
+// an access token lives 24 h. So "automatic" sign-in means:
+//   - start(): restore the last session from UXP Secure Storage (encrypted, per OS user, per
+//     plugin) and re-validate it with the gateway (whoami) — no browser, no click;
+//   - only when there is no usable session (first use, expired, revoked) does the user click
+//     "Sign in with Adobe" / "Reconnect". The browser then reuses the existing Adobe / company
+//     session, so it usually completes without typing. No browser window is ever opened
+//     automatically.
+// The cached token is a convenience cache, never proof of access: every start re-validates it on
+// the server (Adobe validator: token, Territory org, product profiles; gateway: our client id,
+// kill switch). A token that fails is deleted. Nothing is stored in localStorage, files or logs.
+//
+// States (status().state):
+//   initializing → restoring-session → silent-authentication → authenticated
+//   interaction-required (sign-in needed) · unauthorised (account not enabled) · error (server unreachable)
+//
+// Sign-in (system browser, OAuth 2.0 authorization code + PKCE):
 //  1. state, code_verifier, pollSecret: random, kept in memory only.
 //  2. auth-callback {start}: registers sha256(state) with sha256(pollSecret).
-//  3. The browser opens Adobe's sign-in (existing Adobe / company sessions are reused).
-//     Adobe redirects to auth-callback, which holds the one-time code for this attempt.
-//  4. The plugin picks the code up with pollSecret and exchanges it with code_verifier
-//     directly at Adobe IMS. The access token stays in this module's memory; it is only
-//     sent to Adobe IMS and the team api (Authorization header), never stored or shown.
-// Signed-in calls go to ONE gateway: POST apiUrl { action, input } with the token and the
-// org header; the server checks org, product permission and the administrator's pause switch.
+//  3. The browser opens Adobe's sign-in. Adobe redirects to auth-callback, which holds the one-time
+//     code for this attempt; the plugin picks it up with pollSecret and exchanges it with
+//     code_verifier directly at Adobe IMS.
+// Signed-in calls go to ONE gateway: POST apiUrl { action, input } with the token and the org header.
 
 /* global require, fetch */
 
@@ -26,7 +39,12 @@ const TEAM_AUTH = {
     pollMs: 2000,
     attemptMs: 10 * 60 * 1000,              // = server attempt TTL
     minValidityMs: 2 * 60 * 60 * 1000,      // a batch starts only with ≥ 2 h of sign-in left
+    restoreMarginMs: 5 * 60 * 1000,         // a cached session with less left is not restored
+    revalidateMs: 10 * 60 * 1000,           // panel reopened: re-check with the server after this
+    sessionKey: "posterBatch.teamSession.v1",
 };
+const STATES = ["initializing", "restoring-session", "silent-authentication", "authenticated", "interaction-required", "unauthorised", "error"];
+
 // Image Extension adapter. imageextension.js is embedded byte-for-byte in the published
 // placement Workflow script, so it is NOT edited. Its callBackend POSTs to
 // `${cfg.baseUrl}/${action}` with x-plugin-key: cfg.pluginKey and the global fetch. With team
@@ -45,6 +63,7 @@ const IMAGE_EXTENSION_ROUTES = {
 
 // One shared state, even if this file is loaded twice under different paths.
 const S = globalThis.__posterBatchTeamAuth || (globalThis.__posterBatchTeamAuth = { session: null, attempt: null, listeners: [], sha256Hex: null, cfg: undefined, adapterKey: "" });
+if (!S.state) Object.assign(S, { state: "initializing", message: "", validatedAt: 0, starting: null, timer: null, persistent: null });
 
 // ---------- pure helpers (offline-tested) ----------
 
@@ -71,6 +90,24 @@ function hexBytes(hex) {
 }
 // base64url(SHA-256(ascii)) — PKCE S256 challenge, and the ids sent to auth-callback.
 function b64sha(ascii, sha256Hex) { return b64url(hexBytes((sha256Hex || S.sha256Hex)(asciiBytes(ascii)))); }
+const isAscii = (s) => /^[\x20-\x7e]*$/.test(s);
+
+// JWT payload (not verified here — the server's Adobe validator verifies the token).
+function claimsOf(token) {
+    const part = String(token || "").split(".")[1];
+    if (!part || !/^[A-Za-z0-9_-]+$/.test(part)) return null;
+    try {
+        const b = part.replace(/-/g, "+").replace(/_/g, "/") + "===".slice(0, (4 - (part.length % 4)) % 4);
+        const text = typeof atob === "function" ? atob(b) : Buffer.from(b, "base64").toString("binary");
+        const c = JSON.parse(text);
+        return c && typeof c === "object" ? c : null;
+    } catch (e) { return null; }
+}
+// Same value as the server's whoami "user" (first 8 hex of sha256(user_id)) — for the mismatch check.
+function userKeyOf(claims) {
+    const id = claims && typeof claims.user_id === "string" ? claims.user_id : "";
+    return id && isAscii(id) && S.sha256Hex ? S.sha256Hex(asciiBytes(id)) : "";
+}
 
 function validateConfig(raw) {
     if (!raw || typeof raw !== "object") return { error: "team.config.json is not valid JSON" };
@@ -92,11 +129,14 @@ function validateConfig(raw) {
     };
 }
 
-function authorizeUrl(cfg, state, challenge) {
+// opts.switchAccount → prompt=login (choose / re-enter an account). Otherwise no prompt: an existing
+// Adobe session in the browser completes the sign-in without typing.
+function authorizeUrl(cfg, state, challenge, opts) {
     const q = new URLSearchParams({
         client_id: cfg.imsClientId, response_type: "code", scope: TEAM_AUTH.scope, redirect_uri: cfg.callbackUrl,
         state, code_challenge: challenge, code_challenge_method: "S256",
     });
+    if (opts && opts.switchAccount) q.set("prompt", "login");
     return `${TEAM_AUTH.imsHost}/ims/authorize/v2?${q.toString()}`;
 }
 
@@ -106,18 +146,29 @@ function expiryOf(expiresIn, now) {
     if (!(n > 0)) return 0;
     return now + (n > 1e6 ? n : n * 1000);
 }
+// Expiry from the token itself (created_at + expires_in, both ms in Adobe tokens), 0 if unknown.
+function claimExpiry(c) {
+    const a = Number(c && c.created_at), b = Number(c && c.expires_in);
+    return a > 0 && b > 0 ? a + b : 0;
+}
 
 // ---------- state + listeners ----------
 
 function emit() { for (const fn of S.listeners.slice()) { try { fn(status()); } catch (e) {} } }
 function onChange(fn) { S.listeners.push(fn); return () => { S.listeners = S.listeners.filter((f) => f !== fn); }; }
 function configure(opts) { if (opts && opts.sha256Hex) S.sha256Hex = opts.sha256Hex; }
+function setState(state, message) {
+    S.state = STATES.includes(state) ? state : "error";
+    if (message !== undefined) S.message = message;
+    emit();
+}
 
 function status(now) {
     const t = now || Date.now();
     const s = S.session;
     return {
         configured: !!S.cfg,
+        state: S.state,
         signingIn: !!S.attempt,
         signedIn: !!(s && s.expiresAt > t),
         expiresAt: s ? s.expiresAt : 0,
@@ -125,6 +176,7 @@ function status(now) {
         name: s ? s.name : "",
         server: s ? s.server : null,
         message: S.message || "",
+        persistent: S.persistent,
     };
 }
 
@@ -146,6 +198,77 @@ async function loadConfig(deps) {
     return v;
 }
 
+// ---------- secure session cache (UXP Secure Storage) ----------
+// One ASCII JSON value: { v, token, expiresAt, clientId, orgId, apiHost, userKey, savedAt }.
+// No name / e-mail. Bound to this plugin's client id, org and gateway host and to the token's own
+// user (userKey). Any mismatch, corruption or expiry deletes it. Unavailable storage → memory only.
+
+// The store used by start() / signIn() is remembered, so later clean-ups hit the same one.
+function secureStore(d) {
+    if (d && d.secureStorage !== undefined) { S.store = d.secureStorage; return S.store; }
+    if (S.store !== undefined) return S.store;
+    try { S.store = require("uxp").storage.secureStorage || null; } catch (e) { S.store = null; }
+    return S.store;
+}
+async function cacheRead(store) {
+    const v = await store.getItem(TEAM_AUTH.sessionKey);
+    if (v === null || v === undefined) return null;
+    if (typeof v === "string") return v;
+    const bytes = v instanceof Uint8Array ? v : (v && v.buffer ? new Uint8Array(v.buffer || v) : null);
+    if (!bytes || !bytes.length) return null;
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) { if (bytes[i] > 0x7e) return "\u0000corrupt"; s += String.fromCharCode(bytes[i]); }
+    return s;
+}
+async function cacheWrite(store, record) {
+    const text = JSON.stringify(record);
+    if (!isAscii(text)) throw new Error("session record must be ASCII");
+    await store.setItem(TEAM_AUTH.sessionKey, text);
+}
+async function cacheClear(store) { if (store) { try { await store.removeItem(TEAM_AUTH.sessionKey); } catch (e) {} } }
+const hostOfUrl = (u) => { try { return new URL(u).host; } catch (e) { return ""; } };
+
+// { session } or { reason: "corrupt" | "mismatch" | "expired" }
+function sessionFromRecord(text, cfg, now) {
+    let r;
+    try { r = JSON.parse(text); } catch (e) { return { reason: "corrupt" }; }
+    if (!r || typeof r !== "object" || r.v !== 1 || typeof r.token !== "string" || !/^[A-Za-z0-9._-]{20,8192}$/.test(r.token)) return { reason: "corrupt" };
+    if (r.clientId !== cfg.imsClientId || r.orgId !== cfg.orgId || r.apiHost !== hostOfUrl(cfg.apiUrl)) return { reason: "mismatch" };
+    const c = claimsOf(r.token);
+    if (!c || c.type !== "access_token" || c.client_id !== cfg.imsClientId) return { reason: "corrupt" };
+    const key = userKeyOf(c);
+    if (!key || key !== r.userKey) return { reason: "mismatch" };
+    const expiresAt = claimExpiry(c) || Number(r.expiresAt);
+    if (!(expiresAt > 0) || expiresAt - now < TEAM_AUTH.restoreMarginMs) return { reason: "expired" };
+    return { session: { token: r.token, expiresAt, name: "", server: null, userKey: key, fresh: false } };
+}
+
+async function clearSession(d) {
+    S.session = null; S.validatedAt = 0;
+    if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
+    await cacheClear(secureStore(d));
+}
+
+// Re-render when the session drops below 2 h (batches need that) and when it expires.
+function scheduleExpiry(d) {
+    if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
+    const s = S.session;
+    const st = (d && d.setTimeout) || (typeof setTimeout === "function" ? setTimeout : null);
+    if (!s || !st) return;
+    const now = Date.now();
+    const soon = s.expiresAt - TEAM_AUTH.minValidityMs - now;
+    const at = soon > 0 ? soon : s.expiresAt - now;
+    if (at <= 0 || at > 0x7fffffff) return;
+    const t = st(() => {
+        S.timer = null;
+        if (S.session !== s) return;
+        if (Date.now() >= s.expiresAt) { clearSession(d).then(() => setState("interaction-required", "Your Adobe session expired — click Reconnect.")); return; }
+        emit(); scheduleExpiry(d);
+    }, at);
+    if (t && typeof t.unref === "function") t.unref(); // Node tests: never keep the process alive
+    S.timer = t;
+}
+
 // ---------- network ----------
 
 async function postJson(url, body, headers, f) {
@@ -155,8 +278,106 @@ async function postJson(url, body, headers, f) {
     return { status: res.status, ok: res.ok, json: json || {} };
 }
 
-// Sign in. deps (tests): { fetch, openExternal, rnd, now, sleep }. Resolves status().
-async function signIn(deps) {
+const NOT_ENABLED = "This Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access (Territory organisation + product profile), or use another account.";
+
+// Server check of the current session (whoami): decides authenticated / unauthorised /
+// interaction-required / error. fresh = the token was issued seconds ago by an interactive sign-in,
+// so a 401 means "not authorised" rather than "expired".
+async function validateSession(d, fresh) {
+    const f = (d && d.fetch) || fetch;
+    const cfg = S.cfg, s = S.session;
+    if (!cfg || !s) { setState("interaction-required", ""); return status(); }
+    setState("silent-authentication");
+    let r;
+    try {
+        r = await postJson(cfg.apiUrl, { action: "whoami", input: {} }, { Authorization: "Bearer " + s.token, "x-gw-ims-org-id": cfg.orgId }, f);
+    } catch (e) {
+        if (S.session === s) setState("error", "Can't reach the team server — check the connection, then click Retry.");
+        return status();
+    }
+    if (S.session !== s) return status(); // signed out / replaced meanwhile
+    if (r.status === 200) {
+        if (typeof r.json.user === "string" && s.userKey && r.json.user !== s.userKey.slice(0, r.json.user.length)) {
+            await clearSession(d);
+            setState("interaction-required", "The saved Adobe session belongs to another account — sign in again.");
+            return status();
+        }
+        s.server = { enabled: r.json.enabled === true ? true : r.json.enabled === false ? false : null, serverReady: r.json.serverReady !== false };
+        S.validatedAt = Date.now();
+        if (!s.server.serverReady) { setState("error", "The team server is not ready — try again later."); return status(); }
+        if (fresh || s.fresh) {
+            s.fresh = false;
+            const store = secureStore(d);
+            if (store && s.userKey) {
+                try {
+                    await cacheWrite(store, { v: 1, token: s.token, expiresAt: s.expiresAt, clientId: cfg.imsClientId, orgId: cfg.orgId, apiHost: hostOfUrl(cfg.apiUrl), userKey: s.userKey, savedAt: Date.now() });
+                    S.persistent = true;
+                } catch (e) { S.persistent = false; }
+            } else S.persistent = false;
+        }
+        if (!s.name) {
+            try {
+                const u = await f(`${TEAM_AUTH.imsHost}/ims/userinfo/v2?client_id=${encodeURIComponent(cfg.imsClientId)}`, { headers: { Authorization: "Bearer " + s.token } });
+                if (u.ok) { const j = await u.json(); s.name = String((j && (j.name || j.email)) || "").slice(0, 80); }
+            } catch (e) {}
+        }
+        scheduleExpiry(d);
+        setState("authenticated", "");
+        return status();
+    }
+    if (r.status === 401) {
+        await clearSession(d);
+        if (fresh) setState("unauthorised", NOT_ENABLED);
+        else setState("interaction-required", "Your Adobe session expired or was revoked — click Reconnect.");
+        return status();
+    }
+    if (r.status === 403) {
+        await clearSession(d);
+        setState("unauthorised", /organisation|not issued/.test(String(r.json.error || "")) ? String(r.json.error) + " — use another account." : NOT_ENABLED);
+        return status();
+    }
+    setState("error", "The team server didn't answer (HTTP " + r.status + ") — click Retry.");
+    return status();
+}
+
+// Startup / panel opened. Never opens a browser. Idempotent while running.
+async function start(deps) {
+    if (S.starting) return S.starting;
+    const d = deps || {};
+    S.starting = (async () => {
+        const loaded = await loadConfig(d);
+        if (!loaded) return status();
+        if (loaded.error) { setState("error", loaded.error); return status(); }
+        if (S.attempt) return status();
+        const now = Date.now();
+        if (S.session && S.session.expiresAt - now > TEAM_AUTH.restoreMarginMs) {
+            if (S.state === "authenticated" && now - S.validatedAt < TEAM_AUTH.revalidateMs) return status();
+            return validateSession(d, false);
+        }
+        const hadSession = !!S.session;
+        if (hadSession) await clearSession(d);
+        setState("restoring-session", "");
+        const store = secureStore(d);
+        let text = null;
+        if (store) {
+            try { text = await cacheRead(store); S.persistent = true; } catch (e) { text = null; S.persistent = false; }
+        } else S.persistent = false;
+        if (!text) { setState("interaction-required", hadSession ? "Your Adobe session expired — click Reconnect." : ""); return status(); }
+        const restored = sessionFromRecord(text, loaded.cfg, now);
+        if (!restored.session) {
+            await cacheClear(store);
+            setState("interaction-required", restored.reason === "expired" ? "Your Adobe session expired — click Reconnect." : "");
+            return status();
+        }
+        S.session = restored.session;
+        return validateSession(d, false);
+    })();
+    try { return await S.starting; } finally { S.starting = null; }
+}
+
+// Interactive sign-in. deps (tests): { fetch, openExternal, rnd, now, sleep, secureStorage }.
+// opts.switchAccount: prompt=login (choose another Adobe account).
+async function signIn(deps, opts) {
     const d = deps || {};
     const f = d.fetch || fetch;
     const now = d.now || (() => Date.now());
@@ -167,12 +388,13 @@ async function signIn(deps) {
     if (S.attempt) throw new Error("Sign-in is already waiting for the browser");
     const attempt = { cancelled: false };
     S.attempt = attempt; S.message = "Waiting for Adobe sign-in in your browser…"; emit();
+    let token = null, expiresAt = 0;
     try {
         const state = randomB64(d.rnd), verifier = randomB64(d.rnd), pollSecret = randomB64(d.rnd);
         const id = b64sha(state), pollHash = b64sha(pollSecret);
         const started = await postJson(cfg.callbackUrl, { action: "start", id, pollHash }, null, f);
         if (started.status !== 201) throw new Error("the sign-in service did not answer (HTTP " + started.status + ")");
-        const opened = await (d.openExternal || ((u) => require("uxp").shell.openExternal(u, "Opens Adobe sign-in in your web browser.")))(authorizeUrl(cfg, state, b64sha(verifier)));
+        const opened = await (d.openExternal || ((u) => require("uxp").shell.openExternal(u, "Opens Adobe sign-in in your web browser.")))(authorizeUrl(cfg, state, b64sha(verifier), opts));
         if (opened) throw new Error("the browser could not be opened (" + String(opened).slice(0, 120) + ")");
 
         const until = now() + TEAM_AUTH.attemptMs;
@@ -197,48 +419,47 @@ async function signIn(deps) {
         let tok = null;
         try { tok = await tr.json(); } catch (e) {}
         if (!tr.ok || !tok || !tok.access_token) throw new Error("Adobe did not issue a sign-in token (" + ((tok && tok.error) || "HTTP " + tr.status) + ")");
-        const expiresAt = expiryOf(tok.expires_in, now());
+        token = String(tok.access_token);
+        const c = claimsOf(token);
+        if (c && c.client_id && c.client_id !== cfg.imsClientId) throw new Error("Adobe returned a token for another application");
+        expiresAt = claimExpiry(c) || expiryOf(tok.expires_in, now());
         if (!expiresAt) throw new Error("Adobe returned a sign-in token without a lifetime");
-        S.session = { token: String(tok.access_token), expiresAt, name: "", server: null };
-        S.message = "";
-        await refreshAccount(d).catch(() => {});
-        return status(now());
     } catch (e) {
-        S.message = e && e.cancelled ? "" : "Sign-in failed: " + String((e && e.message) || e);
-        throw e;
-    } finally {
         S.attempt = null;
+        S.message = e && e.cancelled ? "" : "Sign-in failed: " + String((e && e.message) || e);
         emit();
+        throw e;
     }
+    // Replace any earlier session (another account included) only now that a new token exists.
+    await clearSession(d);
+    S.session = { token, expiresAt, name: "", server: null, userKey: userKeyOf(claimsOf(token)), fresh: true };
+    S.attempt = null;
+    S.message = "";
+    return validateSession(d, true);
 }
 
 function cancelSignIn() { if (S.attempt) S.attempt.cancelled = true; }
 
-function signOut() {
-    S.session = null; S.message = ""; emit();
-}
-
-// Best effort: display name (IMS userinfo) + server check (api whoami: access, pause switch).
-async function refreshAccount(deps) {
+// Sign out: forget the session here and in Secure Storage; ask Adobe to revoke the token (best
+// effort — the token stops working at the latest when it expires).
+async function signOut(deps) {
     const d = deps || {};
-    const f = d.fetch || fetch;
-    const s = S.session;
-    if (!s || !S.cfg) return status();
-    try {
-        const r = await f(`${TEAM_AUTH.imsHost}/ims/userinfo/v2?client_id=${encodeURIComponent(S.cfg.imsClientId)}`, { headers: { Authorization: "Bearer " + s.token } });
-        if (r.ok) { const u = await r.json(); s.name = String((u && (u.name || u.email)) || "").slice(0, 80); }
-    } catch (e) {}
-    try {
-        const w = await post("whoami", {}, d);
-        // enabled: true / false (paused) / null (the server can't verify its pause switch → new work refused)
-        s.server = { enabled: w.enabled === true ? true : w.enabled === false ? false : null, serverReady: w.serverReady !== false };
-        S.message = "";
-    } catch (e) {
-        S.message = String((e && e.message) || e);
+    const s = S.session, cfg = S.cfg;
+    await clearSession(d);
+    setState("interaction-required", "");
+    if (s && cfg && !(d && d.noRevoke)) {
+        try {
+            await ((d && d.fetch) || fetch)(`${TEAM_AUTH.imsHost}/ims/revoke`, {
+                method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ token: s.token, client_id: cfg.imsClientId }).toString(),
+            });
+        } catch (e) {}
     }
-    emit();
     return status();
 }
+
+// Re-check the current session with the server (Retry, tests).
+async function refreshAccount(deps) { return S.session ? validateSession(deps || {}, false) : start(deps); }
 
 const SIGN_IN_FIRST = "Not signed in — click “Sign in with Adobe” at the top of the panel. Nothing was started.";
 
@@ -250,12 +471,21 @@ async function post(action, input, deps) {
     const cfg = S.cfg;
     const s = S.session;
     if (!cfg) throw Object.assign(new Error("Sign-in is not set up in this plugin build"), { status: 0 });
-    if (!s || s.expiresAt - now < 60 * 1000) { if (s) signOut(); throw Object.assign(new Error(SIGN_IN_FIRST), { status: 401, signIn: true }); }
+    if (!s || s.expiresAt - now < 60 * 1000) {
+        if (s) { await clearSession(d); setState("interaction-required", "Your Adobe session expired — click Reconnect."); }
+        throw Object.assign(new Error(SIGN_IN_FIRST), { status: 401, signIn: true });
+    }
     const r = await postJson(cfg.apiUrl, { action, input: input || {} }, { Authorization: "Bearer " + s.token, "x-gw-ims-org-id": cfg.orgId }, f);
     if (r.ok) return r.json;
     let msg = (r.json && r.json.error) || "HTTP " + r.status;
-    if (r.status === 401) { signOut(); msg = "Adobe sign-in expired or was rejected — sign in again at the top of the panel."; }
-    if (r.status === 403 && !/organisation|not issued/.test(msg)) msg = "Your Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access (Territory organisation + product profile).";
+    if (r.status === 401) {
+        if (S.session === s) { await clearSession(d); setState("interaction-required", "Your Adobe session expired or was revoked — click Reconnect."); }
+        msg = "Adobe sign-in expired or was rejected — sign in again at the top of the panel.";
+    }
+    if (r.status === 403) {
+        if (!/organisation|not issued/.test(msg)) msg = "Your Adobe account is not enabled for Poster Batch Capsule — ask your Territory admin for access (Territory organisation + product profile).";
+        if (S.session === s) { await clearSession(d); setState("unauthorised", msg); }
+    }
     throw Object.assign(new Error(msg), { status: r.status, signIn: r.status === 401 });
 }
 
@@ -296,13 +526,17 @@ function installImageExtensionAdapter(g) {
 
 // Connection object for the existing modules (imageextension / subject / workflowdetect / render):
 // { config, reason } like their loaders. null = no team.config.json → use backend.config.json.
+// Only a server-validated session ("authenticated") enables them.
 async function backendConfig(defaults) {
     const loaded = await loadConfig();
     if (!loaded) return null;
     if (loaded.error) return { config: null, reason: loaded.error };
     const st = status();
-    if (!st.signedIn) return { config: null, reason: SIGN_IN_FIRST };
-    if (!st.validEnough) return { config: null, reason: "Your Adobe sign-in expires soon — sign in again at the top of the panel before starting. Nothing was started." };
+    if (st.state === "unauthorised") return { config: null, reason: NOT_ENABLED + " Nothing was started." };
+    if (st.state === "error") return { config: null, reason: (st.message || "The team server can't be reached.") + " Nothing was started." };
+    if (["initializing", "restoring-session", "silent-authentication"].includes(st.state) && st.signedIn) return { config: null, reason: "Still checking your Adobe session — try again in a moment. Nothing was started." };
+    if (!st.signedIn || st.state !== "authenticated") return { config: null, reason: SIGN_IN_FIRST };
+    if (!st.validEnough) return { config: null, reason: "Your Adobe sign-in expires soon — click Reconnect at the top of the panel before starting. Nothing was started." };
     const cfg = loaded.cfg;
     const dflt = defaults || {};
     installImageExtensionAdapter();
@@ -319,9 +553,41 @@ async function backendConfig(defaults) {
     return { config: base, reason: "" };
 }
 
+// What the account line shows (pure; index.js renders it). action: signIn | switchAccount |
+// cancel | retry | signOut | null.
+function accountView(st, fmtTime) {
+    const time = (t) => { try { return fmtTime ? fmtTime(t) : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } };
+    if (!st.configured) return { text: st.message || "Sign-in is not set up in this build", warn: true, button: null, action: null };
+    if (st.signingIn) return { text: "Waiting for Adobe sign-in in your browser…", warn: false, button: "Cancel", action: "cancel" };
+    switch (st.state) {
+    case "initializing": case "restoring-session": case "silent-authentication":
+        return { text: "Checking Adobe session…", warn: false, button: null, action: null, busy: true };
+    case "authenticated": {
+        const title = (st.name ? `Signed in as ${st.name}` : "Signed in with Adobe") + (st.expiresAt ? ` · valid until ${time(st.expiresAt)}` : "");
+        const sv = st.server || {};
+        if (!st.validEnough) return { text: `Territory · Connected · expires ${time(st.expiresAt)}`, title: title + " — reconnect before long batches", warn: true, button: "Reconnect", action: "signIn" };
+        if (sv.enabled === false) return { text: "Territory · Paused by the administrator", title, warn: true, button: "Sign out", action: "signOut" };
+        if (sv.enabled === null) return { text: "Territory · Server can't confirm it is enabled", title: title + " — new work is refused for now", warn: true, button: "Sign out", action: "signOut" };
+        return { text: "Territory · Connected", title, warn: false, button: "Sign out", action: "signOut" };
+    }
+    case "unauthorised":
+        return { text: st.message || NOT_ENABLED, warn: true, button: "Use another account", action: "switchAccount" };
+    case "error":
+        return { text: st.message || "Can't reach the team server", warn: true, button: "Retry", action: "retry" };
+    default: // interaction-required
+        return { text: st.message || "Not connected", warn: !!st.message, button: /expired|revoked|Reconnect/.test(st.message || "") ? "Reconnect" : "Sign in with Adobe", action: "signIn" };
+    }
+}
+
 module.exports = {
-    TEAM_AUTH, IMAGE_EXTENSION_ROUTES, configure, loadConfig, validateConfig, status, onChange,
-    signIn, cancelSignIn, signOut, refreshAccount, post, backendConfig,
+    TEAM_AUTH, STATES, IMAGE_EXTENSION_ROUTES, configure, loadConfig, validateConfig, status, onChange,
+    start, signIn, cancelSignIn, signOut, refreshAccount, post, backendConfig, accountView,
     // offline tests
-    _test: { b64url, b64sha, randomB64, authorizeUrl, expiryOf, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S, reset: () => { S.session = null; S.attempt = null; S.cfg = undefined; S.message = ""; S.listeners = []; } },
+    _test: {
+        b64url, b64sha, randomB64, authorizeUrl, expiryOf, claimsOf, sessionFromRecord, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S,
+        reset: () => {
+            if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} }
+            Object.assign(S, { session: null, attempt: null, cfg: undefined, message: "", listeners: [], state: "initializing", validatedAt: 0, starting: null, timer: null, persistent: null, store: undefined });
+        },
+    },
 };
