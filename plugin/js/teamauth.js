@@ -134,6 +134,17 @@ function validateConfig(raw) {
     };
 }
 
+// start/poll go to the SAME auth-callback action on the direct Runtime host: the CDN host
+// (adobeio-static.net) replaces 403 answers such as "wrong confirmation code" with an HTML 503.
+// The browser keeps using callbackUrl (= the redirect URI registered in Developer Console).
+function relayUrl(cfg) {
+    try {
+        const u = new URL(cfg.callbackUrl);
+        if (/\.adobeio-static\.net$/.test(u.hostname)) u.hostname = u.hostname.replace(/\.adobeio-static\.net$/, ".adobeioruntime.net");
+        return u.toString();
+    } catch (e) { return cfg.callbackUrl; }
+}
+
 // opts.switchAccount → prompt=login (choose / re-enter an account). Otherwise no prompt: an existing
 // Adobe session in the browser completes the sign-in without typing.
 function authorizeUrl(cfg, state, challenge, opts) {
@@ -408,7 +419,8 @@ async function signIn(deps, opts) {
     try {
         const state = randomB64(d.rnd), verifier = randomB64(d.rnd), pollSecret = randomB64(d.rnd);
         const id = b64sha(state), pollHash = b64sha(pollSecret);
-        const started = await postJson(cfg.callbackUrl, { action: "start", id, pollHash }, null, f);
+        const relay = relayUrl(cfg);
+        const started = await postJson(relay, { action: "start", id, pollHash }, null, f);
         if (started.status !== 201) throw new Error("the sign-in service did not answer (HTTP " + started.status + ")");
         const opened = await (d.openExternal || ((u) => require("uxp").shell.openExternal(u, "Opens Adobe sign-in in your web browser.")))(authorizeUrl(cfg, state, b64sha(verifier), opts));
         if (opened) throw new Error("the browser could not be opened (" + String(opened).slice(0, 120) + ")");
@@ -430,7 +442,7 @@ async function signIn(deps, opts) {
             const sent = attempt.enteredCode;
             if (sent) body.confirm = sent;
             let p;
-            try { p = await postJson(cfg.callbackUrl, body, null, f); } catch (e) { continue; } // network blip: keep waiting
+            try { p = await postJson(relay, body, null, f); } catch (e) { continue; } // network blip: keep waiting
             if (sent && attempt.enteredCode === sent) attempt.enteredCode = null; // each typed code is sent once
             if (p.status === 404) throw new Error("the sign-in link expired — try again");
             if (p.status === 403 && p.json.status === "wrong-code") {
@@ -634,7 +646,7 @@ module.exports = {
     start, signIn, cancelSignIn, submitCode, signOut, refreshAccount, post, backendConfig, accountView,
     // offline tests
     _test: {
-        b64url, b64sha, randomB64, authorizeUrl, expiryOf, claimsOf, sessionFromRecord, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S,
+        b64url, b64sha, randomB64, authorizeUrl, relayUrl, expiryOf, claimsOf, sessionFromRecord, installImageExtensionAdapter, IMAGE_EXTENSION_BASE, state: S,
         reset: () => {
             if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} }
             Object.assign(S, { session: null, attempt: null, cfg: undefined, message: "", listeners: [], state: "initializing", validatedAt: 0, starting: null, timer: null, persistent: null, store: undefined });

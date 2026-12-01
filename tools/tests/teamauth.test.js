@@ -66,7 +66,7 @@ ta.configure({ sha256Hex });
         const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
         const fetch = async (url, init) => {
             log.all.push({ url, init });
-            if (url === GOOD.callbackUrl) {
+            if (url === GOOD.callbackUrl || url === GOOD.callbackUrl.replace('.adobeio-static.net', '.adobeioruntime.net')) {
                 const b = JSON.parse(init.body);
                 if (b.action === "start") { log.start = b; return res(201, { ok: true }); }
                 log.polls.push(b); polls++;
@@ -110,11 +110,13 @@ ta.configure({ sha256Hex });
     }
     ok(true, "whoami enabled true / false / null (unverifiable) kept distinct for the account line");
     current = w.deps.fetch; // back to the main fake world
+    const relayCalls = w.log.all.filter((r) => /auth-callback/.test(r.url)).map((r) => new URL(r.url).host);
+    ok(relayCalls.length > 0 && relayCalls.every((h) => h === "12345-test-stage.adobeioruntime.net") && new URL(opened.get("redirect_uri")).host === "12345-test-stage.adobeio-static.net", "start/poll go to the direct Runtime host (CDN hides 403s); the browser redirect stays the registered CDN URI");
     ok(w.log.start.id === T.b64sha(state), "attempt id = sha256(state) — the callback can find this attempt from Adobe's redirect");
     ok(w.log.start.pollHash === T.b64sha(pollSecret), "attempt bound to this plugin session: pollHash = sha256(pollSecret)");
     ok(opened.get("code_challenge") === T.b64sha(verifier), "PKCE: challenge in the browser, verifier only in the token exchange");
     ok(!w.log.opened.includes(pollSecret) && !w.log.opened.includes(verifier), "pollSecret and verifier never go through the browser");
-    const cbTraffic = w.log.all.filter((r) => r.url === GOOD.callbackUrl).map((r) => r.init.body).join(" ");
+    const cbTraffic = w.log.all.filter((r) => /auth-callback/.test(r.url)).map((r) => r.init.body).join(" ");
     ok(!cbTraffic.includes(verifier) && !cbTraffic.includes("USER.TOKEN.SIG"), "auth-callback never sees the verifier or the token");
     ok(w.log.token.form.get("grant_type") === "authorization_code" && w.log.token.form.get("code") === "AUTHCODE" && !w.log.token.form.has("client_secret"), "token exchange at IMS: code + verifier, no client secret");
     ok(w.log.api[0].headers.Authorization === "Bearer USER.TOKEN.SIG" && w.log.api[0].headers["x-gw-ims-org-id"] === GOOD.orgId && w.log.api[0].body.action === "whoami", "server check (whoami) with the token + Territory org header");

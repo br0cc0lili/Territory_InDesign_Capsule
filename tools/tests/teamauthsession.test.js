@@ -46,7 +46,7 @@ function world(opts) {
     let polls = 0, wrong = 0;
     log.confirms = [];
     const fetch = async (url, init) => {
-        if (url === CFG.callbackUrl) {
+        if (url === CFG.callbackUrl || url === CFG.callbackUrl.replace('.adobeio-static.net', '.adobeioruntime.net')) {
             const b = JSON.parse(init.body); if (b.action === "start") return res(201, { ok: true }); polls++;
             if (!o.confirmCode) return res(200, polls >= 1 ? { status: "done", code: "CODE" } : { status: "pending" });
             if (b.confirm === undefined) return res(200, { status: "confirm", tries: 3 });
