@@ -4,7 +4,7 @@
 |---|---|---|---|
 | 1 | Adobe IMS refuses `read_organizations` for SPA client `4b051c75…` (Adobe Express API beta) although Console lists it; effective scopes = openid, AdobeID, ee.express_api | `require-adobe-auth` validator rejects every Capsule sign-in → Capsule blocked | Adobe Support ticket (text below) **or** allowlist gateway (AUTH_ALLOWLIST.md) |
 | 2 | 14 Stage actions are gated only by the shared `x-plugin-key`; copies listed in SECURITY_REMEDIATION.md §2; no per-user identity or limits | Anyone with the key can spend Firefly / Workflow credits | Rotate at handover; never ship it; retire the shared-key path once Capsule auth works |
-| 3 | Deployed `territory-capsule/api` still pins the old (wrong, Server-to-Server) client id; deployed `auth-callback` lacks the confirmation-code fix | Phishing weakness live in principle (mitigated: kill switch paused, SPA In Development = beta users only) | Redeploy both from `auth/capsule-gateway` 5a55513 after approval — or delete the package until auth is solved |
+| 3 | Deployed `territory-capsule/api` still pins the old (wrong, Server-to-Server) client id. (`auth-callback` **fixed 2026-12-01**: redeployed alone from 5a55513 = v0.0.2 with the 6-digit confirmation code; live attack replay blocked, 12/12 checks) | sign-in through the gateway cannot work until `api` is redeployed | redeploy `territory-capsule/api` with the chosen auth path (approval) |
 | 4 | Live Capsule sign-in never completed (state machine, Secure Storage restore, confirmation code) | Unverified UX + keychain behaviour | Host test plan: `deploy-records/2026-12-01_AUTO_SIGNIN.md` (H1–H10) |
 | 5 | ~~Branches only on this Mac~~ — resolved 2026-12-01: all branches pushed to `br0cc0lili/Territory_InDesign_Capsule` | — | add the receiving developer as collaborator |
 | 6 | Template Geometry protection (record geometry at Generate, require Regenerate on change) — approved design, not implemented | Wrong placement if a template changes after Generate | Implement on top of `ui/editor-warnings` / `auth/team-signin` |
@@ -18,6 +18,7 @@
 | 14 | Client id `ac39e2e7…` (another project's S2S client id, not a secret) is in two unpushed commits | hygiene | accept or filter before push (MIGRATION_PLAN.md §2) |
 | 15 | The kill switch and access list only protect the `territory-capsule` gateway; the 14 shared-key actions have neither | paid-usage risk | SECURITY_REMEDIATION.md Phases 1–3 |
 
+| 16 | Through the CDN host (`adobeio-static.net`) a 403 "wrong confirmation code" answer arrives as an HTML 503, so the plugin (which polls `callbackUrl`) would show a generic error instead of "tries left" when a code is mistyped | UX only (security unaffected) | plugin: send `start`/`poll` to the direct Runtime host (`adobeioruntime.net`), keep `callbackUrl` as the redirect URI |
 ## Adobe Support request for issue #1 (send only with the owner's approval)
 > Org 02EB721D588146F90A495DB8@AdobeOrg, project "Territory Automation", workspace "Stage", OAuth Single-Page App client
 > `4b051c75452342aa9a1cb038ddf3cec4` (API: Adobe Express API - Firefly Services (beta)). Developer Console lists

@@ -44,7 +44,7 @@ or in any committed history (see MIGRATION_PLAN.md §2).
 | **Capsule** `com.bertelsmann.posterbatch.capsule` 1.3.0 | branch `auth/team-signin` @ `8e7f9c2`: Adobe sign-in, offline-tested, live sign-in never completed | **Release B: NO-GO** (blockers in RELEASE_CHECKLIST.md) |
 | Alternative sign-in | backend `auth/allowlist-gateway` @ `32cbfda`, plugin `auth/allowlist-signin` @ `71b6695` | offline + real-token checks passed; not deployed |
 | Stage backend (`territory-app` 16 + `territory-app-extension` 3 actions) | working; 14 actions gated only by the shared key | remediation plan: SECURITY_REMEDIATION.md |
-| Stage `territory-capsule` (`auth-callback`, `api`) | deployed from `02670ac`; **kill switch PAUSED** | keep paused |
+| Stage `territory-capsule` (`auth-callback`, `api`) | `api` from `02670ac`; `auth-callback` from `5a55513` (confirmation-code fix, 2026-12-01); **kill switch PAUSED** | keep paused |
 
 ## 4. Five rules that prevent most accidents
 1. Deploy only with package-qualified `--action` filters and a Runtime baseline before/after (RUNBOOK §1). **Never** run an unfiltered `aio app deploy`.
