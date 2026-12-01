@@ -1,6 +1,6 @@
 {
     "apiUrl": "https://44531-territoryautomation-stage.adobeioruntime.net/api/v1/web/territory-capsule/api",
     "callbackUrl": "https://44531-territoryautomation-stage.adobeio-static.net/api/v1/web/territory-capsule/auth-callback",
-    "imsClientId": "ac39e2e79f8e4edf980830aa0de1d51b",
+    "imsClientId": "4b051c75452342aa9a1cb038ddf3cec4",
     "orgId": "02EB721D588146F90A495DB8@AdobeOrg"
 }
