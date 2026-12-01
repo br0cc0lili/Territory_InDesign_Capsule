@@ -330,10 +330,12 @@ describe('op table and configuration', () => {
 describe('auth-callback', () => {
   const rnd = () => crypto.randomBytes(32).toString('base64url')
   const sha = (s) => crypto.createHash('sha256').update(s).digest('base64url')
-  const cb = (params, state) => callback.main(params, { settings: S, state })
+  const cb = (params, state, code) => callback.main(params, { settings: S, state, newConfirmCode: code ? () => code : undefined })
   function attempt () { const st = rnd(); const secret = rnd(); return { st, secret, id: sha(st), pollHash: sha(secret) } }
+  const refOf = (r) => new URL(r.headers.Location, 'https://x/').searchParams.get('ref')
+  const shownCode = async (redir, state) => { const pg = await cb({ __ow_method: 'get', result: 'confirm', ref: refOf(redir) }, state); const m = /font-weight:600[^>]*>(\d{3})&#8202;(\d{3})</.exec(pg.body); return m ? m[1] + m[2] : null }
 
-  test('full flow: start → Adobe redirect → clean redirect → one pickup by the session holder', async () => {
+  test('full flow: start → Adobe redirect → code shown in the browser → typed into the plugin → one pickup', async () => {
     const state = fakeState(); const a = attempt()
     expect((await cb({ __ow_method: 'post', action: 'start', id: a.id, pollHash: a.pollHash }, state)).statusCode).toBe(201)
     expect(state.puts[0][1]).toMatchObject({ ttl: 600, ifNotExists: true })
@@ -341,15 +343,86 @@ describe('auth-callback', () => {
 
     const g = await cb({ __ow_method: 'get', code: 'eyJ.code-123', state: a.st }, state)
     expect(g.statusCode).toBe(303)
-    expect(g.headers.Location).toBe('auth-callback?result=ok')
+    expect(g.headers.Location).toMatch(/^auth-callback\?result=confirm&ref=[A-Za-z0-9_-]{43}$/)
     expect(JSON.stringify(g)).not.toContain('code-123')
-    expect(state.puts[state.puts.length - 1][1]).toMatchObject({ ttl: 300, ifExists: true })
+    const k = await shownCode(g, state)
+    expect(k).toMatch(/^\d{6}$/)
+    const pg = await cb({ __ow_method: 'get', result: 'confirm', ref: refOf(g) }, state)
+    expect(pg.body).toMatch(/Enter this code in InDesign/)
+    expect(pg.body).toMatch(/Never share this code/)
+    expect(pg.headers['Content-Security-Policy']).toMatch(/default-src 'none'/)
 
     expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: rnd() }, state)).statusCode).toBe(403)
-    const p = await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret }, state)
+    const c = await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret }, state)
+    expect(c.body).toEqual({ status: 'confirm', tries: 3 }) // no code without the confirmation
+    const p = await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: k }, state)
     expect(p.body).toEqual({ status: 'done', code: 'eyJ.code-123' })
-    expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret }, state)).statusCode).toBe(404) // single use
+    expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: k }, state)).statusCode).toBe(404) // single use
+    expect((await cb({ __ow_method: 'get', result: 'confirm', ref: refOf(g) }, state)).body).toMatch(/expired/) // code page gone
     expect((await cb({ __ow_method: 'get', code: 'other', state: a.st }, state)).headers.Location).toMatch(/expired/)
+  })
+
+  describe('attacker-initiated sign-in (regression for the demonstrated attack)', () => {
+    async function phished (state, code) {
+      const attacker = attempt()
+      await cb({ __ow_method: 'post', action: 'start', id: attacker.id, pollHash: attacker.pollHash }, state) // anyone may start
+      const victimBrowser = await cb({ __ow_method: 'get', code: 'VICTIM_CODE', state: attacker.st }, state, code) // victim opens the link
+      return { attacker, victimBrowser }
+    }
+    test('the attacker who started the attempt never receives the victim\'s code without the browser-only confirmation', async () => {
+      const state = fakeState()
+      const { attacker } = await phished(state, '482913')
+      const r = await cb({ __ow_method: 'post', action: 'poll', id: attacker.id, pollSecret: attacker.secret }, state)
+      expect(r.body).toEqual({ status: 'confirm', tries: 3 })
+      expect(JSON.stringify(r)).not.toContain('VICTIM_CODE')
+      expect(JSON.stringify(r)).not.toContain('482913')
+    })
+    test('guessing: at most 3 tries, then the attempt (and the victim\'s code) is destroyed', async () => {
+      const state = fakeState()
+      const { attacker } = await phished(state, '482913')
+      const res = []
+      for (const g of ['000000', '111111', '222222', '482913']) res.push(await cb({ __ow_method: 'post', action: 'poll', id: attacker.id, pollSecret: attacker.secret, confirm: g }, state))
+      expect(res.map((r) => [r.statusCode, r.body.status, r.body.tries])).toEqual([[403, 'wrong-code', 2], [403, 'wrong-code', 1], [403, 'locked', undefined], [404, 'expired', undefined]])
+      expect(JSON.stringify(res)).not.toContain('VICTIM_CODE')
+      expect([...state.m.keys()].some((k) => k === 'capsule-auth.' + attacker.id || k.startsWith('capsule-auth-show.'))).toBe(false)
+    })
+    test('parallel guessing cannot exceed the limit (atomic try slots)', async () => {
+      const state = fakeState()
+      const { attacker } = await phished(state, '999999')
+      const guesses = Array.from({ length: 60 }, (_, i) => String(i).padStart(6, '0'))
+      const res = await Promise.all(guesses.map((g) => cb({ __ow_method: 'post', action: 'poll', id: attacker.id, pollSecret: attacker.secret, confirm: g }, state)))
+      const evaluated = res.filter((r) => r.body.status === 'wrong-code' || r.body.status === 'done').length
+      expect(evaluated).toBeLessThanOrEqual(3)
+      expect(res.some((r) => r.body.code)).toBe(false)
+    })
+    test('a browser click alone releases nothing: the confirmation page has no button or form, only the code', async () => {
+      const state = fakeState()
+      const { victimBrowser } = await phished(state, '482913')
+      const pg = await cb({ __ow_method: 'get', result: 'confirm', ref: refOf(victimBrowser) }, state)
+      expect(pg.body).not.toMatch(/<form|<button|<script|<input/i)
+      expect(pg.body).toMatch(/If you did not just click/)
+    })
+    test('the confirmation code is random per sign-in and never derived from request data', async () => {
+      const state = fakeState(); const codes = new Set()
+      for (let i = 0; i < 20; i++) { const a = attempt(); await cb({ __ow_method: 'post', action: 'start', id: a.id, pollHash: a.pollHash }, state); codes.add(await shownCode(await cb({ __ow_method: 'get', code: 'C' + i, state: a.st }, state), state)) }
+      expect(codes.size).toBeGreaterThan(15)
+      for (const c of codes) expect(c).toMatch(/^\d{6}$/)
+    })
+    test('the legitimate plugin: one wrong code is tolerated, the right one then works', async () => {
+      const state = fakeState(); const a = attempt()
+      await cb({ __ow_method: 'post', action: 'start', id: a.id, pollHash: a.pollHash }, state)
+      await cb({ __ow_method: 'get', code: 'MY_CODE', state: a.st }, state, '135790')
+      expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: '135791' }, state)).body).toMatchObject({ status: 'wrong-code', tries: 2 })
+      expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: '135790' }, state)).body).toEqual({ status: 'done', code: 'MY_CODE' })
+    })
+    test('confirmation code format is enforced; the code page needs a valid reference', async () => {
+      const state = fakeState(); const a = attempt()
+      await cb({ __ow_method: 'post', action: 'start', id: a.id, pollHash: a.pollHash }, state)
+      await cb({ __ow_method: 'get', code: 'X', state: a.st }, state, '123456')
+      for (const bad of ['12345', '1234567', 'abcdef', '12 456']) expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: bad }, state)).statusCode).toBe(400)
+      expect((await cb({ __ow_method: 'get', result: 'confirm', ref: 'nope' }, state)).body).toMatch(/expired/)
+      expect((await cb({ __ow_method: 'get', result: 'confirm', ref: rnd() }, state)).body).toMatch(/expired/)
+    })
   })
 
   test('callbacks for unknown attempts are not stored (no arbitrary writes)', async () => {
@@ -362,9 +435,10 @@ describe('auth-callback', () => {
   test('a second redirect cannot replace the first code', async () => {
     const state = fakeState(); const a = attempt()
     await cb({ __ow_method: 'post', action: 'start', id: a.id, pollHash: a.pollHash }, state)
-    await cb({ __ow_method: 'get', code: 'first', state: a.st }, state)
-    expect((await cb({ __ow_method: 'get', code: 'second', state: a.st }, state)).headers.Location).toMatch(/used/)
-    expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret }, state)).body.code).toBe('first')
+    await cb({ __ow_method: 'get', code: 'first', state: a.st }, state, '111111')
+    expect((await cb({ __ow_method: 'get', code: 'second', state: a.st }, state, '222222')).headers.Location).toMatch(/used/)
+    expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: '222222' }, state)).body.status).toBe('wrong-code')
+    expect((await cb({ __ow_method: 'post', action: 'poll', id: a.id, pollSecret: a.secret, confirm: '111111' }, state)).body.code).toBe('first')
   })
 
   test('start cannot overwrite an existing attempt (pollHash hijack)', async () => {

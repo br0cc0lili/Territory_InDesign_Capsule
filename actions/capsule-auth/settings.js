@@ -13,5 +13,6 @@ module.exports = {
   SPA_CLIENT_ID: '4b051c75452342aa9a1cb038ddf3cec4', // Territory Automation / Stage, OAuth Single-Page App (Adobe Express API beta; public, no secret)
   IMS_ENV: 'prod',
   AUTH_ATTEMPT_TTL: 600, // s: a sign-in attempt may wait this long for the browser
-  AUTH_CODE_TTL: 300 // s: a received code waits this long for the plugin's pickup
+  AUTH_CODE_TTL: 300, // s: a received code waits this long for the plugin's pickup
+  AUTH_CONFIRM_TRIES: 3 // wrong 6-digit confirmation codes allowed per attempt, then it is destroyed
 }
