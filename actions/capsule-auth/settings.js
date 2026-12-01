@@ -10,7 +10,7 @@
 */
 module.exports = {
   ORG_ID: '02EB721D588146F90A495DB8@AdobeOrg',
-  SPA_CLIENT_ID: 'ac39e2e79f8e4edf980830aa0de1d51b', // Stage workspace, OAuth Single-Page App (public, no secret)
+  SPA_CLIENT_ID: '4b051c75452342aa9a1cb038ddf3cec4', // Territory Automation / Stage, OAuth Single-Page App (Adobe Express API beta; public, no secret)
   IMS_ENV: 'prod',
   AUTH_ATTEMPT_TTL: 600, // s: a sign-in attempt may wait this long for the browser
   AUTH_CODE_TTL: 300 // s: a received code waits this long for the plugin's pickup
