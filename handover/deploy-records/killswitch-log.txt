@@ -1,2 +1,3 @@
 2026-12-01T10:28:15Z before: not set (enabled)
 2026-12-01T10:28:20Z set off (user-approved): PAUSED
+2026-12-01T12:40:29Z ON (final handover; approved by owner after security checks 10/10 + in-panel org checks)

@@ -11,7 +11,7 @@ Existing in-repo docs remain the reference for the user-facing plugin (`Territor
 InDesign (UXP panel)                       Adobe I/O Runtime (Stage namespace 44531-territoryautomation-stage)
  ├─ Original 1.0.1  ── offline only        ├─ territory-app            (16 actions, mostly shared-key gated)
  ├─ TEST plugin ── x-plugin-key ─────────► ├─ territory-app-extension  (3 actions, Image Extension via Workflow)
- └─ Capsule dev ── Adobe sign-in ────────► └─ territory-capsule        (auth-callback, api gateway; kill switch PAUSED)
+ └─ Capsule dev ── Adobe sign-in ────────► └─ territory-capsule        (auth-callback, api gateway; kill switch ENABLED)
                                                    │ include-ims-credentials (OAuth Server-to-Server, Firefly + Photoshop API)
                                                    ▼
                                     Adobe Firefly Services / Photoshop API / published Creative Workflows (Workflow Builder)
@@ -28,7 +28,7 @@ InDesign (UXP panel)                       Adobe I/O Runtime (Stage namespace 44
   - `team.config.json` — Capsule sign-in (public values: gateway URL, callback URL, SPA client id, org id).
     If present, the plugin uses Adobe sign-in and ignores `backend.config.json`.
   - `workflow.config.json` — public Workflow ids / Workflow Builder links.
-- Modules (branch `auth/team-signin`): `render.js` (generate/extend/export, 4.3k lines), `datamerge.js` (template
+- Modules (branch `release/capsule-1.3.0`): `render.js` (generate/extend/export, 4.3k lines), `datamerge.js` (template
   preparation), `matcher.js` (Excel row ↔ photo), `merge.js`, `templatetype.js` (DANIS/Service), `placement.js`,
   `subjectzone.js` (red subject frame), `capsule.js` (Capsule JSON subject data), `capsuleeditor.js` + `subjectpicker.js`
   (Subject & Layout editor), `capsulepaste.js`, `layoutgeometry.js`, `productgeometry.js`, `placementplan.js`
@@ -87,11 +87,23 @@ Workflow / node ids are inputs in `app.config.yaml` (public ids) — for the gat
   "STAGE PROTOTYPE" in code.
 - **Capsule sign-in (dev):** system browser + OAuth PKCE (SPA credential `4b051c75…`, Territory Automation / Stage) →
   `auth-callback` relay (state hash + poll secret, single use, 5/10-min TTL, **6-digit browser-only confirmation code**,
-  3 tries) → plugin exchanges the code at Adobe IMS → `api` gateway: Adobe validator (`require-adobe-auth`, needs
-  `read_organizations`) → `identity.js` (Territory org pinned, our client id, token type/expiry) → kill switch → existing
+  3 tries) → plugin exchanges the code at Adobe IMS (scopes `openid,AdobeID`) → `api` gateway: Adobe validator
+  (`require-adobe-auth`; accepts these tokens, verified live 2026-12-01) → `identity.js` (Territory org pinned, our client id, token type/expiry) → kill switch → existing
   action code with params rebuilt from scratch (no request can override server config; `__ims_env` pinned `prod`).
   Session cached in UXP Secure Storage, re-validated with `whoami` on every start; Reconnect after 24 h (no refresh tokens).
-- **Blocked:** Adobe IMS refuses `read_organizations` for the SPA client (OPEN_ISSUES #1). Alternative: AUTH_ALLOWLIST.md.
+- **Status: working on Stage since 2026-12-01** (deploy record `2026-12-01_DEPLOY-api-clientid-fix.md`). IMS refuses
+  `read_organizations` for the SPA client, but it is not needed. The allowlist alternative (AUTH_ALLOWLIST.md) stays
+  experimental and undeployed.
+
+### 5.1 Endpoints (Stage)
+| Endpoint | Method / body | Auth |
+|---|---|---|
+| `https://44531-territoryautomation-stage.adobeioruntime.net/api/v1/web/territory-capsule/api` | POST `{action, input}`; actions `whoami`, `subject-upload-url`, `capsule-detect`(-status), `capsule-place`(-status), `get-upload-url`, `extension-expand-image`, `extension-expand-status` | `Authorization: Bearer <user token>` + `x-gw-ims-org-id: 02EB721D588146F90A495DB8@AdobeOrg` |
+| `https://44531-territoryautomation-stage.adobeio-static.net/api/v1/web/territory-capsule/auth-callback` | GET = OAuth redirect URI (browser) | none (public relay) |
+| `https://44531-territoryautomation-stage.adobeioruntime.net/api/v1/web/territory-capsule/auth-callback` | POST `{action: "start"}` / `{action: "poll"}` (plugin) | state hash + poll secret |
+| `https://44531-territoryautomation-stage.adobeioruntime.net/api/v1/web/territory-app/<action>`, `…/territory-app-extension/<action>` | existing actions (TEST / main builds) | `x-plugin-key` (shared key) |
+
+`whoami` answers `{user, enabled, serverReady}` (`user` = first 8 hex of sha256(user id); `enabled` = kill switch).
 
 ## 6. Runtime configuration and State
 
@@ -103,6 +115,9 @@ Workflow / node ids are inputs in `app.config.yaml` (public ids) — for the gat
 - App Builder **Files**: `image-extension/uploads/…`, `subject/uploads/…`, Workflow job records (cleaned by the actions).
 
 ## 7. Development
+
+> Branch map and recommended starting points: **BRANCHES.md** (supersedes the table in §7.2, which records the
+> state before the GitHub migration).
 
 ### 7.1 Requirements
 macOS (only platform tested), InDesign 2026 (21.6, UXP 9.3), Adobe UXP Developer Tools, Node 20 (nvm), `@adobe/aio-cli`
@@ -131,7 +146,7 @@ aio app use                                # choose org "Bertelsmann - G+J - Ter
 npm test                                   # 10 suites, offline
 aio rt action list                         # read-only: must show the Stage actions
 ```
-Plugin: in the clone `git checkout auth/team-signin && node tools/tests/run.js`;
+Plugin: in the clone `git checkout release/capsule-1.3.0 && node tools/tests/run.js` (build/load: RELEASE_NOTES.md §3);
 load `plugin/manifest.json` in UXP Developer Tools (use a dev copy with its own plugin ID, never the Original's ID).
 
 ### 7.3b Earlier setup notes

@@ -1,21 +1,29 @@
-# Actions that require the owner's explicit approval (status 2026-12-01)
+# Actions that require the owner's explicit approval (status 2026-12-01, final)
 
-| # | Action | Why it needs approval | Document |
+## Done (approved by the owner)
+| Action | When | Record |
+|---|---|---|
+| Push all branches to `br0cc0lili/Territory_InDesign_Capsule` (no force) | 2026-12-01 | MIGRATION_PLAN.md, BRANCHES.md |
+| `auth-callback` security fix deployed (v0.0.2) | 2026-12-01 | deploy-records/2026-12-01_DEPLOY-auth-callback-fix.md |
+| `territory-capsule/api` client-id fix deployed (`__secured_api` v0.0.2) | 2026-12-01 | deploy-records/2026-12-01_DEPLOY-api-clientid-fix.md |
+| Kill switch **on** after the security checks | 2026-12-01 | deploy-records/killswitch-log.txt |
+| Final push: `release/capsule-1.3.0`, 5 reference tags, `handover` docs | 2026-12-01 | BRANCHES.md |
+| Not done (decision): history rewrite for client id `ac39e2e7…`; keep the repositories public | 2026-12-01 | MIGRATION_PLAN.md §2 |
+
+## Still require approval
+| # | Action | Why | Document |
 |---|---|---|---|
-| 1 | ~~Push all branches~~ — **done 2026-12-01** (approved): everything in `br0cc0lili/Territory_InDesign_Capsule` | — | MIGRATION_PLAN.md §3 |
-| 2 | ~~History rewrite for client id `ac39e2e7…`~~ — not done (pushed as-is; a public client id, no secret) | — | MIGRATION_PLAN.md §2 |
-| 3 | Invite the receiving developer as collaborator on `br0cc0lili/Territory_InDesign_Capsule`; later transfer the repository to a company organisation if wanted | access / ownership | HANDOVER_ACCEPTANCE.md |
-| 4 | Delete stray key copies (incl. `Territory_InDesign_Plugin 2.zip`) and confirm whether it was ever shared | data deletion | SECURITY_REMEDIATION.md Phase 0 |
-| 5 | Rotate `PLUGIN_SHARED_KEY` + scoped redeploy of the key-gated actions + update TEST | live change; breaks old copies | SECURITY_REMEDIATION.md Phase 1 |
-| 6 | Spend guard (kill switch + daily cap) on the shared-key path | code change + live redeploy | Phase 2 |
-| 7 | Retire the shared-key actions | live change | Phase 3 |
-| 8 | Rotate the Server-to-Server client secret at ownership change | credential change | RUNBOOK §6.5 |
-| 9 | Grant the receiving developer Developer role / project membership | access change | OWNERSHIP_AND_ACCESS.md |
-| 10 | Adobe support ticket for `read_organizations` on SPA client `4b051c75…` | external request in the company's name | OPEN_ISSUES #1 |
-| 11 | Independent security review + deploy of the allowlist gateway, seeding the access list | new authentication path | AUTH_ALLOWLIST.md |
-| 12 | Redeploy `territory-capsule` (real client id + confirmation-code fix) | live change | RELEASE_CHECKLIST B1 |
-| 13 | Turn the kill switch **on** | enables paid work through the gateway | RUNBOOK §2 |
-| 14 | Any paid Firefly / Workflow test run | costs credits | RELEASE_CHECKLIST B3 |
-| 15 | Release A distribution (managed package / pilot) | distribution | RELEASE_CHECKLIST A5 |
-| 16 | Merging any development branch into `main` | changes the stable line | RELEASE_CHECKLIST B4 |
-| 17 | InDesign host tests on a designer's machine (load/unload, restart) | risk to open documents | README §4 |
+| 1 | Any paid Firefly / Workflow test run (first gateway run: RELEASE_CHECKLIST B3) | costs credits | RELEASE_CHECKLIST B3 |
+| 2 | Any further Runtime deployment | live change | RUNBOOK §1 |
+| 3 | Turning the kill switch **off** is allowed at any time without approval (emergency). Turning it back on needs the product owner | spend control | RUNBOOK §2 |
+| 4 | Invite the receiving developer as collaborator; transfer the repository or make it private | access / ownership | HANDOVER_ACCEPTANCE.md |
+| 5 | Delete stray key copies (incl. `Territory_InDesign_Plugin 2.zip`) | data deletion | SECURITY_REMEDIATION.md Phase 0 |
+| 6 | Rotate `PLUGIN_SHARED_KEY` + scoped redeploy of the key-gated actions + update TEST | breaks old copies | SECURITY_REMEDIATION.md Phase 1 |
+| 7 | Spend cap / quota on the gateway and on the shared-key path | code + deploy | OPEN_ISSUES #1–2 |
+| 8 | Retire the shared-key actions | live change | SECURITY_REMEDIATION.md Phase 3 |
+| 9 | Rotate the Server-to-Server client secret at the ownership change | credential change | RUNBOOK §6.5 |
+| 10 | Grant the receiving developer the Developer role / project membership / SPA beta user | access change | OWNERSHIP_AND_ACCESS.md |
+| 11 | Independent security review + deploy of the allowlist gateway (only if ever needed) | new auth path | AUTH_ALLOWLIST.md |
+| 12 | Building / packaging / distributing Capsule 1.3.0; Release A distribution | distribution | RELEASE_CHECKLIST |
+| 13 | Merging any branch into `main`; deleting any branch | changes the stable line / history names | BRANCHES.md |
+| 14 | InDesign host tests on a designer's machine | risk to open documents | README §4 |

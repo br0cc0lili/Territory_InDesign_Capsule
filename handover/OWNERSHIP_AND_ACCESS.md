@@ -14,7 +14,8 @@
 - Production changes / any deployment to Runtime: the project's product owner + Adobe admin.
 - Paid Firefly usage and budgets (GenCreditsPool_Territory): budget owner (Admin Console license config).
 - Plugin distribution (Admin Console packages): IT / Adobe System Administrator.
-- User access to Capsule: product-profile admin (today) or allowlist admin (if adopted).
+- User access to Capsule: SPA credential beta users (Developer Console, while In Development) + Territory org membership.
+- Kill switch on (paid work allowed): product owner. Off (emergency): anyone with Stage access.
 
 ## Credentials — location (never the value) and transfer plan
 | Credential | Where it lives | Plan |
@@ -23,7 +24,7 @@
 | `PLUGIN_SHARED_KEY` | `.env`; TEST plugin `backend.config.json`; 2 plugin checkouts; 1 backup; `Territory_InDesign_Plugin 2.zip` (list: SECURITY_REMEDIATION.md §2) | Rotate at handover; delete stray copies |
 | Runtime namespace auth (`AIO_runtime_auth`) | `.env`, `.aio` | Re-issue/transfer with the project role; never share by chat/e-mail |
 | `SERVICE_API_KEY` (sample `publish-events`) | `.env` | Review whether still needed |
-| SPA client id `4b051c75…` | public (plugin `team.config.json`, gateway `settings.js`) | No secret; rename credential, manage beta users / production promotion |
+| SPA client id `4b051c75…` | public (plugin `team.config.json`, gateway `settings.js`) | No secret; **working since 2026-12-01**; rename credential, manage beta users / production promotion |
 | aio CLI login token | local aio config (per person) | Personal — each developer logs in themselves |
 
 ## Never commit

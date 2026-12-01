@@ -31,8 +31,13 @@ A full deploy syncs the whole project: it redeploys every action from the curren
 are not in that checkout's manifest (e.g. `territory-capsule` from a checkout without it), and it uploads web assets.
 
 ### 1.4 Rollback
-- Capsule: `node scripts/capsule-killswitch.js off` (instant) → if needed `aio rt action delete territory-capsule/api`,
-  `…/__secured_api`, `…/auth-callback`, then `aio rt package delete territory-capsule`.
+- Capsule: `node scripts/capsule-killswitch.js off` (instant) → code rollback by redeploying the previous commit
+  (`--action territory-capsule/api` / `--action territory-capsule/auth-callback`; versions and commits in
+  `deploy-records/`) → last resort `aio rt action delete territory-capsule/api`, `…/__secured_api`, `…/auth-callback`,
+  then `aio rt package delete territory-capsule`. None of this touches `territory-app` / `territory-app-extension`.
+- Deployed today (2026-12-01): `territory-capsule` from `5a55513` (tag `backend/stage-2026-12-01-territory-capsule`),
+  `territory-app` + `territory-app-extension` from `d4fac74` (tag `backend/stage-2026-12-01-territory-app`).
+  Reference fingerprint: `deploy-records/runtime-baseline-2026-12-01-final.json`.
 - Any action: check out the previously deployed commit (records in `<handover>/deploy-records/`) and run the same scoped deploy.
 
 ### 1.5 Post-deployment verification
@@ -40,9 +45,15 @@ Baseline diff (above); non-paid checks: `python3 -I <handover>/tools/postdeploy_
 gateway; Image Extension probe `expand-status {probe:true}` → engine `creative-workflow`, canvas 3999, tiling true;
 activation scan for tokens (should be 0).
 
-## 2. Pause and resume paid operations
+## 2. Emergency stop, pause and resume paid operations
 - Capsule gateway: `node scripts/capsule-killswitch.js status|off|on` (State key `capsule-cfg`; unreadable State =
-  fail-closed). **Current: PAUSED** (since 2026-12-01; log `<handover>/deploy-records/killswitch-log.txt`).
+  fail-closed). **Current: ENABLED** (since 2026-12-01 12:40 UTC; log `<handover>/deploy-records/killswitch-log.txt`).
+- **Emergency stop (anyone with Stage access, no approval needed):** from the backend checkout run
+  `node scripts/capsule-killswitch.js off`. Effective with the next request; running jobs can still be polled (read-only).
+  Signed-in panels show "Territory · Paused by the administrator". Turning it back **on** needs the product owner.
+  Log every change in `deploy-records/killswitch-log.txt`.
+- Stop one user: remove them from the SPA credential's beta users / the Territory org (§6.2); their token stays valid
+  for at most 24 h — use the kill switch if that is too long.
 - Shared-key actions (TEST plugin / main builds): no switch. To stop them: rotate `PLUGIN_SHARED_KEY` (§6.5) — every
   client using the old key stops working — or disable Image Extension with `EXTENSION_WORKFLOW_ID: ''` + scoped deploy.
 
@@ -50,7 +61,7 @@ activation scan for tokens (should be 0).
 | Symptom | Meaning / action |
 |---|---|
 | Browser stays white on `ims-na1.adobelogin.com/ims/authorize…` | IMS answered an error to a non-http redirect → wrong client id (e.g. a Server-to-Server id). Probe with throwaway values (AUTH_PLAN history) |
-| Error page "invalid_scope" at our callback | scope not granted to the client (current blocker: `read_organizations`) |
+| Error page "invalid_scope" at our callback | the plugin asked for a scope the client lacks (e.g. `read_organizations` — not needed; plugin 3eb2948 asks only `openid,AdobeID`) |
 | 401 "missing authorization header" | no token sent |
 | 401 "[ERR1202] User … does not belong…" | wrong org header / user not in org (Adobe validator) |
 | 403 "not issued to Poster Batch Capsule" | token from another client (e.g. aio CLI) |
@@ -85,9 +96,12 @@ tokens are never stored in failure records. Never paste activation records into 
 
 ## 6. Users, credentials, recovery
 ### 6.1 Authorised users (today)
-Shared key: whoever has a build with `backend.config.json`. Capsule (when unblocked): Adobe validator = Territory org +
-workspace product profiles; while the SPA credential is In Development only its **beta users** can sign in
-(Console → credential → beta users). Allowlist alternative: AUTH_ALLOWLIST.md.
+Shared key: whoever has a build with `backend.config.json`. Capsule (working since 2026-12-01): Adobe validator =
+Territory org member + token of client `4b051c75…`; while the SPA credential is In Development only its **beta users**
+can sign in (Developer Console → Territory Automation → Stage → OAuth Single-Page App credential → beta users). Paid work
+uses the workspace's Server-to-Server credential (Firefly API + Photoshop API, credits from GenCreditsPool_Territory);
+users never need their own Firefly entitlement. To change Firefly access: Admin Console product profile of the S2S
+credential (System Administrator). Allowlist alternative: AUTH_ALLOWLIST.md.
 ### 6.2 Revoking a user
 Shared key: rotate the key (affects everyone). Capsule: remove the user from the product profile / beta users
 (Admin/Developer Console); with the allowlist branch: `node scripts/capsule-users.js remove <id>`.

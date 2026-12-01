@@ -1,6 +1,9 @@
 # Alternative sign-in: Adobe OAuth (PKCE) + server-side access list
 
-Status: implemented and offline-tested on isolated branches, **not deployed**.
+Status: implemented and offline-tested on isolated branches, **not deployed — EXPERIMENTAL, not needed** (the standard
+gateway works since 2026-12-01: the validator accepts `openid,AdobeID` tokens). Kept only as an option, e.g. if access
+must be limited to named accounts. The plugin-side changes it introduced (`71b6695`, `3eb2948`) are part of
+`release/capsule-1.3.0`; only the backend branch `backend/auth/allowlist-gateway` is allowlist-specific.
 Backend `auth/allowlist-gateway` @ `32cbfda` (worktree `~/territory-app-allowlist`, from `auth/capsule-gateway` 5a55513).
 Plugin `auth/allowlist-signin` @ `71b6695` (worktree `Territory_InDesign_Plugin-allowlist`, from `auth/team-signin` 8e7f9c2).
 

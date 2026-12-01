@@ -51,23 +51,23 @@ Commit safety).
 
 ---
 
-## Release B — Full Capsule (Image Extension, Subject Detection, Placement, Adobe sign-in) — **NO-GO**
+## Release B — Full Capsule 1.3.0 (Image Extension, Subject Detection, Placement, Adobe sign-in) — **NOT YET** (sign-in done; B1 rest, B3–B6 open)
 **Owner:** receiving developer (engineering) + product owner (go/no-go) + Adobe System Administrator (credential, users,
 distribution) + budget owner (Firefly credits).
 **Approvals needed:** every deployment; turning the kill switch on; paid test runs; credential promotion; distribution.
 
 ### B1. Authentication (blocker)
-- [ ] Decide the path: (a) Adobe grants `read_organizations` to SPA client `4b051c75…` (support ticket, text in
-      OPEN_ISSUES #1) and keep `require-adobe-auth`; or (b) the allowlist gateway (AUTH_ALLOWLIST.md) after an independent
-      security review.
-- [ ] Redeploy `territory-capsule/api` + `auth-callback` from the chosen branch (scoped, baseline diff clean).
-- [ ] Live sign-in test in InDesign (dev ID): sign-in incl. 6-digit confirmation, `whoami` serverReady, close/reopen
-      restore, plugin reload restore, sign-out, reconnect, unauthorised account, kill switch off/on.
+- [x] Path decided: keep `require-adobe-auth`; `read_organizations` is not needed (plugin asks `openid,AdobeID`) — 2026-12-01.
+- [x] `territory-capsule/api` + `auth-callback` deployed from `5a55513` (scoped, baseline diff clean) — 2026-12-01.
+- [x] Live sign-in in InDesign (dev ID, build of `3eb2948`): sign-in incl. 6-digit code, `whoami` serverReady, org
+      enforcement, kill switch on → "Territory · Connected" — 2026-12-01.
+- [ ] Still to test live: close/reopen restore, plugin reload restore, sign-out, reconnect, unauthorised account,
+      kill switch off → "Paused" → on (deploy-records/2026-12-01_AUTO_SIGNIN.md H1–H10).
 - [ ] Credential: rename to "Poster Batch Capsule"; add designers as beta users or promote to production.
 
 ### B2. Permissions and access
-- [ ] Path (a): product profiles assigned to designers verified with a non-admin colleague. Path (b): access list seeded,
-      onboarding/removal procedure tested.
+- [ ] Designers added as beta users of the SPA credential (or credential promoted); verified with a non-admin colleague.
+- [ ] Spend cap / quota on the gateway before widening the user group (OPEN_ISSUES #2).
 - [ ] Shared-key remediation Phase 1–2 done (SECURITY_REMEDIATION.md); Phase 3 planned.
 
 ### B3. Paid Workflow validation (approved, disposable files, budget owner informed)
@@ -76,7 +76,8 @@ distribution) + budget owner (Firefly credits).
 
 ### B4. Product completeness
 - [ ] Template Geometry protection (approved design, not built) — OPEN_ISSUES #6.
-- [ ] Choose the release line (recommended `auth/team-signin` lineage) and merge it to `main` after review.
+- [x] Release line chosen: `release/capsule-1.3.0` (`3eb2948`, contains every feature branch — BRANCHES.md).
+- [ ] Merge it to `main` after review (approval).
 - [ ] Regression on real templates (DANIS + Service), Auto Text Color, Commit/Export safety.
 
 ### B5. Platform
@@ -84,6 +85,7 @@ distribution) + budget owner (Firefly credits).
 - [ ] Coexistence with Original 1.0.1 (separate plugin ID and storage; never the same output folder at the same time).
 
 ### B6. Build and distribution
-- [ ] Tagged commit; manifest id `com.bertelsmann.posterbatch.capsule`, version 1.3.0; `team.config.json` (public values);
+- [x] Tagged commit `capsule-1.3.0-stage-verified` (`3eb2948`). Build steps: RELEASE_NOTES.md §3.
+- [ ] Manifest id `com.bertelsmann.posterbatch.capsule`, version 1.3.0; `team.config.json` (public values);
       **no `backend.config.json`**; per-file checksums recorded; `.ccx` SHA-256.
 - [ ] Admin Console managed package to a pilot group first; rollback = kill switch off + remove package (Original stays).

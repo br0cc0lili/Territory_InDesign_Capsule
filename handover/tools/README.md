@@ -14,3 +14,5 @@ memory and never print values. Run backend-related scripts **from the backend ch
 | `fv-netblock.js`, `fv-netrestore.js` | Block / restore all network calls inside a loaded panel during offline host tests (run via `cdp.js` after the panel has initialised) |
 | `release-a-ccx.sha256`, `release-a-expected-files.sha256` | Release A verification (RELEASE_CHECKLIST.md) |
 | `coexistence-baselines/` | Checksums of the Original install/storage and TEST plugin/storage on the owner's Mac (proof they were never modified) |
+| `branch_audit.py` | Read-only branch audit of a mirror clone: `git clone --mirror <repo> a.git && python3 -I branch_audit.py a.git` → per branch: tip, commits not on any other branch ("uniq"), branches containing it. Use before deleting any branch (BRANCHES.md §5) |
+| `../deploy-records/runtime-baseline-2026-12-01-final.json` | Fingerprint after the final handover deploy (`__secured_api` 0.0.2, `auth-callback` 0.0.2, 19 existing actions unchanged) — compare with this one from now on |

@@ -1,30 +1,37 @@
-# Unresolved issues (ranked)
+# Unresolved issues (ranked, status 2026-12-01 final)
 
+## Security
 | # | Issue | Impact | Next step |
 |---|---|---|---|
-| 1 | Adobe IMS refuses `read_organizations` for SPA client `4b051c75…` (Adobe Express API beta) although Console lists it; effective scopes = openid, AdobeID, ee.express_api | `require-adobe-auth` validator rejects every Capsule sign-in → Capsule blocked | Adobe Support ticket (text below) **or** allowlist gateway (AUTH_ALLOWLIST.md) |
-| 2 | 14 Stage actions are gated only by the shared `x-plugin-key`; copies listed in SECURITY_REMEDIATION.md §2; no per-user identity or limits | Anyone with the key can spend Firefly / Workflow credits | Rotate at handover; never ship it; retire the shared-key path once Capsule auth works |
-| 3 | Deployed `territory-capsule/api` still pins the old (wrong, Server-to-Server) client id. (`auth-callback` **fixed 2026-12-01**: redeployed alone from 5a55513 = v0.0.2 with the 6-digit confirmation code; live attack replay blocked, 12/12 checks) | sign-in through the gateway cannot work until `api` is redeployed | redeploy `territory-capsule/api` with the chosen auth path (approval) |
-| 4 | Live Capsule sign-in never completed (state machine, Secure Storage restore, confirmation code) | Unverified UX + keychain behaviour | Host test plan: `deploy-records/2026-12-01_AUTO_SIGNIN.md` (H1–H10) |
-| 5 | ~~Branches only on this Mac~~ — resolved 2026-12-01: all branches pushed to `br0cc0lili/Territory_InDesign_Capsule` | — | add the receiving developer as collaborator |
-| 6 | Template Geometry protection (record geometry at Generate, require Regenerate on change) — approved design, not implemented | Wrong placement if a template changes after Generate | Implement on top of `ui/editor-warnings` / `auth/team-signin` |
-| 7 | Windows never tested (paths, NFC/NFD, file URLs, keychain → Credential Manager) | Unknown | Test before any Windows rollout |
-| 8 | Handover repository is under a personal account (`br0cc0lili`) | Ownership | optional later transfer to a company organisation (GitHub keeps history) |
-| 9 | Image Extension: faint seam addressed by `matchSeams` (deployed v0.0.4) — re-check on new templates | Quality | Visual QA |
-| 10 | Unmerged UI/integration branches (`ui/*`, `integration/seam-textcolor`, `review/textcolor-*`) — TEST runs ui/commit-ack 5d0bea2 | Branch sprawl | Decide the release line (recommended: `auth/team-signin` lineage) and archive the rest |
-| 11 | Express API (beta) credential: `ee.express_api` requestable from our client | Wider-than-needed scope available to a phished token | Ask Adobe for a minimal user-auth API; keep the confirmation code |
-| 12 | Workflow placement runs in shadow mode only | Feature not applied automatically | Product decision |
-| 13 | `HEX x Adobe/Territory_InDesign_Plugin 2.zip` contains `backend.config.json` with the current shared key | if it was ever shared, the key is exposed | confirm, delete, rotate (SECURITY_REMEDIATION.md) |
-| 14 | Client id `ac39e2e7…` (another project's S2S client id, not a secret) is in two unpushed commits | hygiene | accept or filter before push (MIGRATION_PLAN.md §2) |
-| 15 | The kill switch and access list only protect the `territory-capsule` gateway; the 14 shared-key actions have neither | paid-usage risk | SECURITY_REMEDIATION.md Phases 1–3 |
+| 1 | 14 Stage actions are gated only by the shared `x-plugin-key` (copies: SECURITY_REMEDIATION.md §2). No per-user identity, no limits, no kill switch | Anyone with the key can spend Firefly / Workflow credits | Rotate the key (SECURITY_REMEDIATION Phase 1, needs approval); never ship it; retire the shared-key path (Phase 3) |
+| 2 | Kill switch is **ENABLED** and the gateway has **no daily spend cap or rate limit** | Every beta user of the SPA credential who is in the Territory org can start paid work without limits | Add a spend cap/quota before widening the user group; keep the beta-user list small; use the kill switch for emergencies |
+| 3 | `HEX x Adobe/Territory_InDesign_Plugin 2.zip` contains `backend.config.json` with the current shared key | If it was ever shared, the key is exposed | Confirm, delete, rotate (SECURITY_REMEDIATION Phase 0–1, approval) |
+| 4 | The SPA credential is an Adobe Express API (beta) credential; `ee.express_api` can be requested by our client | A phished token could have a wider scope than needed | Ask Adobe for a minimal user-authentication credential; the confirmation code stays |
+| 5 | The GitHub repository `br0cc0lili/Territory_InDesign_Capsule` is **public** (owner's decision). It contains no secrets (verified), but code and public ids are visible | Information exposure | Make it private or transfer it to a company organisation after the handover |
+| 6 | Through the CDN host (`adobeio-static.net`), 403 answers arrive as HTML 503s | UX only; the plugin already uses the Runtime host for API, start and poll | none (documented) |
 
-| 16 | Through the CDN host (`adobeio-static.net`) a 403 "wrong confirmation code" answer arrives as an HTML 503, so the plugin (which polls `callbackUrl`) would show a generic error instead of "tries left" when a code is mistyped | UX only (security unaffected) | plugin: send `start`/`poll` to the direct Runtime host (`adobeioruntime.net`), keep `callbackUrl` as the redirect URI |
-## Adobe Support request for issue #1 (send only with the owner's approval)
-> Org 02EB721D588146F90A495DB8@AdobeOrg, project "Territory Automation", workspace "Stage", OAuth Single-Page App client
-> `4b051c75452342aa9a1cb038ddf3cec4` (API: Adobe Express API - Firefly Services (beta)). Developer Console lists
-> `read_organizations` among the credential's scopes ("all scopes are available by default and can't be deselected"), but
-> `https://ims-na1.adobelogin.com/ims/authorize/v2` returns `error=invalid_scope` whenever `read_organizations` is requested;
-> only `openid`, `AdobeID` and `ee.express_api` are accepted (v2 and v3). We need `read_organizations` for an App Builder web
-> action protected with `require-adobe-auth`. Please grant it to this client, or tell us which user-authentication API
-> provides it for Single-Page App credentials in our organisation (I/O Management API is offered to us only as
-> Server-to-Server).
+## Release blockers (Capsule 1.3.0)
+| # | Issue | Next step |
+|---|---|---|
+| 7 | **No paid operation has ever run through the gateway** (Detect, Workflow placement, Image Extension) | RELEASE_CHECKLIST B3: one approved run each, on disposable files |
+| 8 | The SPA credential is **In Development**: only beta users can sign in | Add the designers as beta users, or have it promoted (Adobe admin) |
+| 9 | Restore and other sign-in UX paths not yet checked live: close/reopen restore, plugin reload restore, sign-out, reconnect after 24 h, a non-member account, panel behaviour after kill switch off/on | Host test plan `deploy-records/2026-12-01_AUTO_SIGNIN.md` (H1–H10) |
+| 10 | Windows never tested (paths, NFC/NFD, file URLs, Secure Storage → Credential Manager) | Test before any Windows rollout |
+| 11 | No `.ccx` built yet; no managed package; the credential is still named "Project 1796121784254A" | RELEASE_CHECKLIST B6; rename the credential to "Poster Batch Capsule" |
+| 12 | Template Geometry protection (record geometry at Generate, require Regenerate on change): approved design, not implemented | Implement on `release/capsule-1.3.0` |
+
+## Product / housekeeping
+| # | Issue | Next step |
+|---|---|---|
+| 13 | Workflow placement runs in shadow mode only | Product decision |
+| 14 | Image Extension faint-seam fix (`matchSeams`, v0.0.4): re-check on new templates | Visual QA |
+| 15 | 41 branches; 29 are archived (fully contained elsewhere) | BRANCHES.md §5: delete later, after a re-audit |
+| 16 | Repository under a personal account (`br0cc0lili`) | Optional transfer to a company organisation (history is kept) |
+
+## Resolved on 2026-12-01
+- Live Capsule sign-in **works**. Our client does not need `read_organizations`: Adobe's validator accepts `openid,AdobeID`
+  tokens (verified live). The earlier Adobe Support ticket draft is no longer needed.
+- Deployed `api` used the wrong client id → redeployed from `5a55513` (`__secured_api` v0.0.2).
+- `auth-callback` code-pickup weakness → fixed (v0.0.2, 6-digit confirmation code).
+- All branches are on GitHub, and the fresh-clone verification passed.
+- Client id `ac39e2e7…` in history: accepted (a public id, not a secret).

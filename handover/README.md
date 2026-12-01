@@ -1,54 +1,83 @@
-# Territory InDesign Plugin — Handover (start here)
+# Territory InDesign Plugin: Handover (start here)
 
-Prepared 2026-12-01 for the receiving developer. Nothing here was deployed, packaged or distributed.
+Final handover: **2026-12-01**. Code is frozen as of this date. After the final Stage deploy, nothing was packaged or
+distributed and no further deployments were made.
 
-**Everything is in one GitHub repository: https://github.com/br0cc0lili/Territory_InDesign_Capsule** — this documentation is on branch
-[`handover`](https://github.com/br0cc0lili/Territory_InDesign_Capsule/tree/handover/handover); branch map in `MIGRATION_PLAN.md` §3.
-Secret **values** never appear in this package — only where they live. Verified: 0 secret values in any file here
-or in any committed history (see MIGRATION_PLAN.md §2).
+**Everything is in one GitHub repository: https://github.com/br0cc0lili/Territory_InDesign_Capsule**
+- This documentation is on branch [`handover`](https://github.com/br0cc0lili/Territory_InDesign_Capsule/tree/handover/handover).
+- Branch map and recommended starting points: **`BRANCHES.md`**.
+
+Secret **values** never appear in this package, only where they live. Verified on 2026-12-01: 0 secret values in any file
+here or in any object of the GitHub repository (fresh-clone scan).
+
+## 0. Final state at a glance (2026-12-01)
+| Item | State |
+|---|---|
+| Stage gateway `territory-capsule` | `api` = Adobe validator (app-registry) → `__secured_api` **v0.0.2**; `auth-callback` **v0.0.2**; both from backend `5a55513` |
+| Existing Stage actions (`territory-app` 16, `territory-app-extension` 3) | unchanged (code `d4fac74`); byte-identical to the baseline taken before the deploy |
+| Adobe sign-in (Capsule) | **works**: live sign-in, 6-digit code, `whoami` 200, org enforcement verified |
+| Kill switch (`capsule-cfg`) | **ENABLED** (since 2026-12-01 12:40 UTC). Stop: `node scripts/capsule-killswitch.js off` |
+| Panel | "Territory · Connected" (dev-ID build of `3eb2948`) |
+| Paid Firefly / Workflow through the gateway | **never run** (not approved). First task for the next developer |
+| Allowlist gateway | experimental, isolated, not deployed |
+| Original 1.0.1 / TEST plugin | unchanged (checksums verified 2026-12-01) |
 
 ## 1. Read in this order
 | # | Document | Purpose |
 |---|---|---|
-| 1 | **this README** | what exists, what is stable, where everything is |
-| 2 | `HANDOVER_ACCEPTANCE.md` | the checklist you work through; handover is complete when every box is ticked |
-| 3 | `OWNERSHIP_AND_ACCESS.md` | accounts / roles / credentials you need, and who approves what |
-| 4 | `MIGRATION_PLAN.md` | where every project/branch is on GitHub, how to clone it, backup verification |
-| 5 | `TECHNICAL.md` | architecture, code map, backend actions, pipelines, setup, tests, build |
-| 6 | `RUNBOOK.md` | deploy / roll back safely, kill switch, users, logs, troubleshooting, credential rotation |
-| 7 | `SECURITY_REMEDIATION.md` | plan for the shared `x-plugin-key` on the paid Stage actions |
-| 8 | `RELEASE_CHECKLIST.md` | Release A (Original 1.0.1) and Release B (Capsule) |
-| 9 | `AUTH_ALLOWLIST.md` | alternative sign-in (Adobe OAuth + access list) — isolated branches |
+| 1 | **this README** | what exists, what is stable, where everything is, what to do next |
+| 2 | `RELEASE_NOTES.md` | Capsule 1.3.0 contents, **deployed Stage versions**, OAuth configuration, how to build and load |
+| 3 | `BRANCHES.md` | branch map: recommended / experimental / archived / deletable later |
+| 4 | `HANDOVER_ACCEPTANCE.md` | the checklist you work through; the handover is complete when every box is ticked |
+| 5 | `OWNERSHIP_AND_ACCESS.md` | accounts, roles and credentials you need, and who approves what |
+| 6 | `RUNBOOK.md` | deploy and roll back safely, **emergency stop**, users, logs, troubleshooting, credential rotation |
+| 7 | `TECHNICAL.md` | architecture, code map, backend actions and endpoints, pipelines, setup, tests |
+| 8 | `SECURITY_REMEDIATION.md` | plan for the shared `x-plugin-key` on the paid Stage actions |
+| 9 | `RELEASE_CHECKLIST.md` | Release A (Original 1.0.1) and Release B (Capsule) |
 | 10 | `OPEN_ISSUES.md`, `APPROVALS.md` | what is unresolved; what needs the owner's approval |
-| — | `tools/` | operational scripts the runbook uses (see `tools/README.md`) |
-| — | `stashes/` | three uncommitted stashes of the plugin repo, exported as patches |
+| 11 | `AUTH_ALLOWLIST.md`, `MIGRATION_PLAN.md` | the experimental alternative sign-in; repository layout and backups |
+| — | `tools/`, `deploy-records/`, `stashes/` | operational scripts; the deploy history with baselines; exported stashes |
 
 ## 2. Existing in-repo documentation (not duplicated here)
-| Topic | Where (repo · branch · path) |
+| Topic | Where (branch · path) |
 |---|---|
-| User guide, install guide (Original line) | Plugin repo · `main` · `docs/USER_GUIDE.md`, `docs/INSTALL_GUIDE.md`, `README.md` |
-| Plugin architecture (modules, state, template contract, UXP workarounds, tech debt) | Plugin repo · `auth/team-signin` · `docs/ARCHITECTURE.md` |
-| Image Extension through the Creative Workflow (canvas gate, tiling, timeouts, rollback) | Plugin repo · `auth/team-signin` · `docs/IMAGE_EXTENSION_WORKFLOW.md` |
-| Capsule subject data and the Subject Placement editor | Plugin repo · `auth/team-signin` · `docs/CAPSULE_SUBJECT_PLACEMENT.md` |
-| Workflow placement (Execute Script contract, shadow mode, backend contract, Phase G) | Plugin repo · `auth/team-signin` · `docs/WORKFLOW_PLACEMENT.md`, `docs/PRODUCTION_READINESS.md`, `docs/LAYOUT_GEOMETRY.md` |
-| Phase G handoff (branch lineage up to 2026-11-18) | Plugin repo · `auth/team-signin` · `docs/HANDOFF_PHASE_G.md` |
-| App Builder basics (setup, local dev, `.env`) | Backend repo · `main` · `README.md` |
-| Workflow custom nodes (separate project) | `Territory_Production_Workflow` · `README.md` |
+| User guide, install guide (Original line) | `main` · `docs/USER_GUIDE.md`, `docs/INSTALL_GUIDE.md`, `README.md` |
+| Plugin architecture | `release/capsule-1.3.0` · `docs/ARCHITECTURE.md` |
+| Image Extension through the Creative Workflow | `release/capsule-1.3.0` · `docs/IMAGE_EXTENSION_WORKFLOW.md` |
+| Capsule subject data, Subject Placement editor | `release/capsule-1.3.0` · `docs/CAPSULE_SUBJECT_PLACEMENT.md` |
+| Workflow placement, Phase G | `release/capsule-1.3.0` · `docs/WORKFLOW_PLACEMENT.md`, `docs/PRODUCTION_READINESS.md`, `docs/LAYOUT_GEOMETRY.md`, `docs/HANDOFF_PHASE_G.md` |
+| App Builder basics | `backend/auth/capsule-gateway` · `README.md` |
+| Workflow custom nodes | `production-workflow/integration/workflow-nodes` · `README.md` |
 
-## 3. What exists (status 2026-12-01)
+## 3. What exists
 | Item | State | Verdict |
 |---|---|---|
-| **Original** "Poster Batch Generator" `com.bertelsmann.posterbatch` **1.0.1** | Offline plugin (no network, no backend, no credentials). Installed via Creative Cloud. Source commit **`340d841`**; the existing package `~/Downloads/PosterBatchGenerator_1.0.1.ccx` (SHA-256 `ac248e76…`, 10 files) is byte-identical to that commit and to the installed copy | **Release A: GO** (macOS; Windows untested) |
-| **TEST** plugin `…capsuletest` (`Territory_Capsule_TEST_Plugin/`, UDT developer load) | Full Capsule feature set, host-tested; code = `ui/commit-ack` @ `5d0bea2`; uses the **shared key** | NO-GO for distribution |
-| `main` 1.2.5 builds | use the shared key (`backend.config.json`) | NO-GO for distribution |
-| **Capsule** `com.bertelsmann.posterbatch.capsule` 1.3.0 | branch `auth/team-signin` @ `8e7f9c2`: Adobe sign-in, offline-tested, live sign-in never completed | **Release B: NO-GO** (blockers in RELEASE_CHECKLIST.md) |
-| Alternative sign-in | backend `auth/allowlist-gateway` @ `32cbfda`, plugin `auth/allowlist-signin` @ `71b6695` | offline + real-token checks passed; not deployed |
-| Stage backend (`territory-app` 16 + `territory-app-extension` 3 actions) | working; 14 actions gated only by the shared key | remediation plan: SECURITY_REMEDIATION.md |
-| Stage `territory-capsule` (`auth-callback`, `api`) | `api` from `02670ac`; `auth-callback` from `5a55513` (confirmation-code fix, 2026-12-01); **kill switch PAUSED** | keep paused |
+| **Original** "Poster Batch Generator" `com.bertelsmann.posterbatch` **1.0.1** | Offline plugin. Source tag `original-1.0.1` (`340d841`); `~/Downloads/PosterBatchGenerator_1.0.1.ccx` (SHA-256 `ac248e76…`) is byte-identical | **Release A: GO** (macOS; Windows untested) |
+| **TEST** plugin `…capsuletest` | Full feature set, code tag `test-plugin-5d0bea2`; uses the **shared key** | internal testing only; NO-GO for distribution |
+| **Capsule 1.3.0** `com.bertelsmann.posterbatch.capsule` | `release/capsule-1.3.0` @ `3eb2948`: every feature plus Adobe sign-in; live sign-in verified on Stage | **Release B: NOT YET**: no paid gateway run yet; the SPA credential is "In Development" (beta users only); Windows untested (RELEASE_CHECKLIST) |
+| Stage backend | see §0 | 14 shared-key actions still open → SECURITY_REMEDIATION.md |
 
 ## 4. Five rules that prevent most accidents
-1. Deploy only with package-qualified `--action` filters and a Runtime baseline before/after (RUNBOOK §1). **Never** run an unfiltered `aio app deploy`.
-2. Never ship `backend.config.json` (shared key) in a `.ccx` or zip.
+1. Deploy only with package-qualified `--action` filters and a Runtime baseline before and after (RUNBOOK §1).
+   **Never** run an unfiltered `aio app deploy`.
+2. Never ship `backend.config.json` (the shared key) in a `.ccx` or zip.
 3. Never edit the six modules embedded in the published placement Workflow script (TECHNICAL §2).
-4. InDesign host tests: designer's documents saved/closed first; check `modal state`; never force-quit with unsaved work.
-5. Paid Firefly / Workflow runs only with explicit approval, on disposable test files; stop everything with the kill switch (RUNBOOK §2).
+4. InDesign host tests: save or close the designer's documents first, check `modal state`, never force-quit with unsaved work.
+5. Paid Firefly / Workflow runs only with explicit approval and on disposable test files. Stop everything with the kill switch
+   (RUNBOOK §2).
+
+## 5. How to continue independently (next developer)
+1. Get access (OWNERSHIP_AND_ACCESS.md):
+   - GitHub collaborator;
+   - Adobe Developer role plus membership of the Territory Automation project;
+   - beta user of the SPA credential.
+2. Clone, check out `release/capsule-1.3.0` and `backend/auth/capsule-gateway`, then run both test suites
+   (RELEASE_NOTES.md §3, TECHNICAL §7).
+3. `aio app use` → Stage, then run the read-only checks:
+   - `runtime-baseline.js`: compare with `deploy-records/runtime-baseline-2026-12-01-final.json`;
+   - `capsule-killswitch.js status`.
+4. Build the dev copy of Capsule 1.3.0 (RELEASE_NOTES.md §3), sign in, and expect "Territory · Connected".
+5. **Ask the budget owner for approval**, then run the first paid validation (RELEASE_CHECKLIST B3) on disposable files:
+   one Detect, one Workflow placement, one Image Extension.
+6. Decide the security items in OPEN_ISSUES (shared-key rotation, spend cap) and the release items in RELEASE_CHECKLIST B.
+7. If anything looks wrong, run `node scripts/capsule-killswitch.js off` first, then investigate (RUNBOOK §2).

@@ -1,0 +1,1027 @@
+{
+  "capturedAt": "2026-12-01T12:30:17.731Z",
+  "actionCount": 22,
+  "actions": {
+    "territory-capsule/auth-callback": {
+      "version": "0.0.2",
+      "updated": 1796127192443,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "42dc16dc0cbc8d868dc9d878f4e779620de67f9645949a2832189352a9f27501",
+      "parameterNames": [],
+      "parametersSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "territory-capsule/api": {
+      "version": "0.0.1",
+      "updated": 1796071494930,
+      "kind": "sequence",
+      "codeSha256": null,
+      "components": [
+        "/adobeio/shared-validators-v1/app-registry",
+        "/44531-territoryautomation-stage/territory-capsule/__secured_api"
+      ],
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "48f0d2789beda213d9110b819fefe3be81a5dca70d9eab5e1f3bf920ed394be6",
+      "parameterNames": [
+        {
+          "key": "_actions",
+          "init": false
+        }
+      ],
+      "parametersSha256": "d19d840289567e4257326c31f197b16a703be8ac68e5095ab976e6068ccf72b8"
+    },
+    "territory-capsule/__secured_api": {
+      "version": "0.0.1",
+      "updated": 1796071492128,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 2048,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "include-ims-credentials",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "a24b922fd47bcb903bf8ec9b4a92d9f70df63f087b7ae5504afaed375c4fdb3d",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        }
+      ],
+      "parametersSha256": "e03c43ca4b521cf8e86816726777758f7f9de682700771b6f9a2cd3da89aa4f9"
+    },
+    "territory-app-extension/expand-status": {
+      "version": "0.0.4",
+      "updated": 1795689205184,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 2048,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_BASE_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_CANVAS_HEIGHT",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_CANVAS_WIDTH",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_EMPTY_PROMPT",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_MASK_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_MAX_JOB_MINUTES",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_OUTPUT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_PROMPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "329b97669b02a3d75165563b9e157473fd2546dc0f12c91ef5a8414c3c28a90d"
+    },
+    "territory-app-extension/expand-image": {
+      "version": "0.0.4",
+      "updated": 1795689200527,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 2048,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_BASE_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_CANVAS_HEIGHT",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_CANVAS_WIDTH",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_EMPTY_PROMPT",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_MASK_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_MAX_JOB_MINUTES",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_OUTPUT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_PROMPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "EXTENSION_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "ff121e77fd16c5ed2b1de965cda4e18916dff5da5ee8990c85dcab2491739324"
+    },
+    "territory-app-extension/get-upload-url": {
+      "version": "0.0.1",
+      "updated": 1795106268193,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "42dc16dc0cbc8d868dc9d878f4e779620de67f9645949a2832189352a9f27501",
+      "parameterNames": [
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "f0f1e30e7e878a02d74d7c6d9cdd58aa7ad1d0e12259ab929838c043d74f1852"
+    },
+    "territory-app/capsule-place-status": {
+      "version": "0.0.2",
+      "updated": 1795025157060,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_IMAGE_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_SCRIPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_TEXT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "0ef851cc800d75616d3fcc9bd0840644f538b40ffb287b85dc79f72c3e2c44da"
+    },
+    "territory-app/capsule-place": {
+      "version": "0.0.2",
+      "updated": 1795025154547,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_IMAGE_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_SCRIPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_TEXT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "PLACEMENT_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "5bb08b342c3408623402887c9aa5fa2d7920efb0168c6639111e09cf3895feff"
+    },
+    "territory-app/capsule-detect-status": {
+      "version": "0.0.1",
+      "updated": 1795003694793,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_DETECT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_INPUT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_SCRIPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "32ddd3acbcbd2dc33bd7ef2f2fa93373389a685c93c56f53dd4c3bdd78edee65"
+    },
+    "territory-app/capsule-detect": {
+      "version": "0.0.1",
+      "updated": 1795003691868,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_DETECT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_INPUT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_SCRIPT_NODE_ID",
+          "init": false
+        },
+        {
+          "key": "CAPSULE_WORKFLOW_ID",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "57fbdca430c799670ce95b23299a769774e5b653029d0e11b5b6468292d91f0e"
+    },
+    "territory-app/workflow-image-url": {
+      "version": "0.0.1",
+      "updated": 1795002230725,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "42dc16dc0cbc8d868dc9d878f4e779620de67f9645949a2832189352a9f27501",
+      "parameterNames": [
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "0e33cd7faf856bb0651a71a1ede85197e37748cfc0f1676d58c10d00ec78bb96"
+    },
+    "territory-app/subject-status": {
+      "version": "0.0.1",
+      "updated": 1792492534931,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "27bd258fa149ce2ca2862ac00f3e8f06df195daaf47a8dc1ca8dd1644345130f"
+    },
+    "territory-app/subject-mask": {
+      "version": "0.0.1",
+      "updated": 1792492529435,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 1024,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "f5a9742be4552b7546c09e3c777353ad8f8996b2cc72d3eb23249495e00fee53"
+    },
+    "territory-app/subject-upload-url": {
+      "version": "0.0.1",
+      "updated": 1792492524445,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "42dc16dc0cbc8d868dc9d878f4e779620de67f9645949a2832189352a9f27501",
+      "parameterNames": [
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "9a61e04f23c30a9cfb40ac4dc9282b85c026801647c8d5be993719a6439731c4"
+    },
+    "territory-app/expand-image": {
+      "version": "0.0.4",
+      "updated": 1792071321483,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 1024,
+        "timeout": 120000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "2ae2763e749fa7fc21e4121a388c50f9350256878ee22a8125e246ea8e11e0cd"
+    },
+    "territory-app/expand-status": {
+      "version": "0.0.3",
+      "updated": 1792065923181,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "716bbc7550490238bcee64939ddbff92bd9a64e0477747ab84dedf97c2a71597"
+    },
+    "territory-app/__secured_publish-events": {
+      "version": "0.0.2",
+      "updated": 1792064239757,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "c8d647f88cac954150c4e44ab4ae4f5675721cc79c31c575abdd81321b453280",
+      "parameterNames": [
+        {
+          "key": "apiKey",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        }
+      ],
+      "parametersSha256": "402307949622c5ce8d8cde52c18e1e78d1690069a99eb740ecf03cec5e49defc"
+    },
+    "territory-app/__secured_generate-asset": {
+      "version": "0.0.2",
+      "updated": 1792064235397,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "c8d647f88cac954150c4e44ab4ae4f5675721cc79c31c575abdd81321b453280",
+      "parameterNames": [
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        }
+      ],
+      "parametersSha256": "96afced325028d08b8f6516aa2e8c29351c82f5a452850bb8dd2d5c5223957db"
+    },
+    "territory-app/firefly-auth-check": {
+      "version": "0.0.2",
+      "updated": 1792064231220,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "include-ims-credentials",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "fd027eda4ede77c71ad71173c5367d64995c185bacba126848ef399e4f9e5d38",
+      "parameterNames": [
+        {
+          "key": "__ims_env",
+          "init": false
+        },
+        {
+          "key": "__ims_oauth_s2s",
+          "init": false
+        },
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "9ce8d86882ff3420391aebe38fd5a8ef2712fe16c3d0e546b54e63e55a58ff4a"
+    },
+    "territory-app/get-upload-url": {
+      "version": "0.0.2",
+      "updated": 1792064215659,
+      "kind": "nodejs:22",
+      "binary": true,
+      "codeSha256": null,
+      "components": null,
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "final",
+        "raw-http",
+        "require-adobe-auth",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "42dc16dc0cbc8d868dc9d878f4e779620de67f9645949a2832189352a9f27501",
+      "parameterNames": [
+        {
+          "key": "LOG_LEVEL",
+          "init": false
+        },
+        {
+          "key": "PLUGIN_SHARED_KEY",
+          "init": false
+        }
+      ],
+      "parametersSha256": "d58c60ea87c9579cf936557c9daab728a1b974841a2375b999702d0b1b65e6f3"
+    },
+    "territory-app/publish-events": {
+      "version": "0.0.1",
+      "updated": 1792064101359,
+      "kind": "sequence",
+      "codeSha256": null,
+      "components": [
+        "/adobeio/shared-validators-v1/app-registry",
+        "/44531-territoryautomation-stage/territory-app/__secured_publish-events"
+      ],
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "48f0d2789beda213d9110b819fefe3be81a5dca70d9eab5e1f3bf920ed394be6",
+      "parameterNames": [
+        {
+          "key": "_actions",
+          "init": false
+        }
+      ],
+      "parametersSha256": "76d64e4b1d6c4450ab03d83792888e339fbd22d4583f7219e40cff943d3b732c"
+    },
+    "territory-app/generate-asset": {
+      "version": "0.0.1",
+      "updated": 1792064100469,
+      "kind": "sequence",
+      "codeSha256": null,
+      "components": [
+        "/adobeio/shared-validators-v1/app-registry",
+        "/44531-territoryautomation-stage/territory-app/__secured_generate-asset"
+      ],
+      "limits": {
+        "concurrency": 200,
+        "logs": 10,
+        "memory": 256,
+        "timeout": 60000
+      },
+      "annotationNames": [
+        "exec",
+        "raw-http",
+        "web-export",
+        "whisk-managed"
+      ],
+      "annotationsSha256": "48f0d2789beda213d9110b819fefe3be81a5dca70d9eab5e1f3bf920ed394be6",
+      "parameterNames": [
+        {
+          "key": "_actions",
+          "init": false
+        }
+      ],
+      "parametersSha256": "b31934319ba033bb0a7851a0fb9bd9465f924082c867e0346d2a971ed9ef2d13"
+    }
+  },
+  "packages": {
+    "territory-capsule": {
+      "version": "0.0.2",
+      "updated": 1796127191127,
+      "publish": false,
+      "binding": "no",
+      "annotationNames": [
+        "whisk-managed"
+      ],
+      "annotationsSha256": "3c9cfd4736f8384e6962b08d89af06382585751250b9c834dfb4194fecd823a7",
+      "parameterNames": [],
+      "parametersSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "actions": [
+        "__secured_api",
+        "api",
+        "auth-callback"
+      ]
+    },
+    "territory-app-extension": {
+      "version": "0.0.6",
+      "updated": 1796127190886,
+      "publish": false,
+      "binding": "no",
+      "annotationNames": [
+        "whisk-managed"
+      ],
+      "annotationsSha256": "3c9cfd4736f8384e6962b08d89af06382585751250b9c834dfb4194fecd823a7",
+      "parameterNames": [],
+      "parametersSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "actions": [
+        "expand-image",
+        "expand-status",
+        "get-upload-url"
+      ]
+    },
+    "territory-app": {
+      "version": "0.0.15",
+      "updated": 1796127190144,
+      "publish": false,
+      "binding": "no",
+      "annotationNames": [
+        "whisk-managed"
+      ],
+      "annotationsSha256": "3c9cfd4736f8384e6962b08d89af06382585751250b9c834dfb4194fecd823a7",
+      "parameterNames": [],
+      "parametersSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "actions": [
+        "__secured_generate-asset",
+        "__secured_publish-events",
+        "capsule-detect",
+        "capsule-detect-status",
+        "capsule-place",
+        "capsule-place-status",
+        "expand-image",
+        "expand-status",
+        "firefly-auth-check",
+        "generate-asset",
+        "get-upload-url",
+        "publish-events",
+        "subject-mask",
+        "subject-status",
+        "subject-upload-url",
+        "workflow-image-url"
+      ]
+    }
+  }
+}

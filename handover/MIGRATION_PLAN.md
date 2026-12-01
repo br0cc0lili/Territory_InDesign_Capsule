@@ -32,6 +32,9 @@ Options: accept (recommended — client ids are sent with every API call), or re
 `.gitignore` of every repository excludes `.env`, `.aio`, `backend.config.json`; no such file was ever committed.
 
 ## 3. GitHub layout (decision 2026-12-01: keep the existing repositories; handover repository = https://github.com/br0cc0lili/Territory_InDesign_Capsule)
+
+> **Current branch map, recommended branches, tags and the deletable-later list: BRANCHES.md** (audited 2026-12-01 from a
+> fresh clone; final push added `release/capsule-1.3.0` and 5 reference tags; nothing deleted or force-pushed).
 One repository, separate projects kept in separate branch lines (histories are never merged):
 
 | Project | Branches in https://github.com/br0cc0lili/Territory_InDesign_Capsule | History |
