@@ -7,6 +7,8 @@ An Adobe InDesign UXP panel that combines a client's InDesign layout templates, 
 - Mass generation, with individual review, fixing and regeneration per product
 - Every run writes a log (`generation_log.csv`, `export_log.csv`) with one line per success or failure
 
+> **Poster Batch Capsule 1.3.0 (internal test build):** install [`dist/PosterBatchCapsule_1.3.0.ccx`](dist/PosterBatchCapsule_1.3.0.ccx) and follow the one-page [Quick Start](docs/QUICK_START.md).
+
 ---
 
 ## Contents
