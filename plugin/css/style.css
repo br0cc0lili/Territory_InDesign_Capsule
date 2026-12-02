@@ -210,6 +210,13 @@ tr.row-matched {
     color: #bbb;
 }
 
+.placement-source {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
 .step-last {
     border-bottom: none;
 }
@@ -273,6 +280,12 @@ td button {
 
 .batch-buttons button + button {
     margin-top: 6px;
+}
+
+/* Open Workflow ↗ (Image Extension) right under Extend All Images in Creative Workflow. */
+.batch-buttons .batch-workflow-link {
+    align-self: flex-end;
+    margin: 6px 0 2px;
 }
 
 .status-counts {
@@ -344,6 +357,7 @@ dialog {
 }
 
 .dialog-status.detail-muted { color: #ccc; }
+.dialog-status.dialog-note { font-size: 11px; color: #9a9a9a; margin: 0 0 6px; }
 
 .dialog-buttons .dialog-input-label {
     margin-top: 2px;
@@ -383,6 +397,109 @@ dialog {
 
 .dialog-buttons button.danger {
     color: #ffb3b3;
+}
+
+/* ---------- Product actions: compact layout (productDialogEntries) ---------- */
+
+/* Compact buttons side by side; they wrap in a narrow window. */
+.dialog-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 0 2px;
+}
+
+.dialog-buttons button.dialog-compact {
+    margin: 0 6px 6px 0;
+    padding: 4px 12px;
+}
+
+/* Creative Workflow actions: a subtle amber "uses credits" note next to the button. */
+.dialog-cw-wrap {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.dialog-cw-wrap button {
+    margin: 0 8px 6px 0;
+}
+
+.dialog-cw-tag {
+    font-size: 10px;
+    color: #ffd479;
+    margin: 0 0 6px;
+}
+
+/* Section heading (SUBJECT, IMAGE EXTENSION) with a short note on the right. */
+.dialog-section {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 8px 0 6px;
+    padding-top: 8px;
+    border-top: 1px solid #444;
+}
+
+.dialog-section-name {
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+    margin-right: 8px;
+}
+
+.dialog-section-note {
+    font-size: 11px;
+    color: #ccc;
+}
+
+.dialog-buttons button.dialog-more-toggle {
+    align-self: flex-start;
+    padding: 0 0 6px;
+    margin: 0;
+}
+
+.dialog-more-body {
+    padding-left: 10px;
+    border-left: 2px solid #444;
+    margin-bottom: 4px;
+}
+
+/* Footer: Open Output Folder · View details · Close, small and quiet. */
+.dialog-footer {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid #444;
+}
+
+.dialog-footer-spacer {
+    flex: 1 1 auto;
+}
+
+.dialog-buttons .dialog-footer button {
+    margin: 0 10px 0 0;
+}
+
+.dialog-buttons .dialog-footer button.dialog-link,
+.dialog-buttons .dialog-footer button.dialog-details-toggle {
+    background: transparent;
+    border: none;
+    padding: 4px 0;
+    font-size: 11px;
+    color: #c8cfdc;
+}
+
+.dialog-buttons .dialog-footer button.dialog-link:last-child {
+    margin-right: 0;
 }
 
 /* ---------- layout: scrolling content + always-visible bottom bar ---------- */
@@ -626,6 +743,8 @@ tr.row-active td {
 }
 
 .detail-muted { color: #9a9a9a; }
+.product-detail-link { color: #9a9a9a; text-decoration: underline; cursor: pointer; }
+.product-detail-link:hover { color: #ddd; }
 .detail-warning { color: #ffd479; }
 .detail-error { color: #ffb3b3; }
 
@@ -640,7 +759,7 @@ tr.row-active td {
     margin: 0 6px 4px 0;
 }
 
-/* ---------- Choose Subject window (subjectpicker.js) ---------- */
+/* ---------- Window styles (Capsule Editor; shared picker-* classes) ---------- */
 
 .picker-dialog {
     background: #323232;
@@ -883,3 +1002,946 @@ button.btn-attention {
 button.btn-quiet {
     opacity: 0.8;
 }
+
+/* ---------- Capsule subject source (step 3) ---------- */
+
+.capsule-actions {
+    margin: 0 0 8px;
+    padding: 6px 8px;
+    border: 1px solid #4a4a4a;
+    border-radius: 4px;
+}
+
+.capsule-actions.hidden {
+    display: none;
+}
+
+.capsule-buttons {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 6px 0 2px;
+}
+
+.capsule-buttons button {
+    margin: 0 6px 4px 0;
+}
+
+/* The main action (Paste Capsule JSON, Import for This Photo). */
+button.btn-primary {
+    background: #e8e8e8;
+    border-color: #e8e8e8;
+    color: #1e1e1e;
+}
+
+button.btn-primary:disabled {
+    background: #5a5a5a;
+    border-color: #5a5a5a;
+    color: #bbb;
+}
+
+/* ---------- Paste Capsule JSON box (step 3) ---------- */
+
+.capsule-paste {
+    margin: 2px 0 6px;
+}
+
+.capsule-paste-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin: 2px 0 4px;
+    font-size: 11px;
+}
+
+.paste-photo-select {
+    flex: 1;
+    min-width: 0;
+    margin-left: 6px;
+    font-size: 11px;
+}
+
+.paste-text {
+    width: 100%;
+    height: 64px;
+    font-family: monospace;
+    font-size: 11px;
+    margin-bottom: 2px;
+}
+
+.paste-status {
+    font-size: 11px;
+    color: #bbb;
+    margin-bottom: 2px;
+    white-space: pre-wrap;
+}
+
+.paste-status.paste-ok {
+    color: #7fd88b;
+}
+
+.paste-status.paste-bad {
+    color: #ff8a8a;
+}
+
+/* ---------- Edit Subject Placement window (capsuleeditor.js) ---------- */
+
+.capsule-stage {
+    cursor: crosshair;
+}
+
+.capsule-auto-box {
+    position: absolute;
+    border: 1px dashed #ffffff;
+    opacity: 0.8;
+}
+
+.capsule-auto-focal {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border: 1px solid #ffffff;
+    border-radius: 5px;
+}
+
+.capsule-edit-box {
+    position: absolute;
+    border: 2px solid #5ad16b;
+    background-color: rgba(90, 209, 107, 0.08);
+    cursor: move;
+}
+
+.capsule-handle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background: #5ad16b;
+    border: 1px solid #111;
+}
+
+.capsule-edit-focal {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border: 2px solid #111;
+    border-radius: 7px;
+    background: #ffd24d;
+}
+
+.capsule-legend {
+    font-size: 10px;
+    color: #aaa;
+    margin-bottom: 6px;
+}
+
+.capsule-fields {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+}
+
+.capsule-field {
+    display: flex;
+    flex-direction: column;
+    margin: 0 6px 4px 0;
+}
+
+.capsule-field-label {
+    font-size: 10px;
+    color: #bbb;
+}
+
+.capsule-input {
+    width: 72px;
+    font-size: 11px;
+}
+
+.capsule-error {
+    font-size: 11px;
+    color: #ff8a8a;
+    margin-bottom: 4px;
+}
+
+.capsule-layout-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.capsule-select {
+    font-size: 11px;
+}
+
+.capsule-grid {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.capsule-cell {
+    width: 160px;
+    margin: 0 8px 8px 0;
+    padding: 4px;
+    border: 1px solid #4a4a4a;
+    border-radius: 3px;
+}
+
+.capsule-cell-current {
+    border-color: #4d9de0;
+}
+
+.capsule-cell-title {
+    font-size: 10px;
+    color: #ddd;
+    margin-top: 3px;
+}
+
+.capsule-cell-warning {
+    font-size: 10px;
+    color: #ffd479;
+}
+
+.capsule-cell-note {
+    font-size: 10px;
+    color: #999;
+}
+
+/* Preview diagram: page, frame, text, red frame, placed photo, subject. */
+.capsule-diagram {
+    position: relative;
+    overflow: hidden;
+    background: #1e1e1e;
+}
+
+.dg-page, .dg-graphic, .dg-frame, .dg-text, .dg-zone, .dg-subject, .dg-focal {
+    position: absolute;
+}
+
+.dg-page { background: #5a5a5a; }
+.dg-graphic { background: rgba(77, 157, 224, 0.55); }
+.dg-frame { border: 1px solid #eeeeee; }
+.dg-text { background: rgba(30, 30, 30, 0.55); border: 1px solid #999; }
+.dg-zone { border: 1px dashed #ff4d4d; }
+.dg-subject { border: 2px solid #5ad16b; }
+.dg-focal { width: 6px; height: 6px; border-radius: 3px; background: #ffd24d; }
+
+/* ---------- step 3: Subject Placement (cards, pills, Advanced Options) ---------- */
+
+.sp-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.sp-head h2 {
+    margin: 0;
+}
+
+.pill {
+    flex-shrink: 0;
+    padding: 2px 9px;
+    border-radius: 10px;
+    font-size: 10px;
+    color: #ddd;
+    background: #444;
+    white-space: nowrap;
+}
+
+.pill.pill-green {
+    color: #6fd37a;
+    background: #2f4433;
+}
+
+.pill.pill-amber {
+    color: #e6b84f;
+    background: #4a4230;
+}
+
+.sp-card {
+    margin: 0 0 12px;
+    padding: 10px 10px 8px;
+    border-radius: 8px;
+    background: #3a3a3a;
+}
+
+.sp-card-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.sp-card-title {
+    font-size: 12px;
+    font-weight: bold;
+    color: #eee;
+}
+
+button.sp-wide {
+    display: block;
+    width: 100%;
+    margin: 0 0 6px;
+    padding: 7px 12px;
+    border: none;
+    border-radius: 14px;
+    font-size: 12px;
+    color: #ddd;
+    background: #474747;
+}
+
+button.sp-wide:disabled {
+    color: #999;
+    background: #424242;
+}
+
+.sp-sub {
+    font-size: 11px;
+    color: #9a9a9a;
+}
+
+.sp-summary {
+    margin-top: 4px;
+}
+
+.sp-label {
+    margin: 2px 0 6px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #eee;
+}
+
+/* the placement mode cards (same .mode-option behaviour, rounder) */
+.mode-option {
+    padding: 9px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border-color: #3a3a3a;
+    background: #3a3a3a;
+}
+
+.mode-option.mode-selected {
+    border-color: #4d9de0;
+    background: #3c4250;
+}
+
+.mode-radio {
+    width: 9px;
+    height: 9px;
+    margin: 2px 9px 0 0;
+    border-radius: 8px;
+    border-color: #8a8a8a;
+    background: #8a8a8a;
+}
+
+.mode-selected .mode-radio {
+    border-color: #a9cbff;
+    background: #4d9de0;
+}
+
+.sp-mode-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sp-mode-head .mode-title {
+    margin-bottom: 2px;
+}
+
+.sp-divider {
+    height: 1px;
+    margin: 10px 0 8px;
+    background: #4a4a4a;
+}
+
+.sp-advanced-toggle {
+    font-size: 12px;
+    color: #bbb;
+    cursor: pointer;
+    padding: 2px 0;
+}
+
+.sp-chevron {
+    display: inline-block;
+    width: 14px;
+    color: #999;
+}
+
+.sp-advanced {
+    margin-top: 6px;
+}
+
+.sp-advanced.hidden {
+    display: none;
+}
+
+.sp-group-title {
+    margin: 8px 0 4px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #ccc;
+}
+
+.placement-source {
+    flex-wrap: wrap;
+}
+
+/* Subject Detection: status row, Open Workflow ↗, detection details */
+.sp-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 2px;
+}
+
+.sp-status-text {
+    flex: 1;
+    min-width: 0;
+    margin-right: 8px;
+}
+
+.sp-warn {
+    color: #e6b84f;
+}
+
+button.btn-outline {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 3px 10px;
+    border: 1px solid #555;
+    border-radius: 12px;
+    font-size: 11px;
+    color: #bbb;
+    background: transparent;
+}
+
+button.btn-outline:disabled {
+    color: #777;
+    border-color: #4a4a4a;
+}
+
+.sp-headline {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-headline:empty {
+    display: none;
+}
+
+.sp-details-toggle {
+    margin-top: 6px;
+    font-size: 11px;
+    color: #bbb;
+    cursor: pointer;
+}
+
+.sp-details-toggle.hidden,
+.sp-details.hidden {
+    display: none;
+}
+
+.sp-details {
+    margin-top: 4px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #333;
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-details-list {
+    white-space: pre-line;
+}
+
+.sp-details .run-message {
+    margin-top: 6px;
+}
+
+/* Subject Detection row: main button + compact Open Workflow ↗ */
+.sp-detect-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.sp-detect-row button.sp-wide {
+    flex: 1;
+    width: auto;
+    margin: 0 6px 0 0;
+}
+
+button.sp-icon-btn {
+    flex-shrink: 0;
+    width: 34px;
+    margin: 0;
+    padding: 6px 0;
+    border: 1px solid #555;
+    border-radius: 14px;
+    font-size: 13px;
+    color: #ccc;
+    background: transparent;
+}
+
+button.sp-icon-btn:disabled {
+    color: #6a6a6a;
+    border-color: #474747;
+}
+
+/* placement status card */
+.sp-status {
+    margin: 8px 0 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #3a3a3a;
+}
+
+.sp-status.hidden {
+    display: none;
+}
+
+.sp-status-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 2px;
+}
+
+.sp-status-icon {
+    width: 16px;
+    font-size: 12px;
+}
+
+.sp-status-title {
+    font-size: 12px;
+    font-weight: bold;
+}
+
+.sp-status-body {
+    font-size: 11px;
+    color: #bbb;
+}
+
+.sp-status-body:empty {
+    display: none;
+}
+
+button.sp-status-btn {
+    margin: 8px 0 0;
+}
+
+button.sp-status-btn.hidden {
+    display: none;
+}
+
+.sp-status.st-ready, .sp-status.st-updated {
+    background: #2f3a31;
+}
+
+.sp-status.st-ready .sp-status-title, .sp-status.st-updated .sp-status-title,
+.sp-status.st-ready .sp-status-icon, .sp-status.st-updated .sp-status-icon {
+    color: #6fd37a;
+}
+
+.sp-status.st-outdated {
+    background: #463f30;
+}
+
+.sp-status.st-outdated .sp-status-title, .sp-status.st-outdated .sp-status-icon {
+    color: #f0c25a;
+}
+
+.sp-status.st-outdated button.sp-status-btn {
+    background: #504735;
+    color: #e8dcc0;
+}
+
+.sp-status.st-updating .sp-status-title, .sp-status.st-updating .sp-status-icon {
+    color: #8ab8ff;
+}
+
+.sp-status.st-fallback .sp-status-title, .sp-status.st-fallback .sp-status-icon {
+    color: #ddd;
+}
+
+/* Custom Subject Frames steps: rounded secondary buttons; Reset Frames as a quiet link */
+.frames-step button {
+    padding: 5px 14px;
+    border: none;
+    border-radius: 14px;
+    color: #ddd;
+    background: #444;
+}
+
+.frames-step button:disabled {
+    color: #888;
+    background: #3d3d3d;
+}
+
+.frames-step button.btn-attention {
+    background: #6a5a2e;
+    color: #fff;
+}
+
+.frames-actions button.btn-quiet {
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: #9a9a9a;
+    font-size: 11px;
+    text-decoration: underline;
+}
+
+/* Subject Detection controls drawn as div role="button" (no native UXP chrome) */
+.sp-wide-btn {
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border-radius: 16px;
+    font-size: 12px;
+    text-align: center;
+    color: #ddd;
+    background: #474747;
+    cursor: pointer;
+}
+
+.sp-wide-btn:hover {
+    background: #4f4f4f;
+}
+
+.sp-wide-btn.is-disabled {
+    color: #8a8a8a;
+    background: #424242;
+    cursor: default;
+}
+
+.sp-outline-btn {
+    flex-shrink: 0;
+    padding: 3px 11px;
+    border: 1px solid #575757;
+    border-radius: 12px;
+    font-size: 11px;
+    color: #c8c8c8;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sp-outline-btn:hover {
+    border-color: #777;
+    color: #eee;
+}
+
+.sp-outline-btn.is-disabled {
+    color: #6e6e6e;
+    border-color: #474747;
+    cursor: default;
+}
+
+.sp-details-toggle .sp-chevron {
+    width: 12px;
+}
+
+/* =====================================================================
+   Product settings dialog (variant "product") — the original plugin look:
+   #323232, native buttons, small grey group headings, amber warnings.
+   ===================================================================== */
+dialog.pd {
+    background: #323232;
+    color: #ddd;
+    border: 1px solid #555;
+    border-radius: 4px;
+}
+
+.pd .dialog-body {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+}
+
+.pd-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 12px 14px 6px;
+    box-sizing: border-box;
+}
+
+.pd-title {
+    font-size: 13px;
+    font-weight: bold;
+    margin: 0 0 8px;
+    word-wrap: break-word;
+}
+
+.pd-row {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    font-size: 12px;
+    margin: 0 0 3px;
+}
+
+.pd-glyph {
+    flex: 0 0 auto;
+    width: 16px;
+}
+
+.pd-label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pd-meta {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: 8px;
+    font-size: 11px;
+    color: #9a9a9a;
+    text-align: right;
+}
+
+.pd-alert {
+    font-size: 12px;
+    margin: 0 0 3px 16px;
+    word-wrap: break-word;
+}
+
+.detail-ok { color: #6fd37a; }
+
+.pd-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 8px 0 0;
+}
+
+.pd-section {
+    border-top: 1px solid #4a4a4a;
+    margin-top: 6px;
+    padding-top: 8px;
+}
+
+.pd-heading {
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+    margin: 0 0 3px;
+}
+
+.pd-desc {
+    font-size: 12px;
+    color: #ccc;
+    word-wrap: break-word;
+}
+
+.pd-desc.detail-warning { color: #ffd479; }
+
+.pd-hint {
+    font-size: 11px;
+    color: #9a9a9a;
+    margin: -2px 0 4px;
+}
+
+button.pd-toggle {
+    background: transparent;
+    border: none;
+    color: #9aa3b5;
+    font-size: 11px;
+    padding: 2px 0;
+    margin: 0 0 4px;
+}
+
+.pd-more {
+    margin: 0 0 4px 8px;
+    padding-left: 8px;
+    border-left: 1px solid #4a4a4a;
+}
+
+.pd-more-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.pd-group-label {
+    font-size: 11px;
+    color: #9a9a9a;
+    margin: 0 8px 6px 0;
+}
+
+.pd-credits {
+    font-size: 10px;
+    color: #ffd479;
+    margin: 0 0 6px;
+}
+
+.pd-details {
+    font-size: 11px;
+    color: #aaa;
+    margin: 6px 0;
+}
+
+.pd-details-line {
+    word-break: break-all; /* long file names wrap (UXP: like .picker .path-label) */
+}
+
+.pd button {
+    max-width: 100%;
+}
+
+.pd-footer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px 14px 4px;
+    border-top: 1px solid #4a4a4a;
+}
+
+.pd-footer button {
+    margin: 0 8px 4px 0;
+}
+
+.pd-footer button.pd-toggle {
+    margin: 0 8px 4px 0;
+}
+
+.pd-spacer {
+    flex: 1 1 auto;
+}
+
+/* =====================================================================
+   Edit Subject Placement window (capsuleeditor.js, class "ce") — the
+   original picker look; scrolling body + fixed footer.
+   ===================================================================== */
+.ce .ce-body {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.ce-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 12px 14px 6px;
+    box-sizing: border-box;
+}
+
+.ce-status {
+    font-size: 12px;
+    color: #ccc;
+    margin: 0 0 6px;
+}
+
+.ce-note {
+    font-size: 11px;
+    margin: 0 0 6px;
+}
+
+.ce-banner {
+    font-size: 11px;
+    margin: 0 0 8px;
+}
+
+.ce-zone-box {
+    position: absolute;
+    border: 1px dashed #ff4d4d;
+}
+
+.ce-legend {
+    margin: 0 0 6px;
+}
+
+button.ce-toggle {
+    display: block;
+    background: transparent;
+    border: none;
+    color: #9aa3b5;
+    font-size: 11px;
+    padding: 2px 0;
+    margin: 0 0 4px;
+}
+
+button.ce-toggle.ce-toggle-inline {
+    display: inline;
+    margin: 0;
+}
+
+.ce-layout-row {
+    flex-wrap: wrap;
+}
+
+.ce-field-label {
+    margin-right: 6px;
+}
+
+.ce-layout-status {
+    font-size: 11px;
+    margin-left: 8px;
+}
+
+.ce-layout-text {
+    font-size: 11px;
+    color: #ccc;
+    margin: 0 0 6px;
+}
+
+.ce-group {
+    margin: 0 0 6px 8px;
+    padding-left: 8px;
+    border-left: 1px solid #4a4a4a;
+}
+
+button.ce-layout-line {
+    display: block;
+    background: transparent;
+    border: none;
+    color: #ccc;
+    font-size: 11px;
+    padding: 2px 0;
+    margin: 0;
+    text-align: left;
+}
+
+button.ce-layout-line-current {
+    color: #fff;
+    font-weight: bold;
+}
+
+.ce-footer {
+    flex: 0 0 auto;
+    padding: 8px 14px 4px;
+    border-top: 1px solid #4a4a4a;
+}
+
+.ce-footer button {
+    margin: 0 8px 4px 0;
+}
+
+/* ---------- Team sign-in (teamauth.js): account line in the top bar ---------- */
+.team-auth { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; flex: 1; justify-content: flex-end; }
+.team-auth-hidden { display: none; }
+.team-auth-text { font-size: 11px; color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.team-auth-text.team-auth-warn { color: #ffd479; }
+#btn-team-auth, #btn-team-auth-cancel { flex-shrink: 0; }
+.team-auth-code { width: 64px; font-size: 12px; letter-spacing: 1px; flex-shrink: 0; }

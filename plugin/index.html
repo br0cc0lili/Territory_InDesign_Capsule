@@ -8,6 +8,12 @@
     <div id="main">
     <div class="topbar">
         <button id="btn-reload" class="btn-small" title="Reset the panel to a clean start (files on disk are not touched)">⟳ Reload</button>
+        <div id="team-auth" class="team-auth team-auth-hidden">
+            <span id="team-auth-text" class="team-auth-text">Not signed in</span>
+            <input id="team-auth-code" class="team-auth-code team-auth-hidden" type="text" maxlength="7" placeholder="000000" aria-label="Confirmation code from your browser" />
+            <button id="btn-team-auth" class="btn-small">Sign in with Adobe</button>
+            <button id="btn-team-auth-cancel" class="btn-small team-auth-hidden">Cancel</button>
+        </div>
     </div>
 
     <div id="load-error-banner" class="banner banner-error banner-hidden"></div>
@@ -41,32 +47,85 @@
         <div id="dm-summary" class="summary"></div>
     </section>
     <section class="step">
-        <h2>3. Subject Placement</h2>
-        <div id="mode-auto" class="mode-option mode-selected" data-mode="auto">
-            <div class="mode-radio"></div>
-            <div class="mode-text">
-                <div class="mode-title">Auto Placement</div>
-                <div class="hint">Finds the product in each photo, centres it in the free area of the layout, clear of the text, and enlarges a small product to 70–80% of the image. If the text leaves too little room, the product may overlap the text area.</div>
+        <div class="sp-head">
+            <h2>3. Subject Placement</h2>
+            <span id="sp-badge" class="pill pill-green" title="Subject detection and placement plans run in the published Creative Workflow through the team backend">Creative Workflow</span>
+        </div>
+        <!-- Subject detection: Creative Workflow (Detect Focal Point) → Capsule data (+ the designer's adjustments). -->
+        <div id="capsule-actions" class="sp-card">
+            <div class="sp-card-head">
+                <div class="sp-card-title">Subject Detection</div>
+                <span id="detect-status" class="pill">Not detected</span>
+            </div>
+            <!-- div role="button": UXP draws its own chrome around native buttons; these follow the panel design -->
+            <div id="btn-capsule-workflow" class="sp-wide-btn" role="button" tabindex="0" title="Run the published Creative Workflow on the matched photos through the team backend and store the subject boxes. Check or adjust a box with ⋯ → Edit Subject Placement.">Detect with Creative Workflow</div>
+            <div class="sp-row">
+                <div id="capsule-summary" class="sp-sub sp-status-text">Automatically detect subjects in your images.</div>
+                <div id="btn-open-workflow" class="sp-outline-btn is-disabled" role="button" tabindex="0" title="Open Workflow ↗ — the published Subject Detection workflow in Workflow Builder (your browser). Runs nothing.">Open Workflow ↗</div>
+            </div>
+            <div id="capsule-headline" class="sp-headline"></div>
+            <div id="detect-details-toggle" class="sp-details-toggle hidden"><span id="detect-details-chevron" class="sp-chevron">▸</span><span id="detect-details-label">View detection details (0)</span></div>
+            <div id="detect-details" class="sp-details hidden">
+                <div id="detect-details-list" class="sp-details-list"></div>
+                <div id="capsule-message" class="run-message"></div>
             </div>
         </div>
-        <div id="mode-frames" class="mode-option" data-mode="frames">
+        <div class="sp-label">Placement Mode</div>
+        <div id="mode-auto" class="mode-option mode-selected" data-mode="auto" title="Finds the product in each photo, centres it in the free area of the layout, clear of the text, and enlarges a small product to 70–80% of the image. If the text leaves too little room, the product may overlap the text area.">
             <div class="mode-radio"></div>
             <div class="mode-text">
-                <div class="mode-title">Custom Subject Frames</div>
-                <div class="hint">Adds a red frame to each layout of the template. Move or resize it, click Save Frame Changes, then generate — the product is placed inside it. The frame never appears in the JPGs.</div>
+                <div class="sp-mode-head"><div class="mode-title">Auto Placement</div><span class="pill pill-green">Recommended</span></div>
+                <div class="hint">Automatically position subjects around text.</div>
+            </div>
+        </div>
+        <div id="mode-frames" class="mode-option" data-mode="frames" title="Adds a red frame to each layout of the template. Move or resize it, click Save Frame Changes, then generate — the product is placed inside it. The frame never appears in the JPGs.">
+            <div class="mode-radio"></div>
+            <div class="mode-text">
+                <div class="sp-mode-head"><div class="mode-title">Custom Subject Frames</div></div>
+                <div class="hint">Manually control placement areas in the template.</div>
             </div>
         </div>
         <div id="frames-actions" class="frames-actions hidden">
             <div class="frames-steps">
                 <div class="frames-step"><span class="frames-num">1</span><button id="btn-add-frames" class="btn-small">Add Default Frames</button></div>
-                <div class="frames-step"><span class="frames-num">2</span><span class="frames-text">Move or resize the red frames in the template</span></div>
+                <div class="frames-step"><span class="frames-num">2</span><span class="frames-text">Move or resize the red frames in InDesign</span></div>
                 <div class="frames-step"><span class="frames-num">3</span><button id="btn-save-frames" class="btn-small">Save Frame Changes</button></div>
-                <div class="frames-step"><span class="frames-num">4</span><span class="frames-text">Generate (step 4)</span></div>
             </div>
             <div id="frames-unsaved" class="frames-unsaved hidden">⚠ The red frames have unsaved changes — click Save Frame Changes.</div>
             <div class="actions"><button id="btn-reset-frames" class="btn-small btn-quiet">Reset Frames</button></div>
         </div>
         <div id="frames-summary" class="summary"></div>
+        <!-- Placement status (only when relevant): ready / needs updating / updating / updated / Local fallback -->
+        <div id="placement-status" class="sp-status hidden">
+            <div class="sp-status-head"><span id="placement-status-icon" class="sp-status-icon">↻</span><span id="placement-status-title" class="sp-status-title"></span></div>
+            <div id="placement-status-text" class="sp-status-body"></div>
+            <button id="btn-update-plan" class="sp-wide sp-status-btn hidden" title="Recompute the placement plans in the Creative Workflow from your saved subjects and the current frames (asks first; uses Adobe credits)">Update Placement Plan</button>
+        </div>
+        <div class="sp-divider"></div>
+        <div id="advanced-toggle" class="sp-advanced-toggle"><span id="advanced-chevron" class="sp-chevron">▸</span>Advanced Options</div>
+        <div id="advanced-body" class="sp-advanced hidden">
+            <div class="sp-group-title">Capsule JSON</div>
+            <div class="hint">Instead of detecting: paste the JSON copied from the workflow, or import downloaded files named like the photos (car_01.jpg → car_01.json).</div>
+            <div class="capsule-buttons">
+                <button id="btn-capsule-paste" class="btn-small" title="Paste the JSON copied from the Capsule workflow into the box below">Paste Capsule JSON</button>
+                <button id="btn-capsule-import" class="btn-small" title="Import downloaded Capsule JSON files, paired with the photos by file name">Import JSON Files…</button>
+            </div>
+            <div class="capsule-paste">
+                <textarea id="capsule-paste-text" class="paste-text" rows="3" placeholder="Paste the Capsule JSON here (⌘V) — {&quot;focalPoint&quot;: …, &quot;boundingBox&quot;: …}"></textarea>
+                <div id="capsule-paste-status" class="paste-status"></div>
+                <div class="capsule-paste-row">
+                    <span class="path-caption">For photo:</span>
+                    <select id="capsule-paste-photo" class="paste-photo-select"></select>
+                </div>
+                <button id="btn-capsule-paste-import" class="btn-small" disabled>Import for This Photo</button>
+            </div>
+            <div class="sp-group-title">Placement Calculation</div>
+            <div class="placement-source">
+                <button id="btn-placement-source" class="btn-small" title="Switch between the plugin's own placement and verified Creative Workflow placement plans">Local (plugin)</button>
+                <button id="btn-check-placement" class="btn-small" title="Let the Creative Workflow compute the placement plans of every layout from your stored subject boxes and adjustments (stored for Generate)">Check Placement with Creative Workflow…</button>
+            </div>
+            <div id="placement-source-hint" class="hint"></div>
+        </div>
     </section>
     <section class="step step-last">
         <h2>4. Match, Generate &amp; Review</h2>
@@ -98,7 +157,8 @@
         <div class="batch-bar">
             <span id="status-counts" class="status-counts"></span>
             <div class="batch-buttons">
-                <button id="btn-extend-all" disabled title="Extend every product whose image doesn't cover its frame (one Firefly generation per product)">Extend All Images</button>
+                <button id="btn-extend-all" disabled title="Extend every product whose image doesn't cover its frame (one Creative Workflow generation per product)">Extend All Images in Creative Workflow</button>
+                <div id="btn-open-extension-workflow" class="sp-outline-btn is-disabled batch-workflow-link" role="button" tabindex="0" title="Open Workflow ↗ — the published Image Extension workflow in Workflow Builder (your browser). Runs nothing.">Open Workflow ↗</div>
                 <button id="btn-commit-all" disabled>Commit All Ready .indd</button>
             </div>
         </div>

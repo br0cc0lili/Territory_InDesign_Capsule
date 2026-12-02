@@ -101,10 +101,36 @@ A `⚠` next to a page explains what's missing, e.g. a layer or frame. Fix it in
 
 ### Step 3: Subject Placement
 
-Pick one of two options:
+**Subject Detection** card. This is where the plugin learns where the car is in each photo.
+- The badge next to the step title shows **Creative Workflow** in green when the team backend is connected (`backend.config.json`). Otherwise it reads "not connected".
+- Click **Detect with Creative Workflow**. Once every photo has data, the button reads **Re-detect Subjects**. Re-detecting replaces the stored boxes, so the dialog says so, and for adjusted photos you choose whether to keep or discard your adjustments. The published Creative Workflow detects the subject in the photos you already selected. There's no second upload, and the uploaded copies are deleted afterwards.
+- **Open Workflow ↗** (outline button, right, under the main button) opens the published Subject Detection workflow in Workflow Builder in your browser. It runs nothing and uses no credits. Its address is set in `plugin/workflow.config.json` (`openWorkflow.builderUrl`, copied from Workflow Builder; it currently opens the Subject Detection workflow `2d69b6ea-…`). If the address is missing, or its `workflowId` doesn't match the configured one, the button is greyed out.
+- **View detection details (N)** expands one line per photo (problems first) and the full message of the last run. The short line above it shows the summary, in amber when something needs attention.
+- The pill on the card shows the status: **Not detected**, **2/3 detected** (amber), **3/3 detected** (green), or **N photos changed** (amber: re-detect them). The line below gives details, such as adjusted photos or Missing Detection Data.
+- Check or adjust a box and focal point with **⋯ → Edit Subject Placement…**, for all layouts or for one layout.
+- A product without data is reported as **Missing Detection Data** before generating. You can detect it, or continue with the default placement; the product is then marked ⚠ Review. See [Capsule Subject Placement](CAPSULE_SUBJECT_PLACEMENT.md).
+
+**Placement Mode.** Pick one of two options. Moving the red frames never requires detecting the subjects again: each photo keeps its saved subject, and only the placement uses the new frames.
 
 - **Auto Placement** — nothing to do. Each product is found in its photo and put in the middle of the empty part of the picture, never under the text. A small product is enlarged to 70–80% of the picture. If the text takes up so much room that this isn't possible next to it, the product overlaps the text area a little — check those pages and move the text or the photo by hand if needed.
 - **Custom Subject Frames** — click **Add Default Frames**. The template opens with a red frame on every page. Move or resize the red frames to where the product should go, click **Save Frame Changes**, then click **Generate**. While a change isn't saved yet, the panel shows a yellow reminder. The red frames never appear in the final images. **Reset Frames** brings the default frames back.
+
+**Advanced Options** (click to expand; it opens by itself for ⋯ → Paste Capsule JSON):
+- **Capsule JSON:** instead of detecting, paste the JSON copied from the workflow (**Paste Capsule JSON**, choose the photo, **Import for This Photo**). Or import downloaded files named like the photos (`car_01.jpg` → `car_01.json`) with **Import JSON Files…**.
+- **Placement Calculation:**
+  - **Local (plugin)** is the default and works as described above.
+  - **Creative Workflow plans (verified):** first click **Check Placement with Creative Workflow…**. Generate then uses the stored workflow plans, but only on pages where a plan matches your Capsule boxes and adjustments, the photo and the layout exactly.
+    - Every other page is placed locally, as are all Fill layouts. The reason is in `generation_log.csv`.
+    - If you change a box or an adjustment, run Check Placement again to use the workflow plans for that photo.
+
+**Placement status** (shown only when relevant):
+- **Local (plugin):** after Save Frame Changes the card reads *Placement ready*, because Generate always uses your latest frames. No Adobe call is made.
+- **Creative Workflow plans (verified):**
+  - *Placement ready*: the stored plans match.
+  - *Placement plan needs updating*: for example, your custom frames changed. Only the photos whose layouts changed are affected, and subject detection stays valid. Click **Update Placement Plan**. It shows the number of runs and asks before sending, because it uses Adobe credits; it recalculates from your saved subjects and the current frames.
+  - *Updating placement plan…* then *Placement plan updated*.
+  - *Using Local Placement*: Generate placed some pages locally because their plan was outdated.
+- **Generate with outdated plans:** you choose between **Update Placement Plan…** and **Generate with Local Placement**. Outdated plans are never applied; the pages that fall back are listed in the summary and in `generation_log.csv`.
 
 Want to change just one product? Open its INDD, scale or move the photo by hand, then click **Commit**.
 
@@ -161,6 +187,7 @@ The most common warnings:
 
 - **"doesn't fit its frame"**: the text is too long and part of it would be cut off. Shorten the text or enlarge the frame in the product's file.
 - **"MainImage frame is empty"**: the photo is missing on that page. Place it again, or regenerate the product.
+- **"Missing Detection Data"** (Capsule JSON mode): no Capsule JSON was imported for the photo, or the photo changed after the import. The product was placed the default way. Paste or import the JSON (**⋯ → Paste Capsule JSON (Step 3)**) and regenerate.
 
 ---
 
@@ -177,6 +204,7 @@ Output folder/
   output/                      ← FINAL images, sorted by size
     DANIS/    1200x1200/ …
     Service/  250x250/ · 800x600/ · 1080x1920/ · 1200x1200/ …
+  capsule_subjects.json        ← imported Capsule detections + your adjustments (Capsule JSON mode)
   generation_log.csv           ← details of the last Generate
   export_log.csv               ← details of the last Export
 ```

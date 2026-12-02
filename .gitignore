@@ -1,6 +1,8 @@
 .DS_Store
-# Packaged plugin builds (.ccx)
-dist/
+# Packaged plugin builds: only the Capsule .ccx and its checksums are committed
+dist/*
+!dist/PosterBatchCapsule_*.ccx
+!dist/PosterBatchCapsule_*.sha256
 # Image Extension backend connection (contains the plugin key)
 plugin/backend.config.json
 # Local environment / App Builder workspace bindings, anywhere
