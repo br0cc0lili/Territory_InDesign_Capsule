@@ -38,6 +38,8 @@ After 24 h the panel asks you to **Reconnect**.
 | Subject Detection (Territory-Adobe-SubjectPlacement) | `2d69b6ea-70a5-4119-b930-3d5e15ceff4e` |
 | Image Extension (Expand Image canvas 3999 × 3999) | `6a7d8472-211f-4134-a5d0-e97033fe7c84` |
 
+To get your own editable copy, import [`workflow/SubjectDetection.zip`](../workflow/SubjectDetection.zip) or [`workflow/ImageExtension.zip`](../workflow/ImageExtension.zip) in Workflow Builder → **Import graph**. `workflow.config.json` is plugin config, not a graph: don't import it.
+
 Full details: [User Guide](USER_GUIDE.md) · [Image Extension workflow](IMAGE_EXTENSION_WORKFLOW.md) · [Installation Guide](INSTALL_GUIDE.md)
 
 ## For developers: rebuild the .ccx
