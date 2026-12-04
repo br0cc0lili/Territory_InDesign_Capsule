@@ -313,13 +313,18 @@ function setAdvanced(open) {
     if (el.advancedChevron) el.advancedChevron.textContent = open ? "▾" : "▸";
 }
 
-// Header badge: the Creative Workflow connection (backend.config.json).
+// Header badge: the Creative Workflow connection (team sign-in or backend.config.json).
+// Re-run on every sign-in state change; only the newest check may write the badge.
+let workflowBadgeSeq = 0;
 async function showWorkflowBadge() {
     if (!el.spBadge) return;
+    const seq = ++workflowBadgeSeq;
     const sc = subjectMod && subjectMod.loadSubjectConfig ? await subjectMod.loadSubjectConfig() : { config: null, reason: "subject.js failed to load" };
+    if (seq !== workflowBadgeSeq) return;
     el.spBadge.textContent = sc.config ? "Creative Workflow" : "Creative Workflow · not connected";
     setClass(el.spBadge, "pill-green", !!sc.config);
     if (!sc.config) el.spBadge.setAttribute("title", sc.reason);
+    else el.spBadge.removeAttribute("title");
 }
 
 // Subject Detection status pill: "Not detected" / "2/3 detected" / "3/3 detected" (+ changed photos).
@@ -2223,7 +2228,12 @@ async function initTeamAuth() {
     const c = await teamAuth.loadConfig().catch(() => null);
     if (!c) return; // no team.config.json: earlier backend.config.json connection, no account line
     el.teamAuthBox.classList.remove("team-auth-hidden");
-    teamAuth.onChange(renderTeamAuth);
+    // The step 3 badge follows the sign-in too (it was only checked at panel start).
+    let lastState = null;
+    teamAuth.onChange((st) => {
+        renderTeamAuth(st);
+        if (st && st.state !== lastState) { lastState = st.state; showWorkflowBadge(); }
+    });
     renderTeamAuth(Object.assign(teamAuth.status(), c.error ? { message: c.error } : {}));
     if (c.error) { el.btnTeamAuth.disabled = true; return; }
     teamAuth.start().catch(() => {}); // restore + server check in the background; never opens a browser
