@@ -1,4 +1,4 @@
-# Poster Batch Capsule 1.3.0: Quick Start
+# Poster Batch Capsule 1.3.1: Quick Start
 
 > **Internal test build.** Release B is not approved yet (see `handover/RELEASE_CHECKLIST.md` on branch `handover`): only beta users can sign in, and no paid Firefly / Workflow run has been validated through the gateway. Every Detect, Placement update and Extend uses Adobe credits; use disposable test files.
 
@@ -9,7 +9,7 @@
 - The font **Audi Type Extended Bold**.
 - A **Territory Adobe account** that is a **beta user** of the "OAuth Single-Page App" credential (ask the project owner).
 
-1. Download [`dist/PosterBatchCapsule_1.3.0.ccx`](../dist/PosterBatchCapsule_1.3.0.ccx).
+1. Download [`dist/PosterBatchCapsule_1.3.1.ccx`](../dist/PosterBatchCapsule_1.3.1.ccx).
 2. Quit InDesign.
 3. Double-click the `.ccx` (or right-click → **Open With → Creative Cloud**) → **Install** on the unverified-plugin warning.
 4. Start InDesign → **Window → Plugins → Poster Batch Capsule**.
@@ -45,7 +45,7 @@ Full details: [User Guide](USER_GUIDE.md) · [Image Extension workflow](IMAGE_EX
 ## For developers: rebuild the .ccx
 
 ```bash
-tools/package-capsule.sh 1.3.0
+tools/package-capsule.sh 1.3.1
 ```
 
 Packs the committed `plugin/` with the Capsule identity (`com.bertelsmann.posterbatch.capsule`), refuses to ship `backend.config.json`, and writes the SHA-256 of the package and of every file next to it in `dist/`.
